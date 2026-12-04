@@ -17,7 +17,11 @@ to the server's internal certificate, so no custom CA is needed inside SCDMS.
 2. Put the SharpCoreDB server TLS certificate (e.g. `server.pfx`) in `./server-certs/`.
 3. Make sure the container images are available (see below).
 4. `docker compose up -d`
-5. Open `https://<SCDMS_DOMAIN>` — SCDMS auto-connects to the configured gRPC server.
+5. Open `https://<SCDMS_DOMAIN>` — the UI loads and auto-connects to the server. `.env.example`
+   sets `SDB_USERNAME=admin`/`SDB_PASSWORD=admin123` (the development account the image ships — change
+   it before exposing the stack); an empty password fails with `InvalidCredentials`. Server
+   transactions and staged editing stay gated, because the server executes every statement in
+   autocommit.
 
 ## Container images
 
@@ -25,7 +29,8 @@ The compose file references published images by default:
 
 - `ghcr.io/mpcoredeveloper/scdms:latest` — built by the `docker-publish.yml` workflow on every
   `v*` tag. Until it is published, build it locally (see below).
-- `ghcr.io/mpcoredeveloper/sharpcoredb-server:latest` — **published** (built on every `v*` tag).
+- `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.2` — **published** (`latest` follows the newest
+  release; 2.3.2 carries the issue #550 `Connect`/JWT fixes).
 
 To build the SCDMS image locally, uncomment the SCDMS `build:` block in `docker-compose.yml`:
 

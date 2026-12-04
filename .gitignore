@@ -24,6 +24,11 @@ coverage*.xml
 *.log
 server-launch.log
 
+## Local development TLS material (container/AppHost recipes)
+samples/**/server-certs/
+examples/**/certs/
+*.pfx
+
 ## OS
 .DS_Store
 Thumbs.db

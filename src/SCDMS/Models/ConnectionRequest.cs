@@ -36,7 +36,7 @@ public sealed class ConnectionRequest
     public bool ServerUseSsl { get; set; } = true;
 
     [Display(Name = "Prefer HTTP/3")]
-    public bool ServerPreferHttp3 { get; set; } = true;
+    public bool ServerPreferHttp3 { get; set; } = false;
 
     [Display(Name = "Server database")]
     public string ServerDatabase { get; set; } = "master";

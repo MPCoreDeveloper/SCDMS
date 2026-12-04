@@ -1,7 +1,7 @@
 # Data activity and staged editing
 
 Studio's **Data** activity is a bounded table browser with staged cell and row editing. It is the
-first end-to-end data workflow built on SharpCoreDB 2.3.1 row identity and local provider
+first end-to-end data workflow built on SharpCoreDB 2.3.2 row identity and local provider
 transactions.
 
 ## Using it
@@ -104,12 +104,13 @@ concurrent row change produces a `409` and the whole transaction rolls back.
 - Every changeset runs on a dedicated local connection inside one provider transaction. Any
   validation, concurrency or engine failure rolls the whole set back.
 - Safe Mode requires explicit confirmation for a changeset.
-- Server-mode connections remain read-only until the published server image carries the 2.3.1
-  metadata and transaction fixes.
+- Server-mode connections are browsable but not editable: the 2.3.2 server exposes columns and primary
+  keys through `PRAGMA table_info`, yet its transaction endpoints do not enlist statements, so a
+  changeset could not be rolled back.
 
 ## Engine contract
 
-SharpCoreDB 2.3.1 (issue #546) provides:
+SharpCoreDB 2.3.2 (issue #546 fixes) provides:
 
 - `ColumnInfo.IsPrimaryKey`, `IsUnique`, `IsAutoIncrement`, `DefaultValue`, `DefaultExpression`;
 - `TableInfo.PrimaryKeyColumns`, `UniqueConstraints` and `RowIdColumn`;
@@ -127,5 +128,7 @@ added on top of the same contract later.
 - No offset paging in the UI yet; the preview is the first N rows for a chosen order.
 - Only tables are listed; views are not exposed by the current metadata route.
 - Sorting is single-column and always server-side.
-- Editing is local-only; the published server container used to be 2.1.4 and is now 2.3.1, so
-  server-mode editing needs a re-verification against that image before the limitation is lifted.
+- Editing is local-only. The published server image is 2.3.2 and server mode does connect, but the
+  server's transaction endpoints do not enlist statements (autocommit), so a staged changeset could
+  not be applied atomically; server-mode editing stays gated until that upstream gap is closed
+  ([`tools/ServerProbe`](../tools/ServerProbe/Program.cs) reports the behaviour per image).

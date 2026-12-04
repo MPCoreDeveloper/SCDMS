@@ -22,8 +22,8 @@ the UI grows.
 ## Consequences
 
 - Tests use one framework and one runner model.
-- Integration tests exercise the real SharpCoreDB 2.3.1 local engine/provider and persistence; the
-  2.1.4 network client/server contract remains covered separately.
+- Integration tests exercise the real SharpCoreDB 2.3.2 local engine/provider and persistence; the
+  2.3.2 network client/server contract remains covered separately.
 - Mutation scores cannot be inflated by untested files outside the configured scope.
 - Browser binaries are not needed in the fast unit matrix.
 - Microsoft.Testing.Platform 2.x is currently marked Legacy by NuGet but remains the maintained test

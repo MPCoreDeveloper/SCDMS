@@ -101,6 +101,16 @@ Browser E2E tests use Playwright with xUnit.net v3; see [tests/SCDMS.E2E](tests/
 
 SCDMS is container-ready and talks to SharpCoreDB **exclusively over gRPC** in server mode.
 
+> **Server-mode status:** verified against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.2`, the image
+> carrying the [SharpCoreDB #550](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/550) fix. `Connect`
+> now succeeds and issues the JWT that the client sends as `Bearer` on every call, so the SQL editor, the
+> object explorer (columns and primary keys via `PRAGMA table_info`), the bounded table preview and
+> parameter binding all work over gRPC. **Server transactions and server-side staged editing stay gated:**
+> the server's `Begin/Commit/Rollback` endpoints accept the calls but execute every statement in autocommit
+> mode, so a rollback would not undo writes. The image ships the development accounts
+> `admin`/`writer`/`reader` — supply the password through `SCDMS__DefaultServerUsername` /
+> `SCDMS__DefaultServerPassword`. Verify any deployment with [`tools/ServerProbe`](tools/ServerProbe/Program.cs).
+
 **Container defaults:** plain HTTP on `:8080`, bind `0.0.0.0`, data in `/app/data` — TLS is terminated by a reverse proxy that holds a publicly trusted certificate (e.g. Caddy + Let's Encrypt). The SCDMS gRPC client connects to the server through that proxy and validates the public certificate.
 
 ```bash

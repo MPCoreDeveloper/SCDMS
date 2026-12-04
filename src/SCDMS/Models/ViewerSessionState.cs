@@ -24,7 +24,7 @@ public sealed record class ViewerSessionState
 
     public bool ServerUseSsl { get; init; } = true;
 
-    public bool ServerPreferHttp3 { get; init; } = true;
+    public bool ServerPreferHttp3 { get; init; } = false;
 
     public string? ServerDatabase { get; init; }
 

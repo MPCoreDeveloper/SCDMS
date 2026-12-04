@@ -15,16 +15,16 @@ if (string.IsNullOrWhiteSpace(jwtSecret))
 }
 
 // SharpCoreDB network server container (HTTPS gRPC on container port 5001, HTTPS REST API on
-// container port 8443) from ghcr.io/mpcoredeveloper/sharpcoredb-server. Pin a specific image
-// tag with the SCDB_IMAGE_TAG environment variable; defaults to the published "latest" tag.
+// container port 8443) from ghcr.io/mpcoredeveloper/sharpcoredb-server. Pin the tested 2.3.2
+// image; override with SCDB_IMAGE_TAG when testing another release.
+const string DefaultServerImageTag = "2.3.2";
+const string DefaultServerUsername = "admin";
 var sharpCoreDb = builder.AddSharpCoreDB("db")
     .WithServerContainer()
+    .WithImageTag(builder.Configuration["SCDB_IMAGE_TAG"] is { Length: > 0 } serverImageTag
+        ? serverImageTag
+        : DefaultServerImageTag)
     .WithJwtSecret(jwtSecret);
-
-if (builder.Configuration["SCDB_IMAGE_TAG"] is { Length: > 0 } serverImageTag)
-{
-    sharpCoreDb = sharpCoreDb.WithImageTag(serverImageTag);
-}
 
 // Optional local development certificate. Drop certs/server.pfx next to this project
 // (generate with: dotnet dev-certs https -ep certs/server.pfx -p devonly) and the server
@@ -41,7 +41,20 @@ if (Directory.Exists(certDirectory) && File.Exists(certFile))
 
 // SCDMS web studio container (plain HTTP on container port 8080), linked to the server over gRPC
 // through the SCDMS__DefaultServer* environment variables (see ScdmsAspireExtensions).
-builder.AddSCDMS("admin", sharpCoreDb);
+var scdms = builder.AddSCDMS("admin", sharpCoreDb)
+    .WithEnvironment(
+        "SCDMS__DefaultServerUsername",
+        builder.Configuration["SCDMS_SERVER_USERNAME"] is { Length: > 0 } serverUsername
+            ? serverUsername
+            : DefaultServerUsername);
+
+// The server image ships development accounts (admin/writer/reader) whose passwords are meant to be
+// replaced, so the password is never defaulted here: pass it out-of-band with
+// SCDMS_SERVER_PASSWORD=... dotnet run, or point SCDMS_SERVER_USERNAME at your own server user.
+if (builder.Configuration["SCDMS_SERVER_PASSWORD"] is { Length: > 0 } serverPassword)
+{
+    scdms.WithEnvironment("SCDMS__DefaultServerPassword", serverPassword);
+}
 
 await builder.Build().RunAsync();
 

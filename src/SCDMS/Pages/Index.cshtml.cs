@@ -1179,7 +1179,7 @@ public sealed class IndexModel(
         ServerHost = Localhost,
         ServerPort = 5001,
         ServerUseSsl = true,
-        ServerPreferHttp3 = true,
+        ServerPreferHttp3 = false,
         ServerDatabase = "master",
         ServerUsername = "anonymous"
     };

@@ -13,6 +13,19 @@ public sealed class CapabilityContractBuilder
     private const string SingleFileSqlReason =
         "SharpCoreDB single-file mode does not support all advanced SQL features available in directory mode.";
 
+    private const string ServerTransactionReason =
+        "The SharpCoreDB server accepts Begin/Commit/Rollback but executes every statement in autocommit mode, " +
+        "so a rollback would not undo the writes. Server transactions stay disabled until the server enlists " +
+        "statements in the session transaction (upstream).";
+
+    private const string ServerMetadataReason =
+        "Server schema metadata comes from sqlite_master and PRAGMA table_info: columns, types, nullability and " +
+        "primary keys are available; unique constraints, row locators and the index/trigger catalog are not exposed.";
+
+    private const string ServerEditReason =
+        "Staged editing applies a changeset in one atomic transaction, and the SharpCoreDB server does not enlist " +
+        "statements in its transaction endpoints yet.";
+
     public CapabilityContract Build(ViewerSessionState? session)
     {
         string engineVersion = ResolveEngineVersion();
@@ -63,9 +76,11 @@ public sealed class CapabilityContractBuilder
                 Feature(
                     "sql.transactions",
                     isServer ? CapabilityState.Unknown : CapabilityState.Available,
-                    isServer || session.LocalReadOnly ? CapabilityState.Limited : CapabilityState.Available,
                     isServer
-                        ? "Studio transactions are not enabled until server transaction semantics are verified."
+                        ? CapabilityState.Unavailable
+                        : session.LocalReadOnly ? CapabilityState.Limited : CapabilityState.Available,
+                    isServer
+                        ? ServerTransactionReason
                         : session.LocalReadOnly
                             ? "This local connection is read-only, so a transaction cannot commit changes."
                             : null),
@@ -81,7 +96,7 @@ public sealed class CapabilityContractBuilder
                     isServer ? CapabilityState.Limited : CapabilityState.Available,
                     isServer ? CapabilityState.Limited : CapabilityState.Available,
                     isServer
-                        ? "The 2.1.4 server metadata route does not expose primary-key metadata yet."
+                        ? ServerMetadataReason
                         : "Columns, primary/unique keys and row locators are available; generated DDL remains approximate for foreign keys and checks."),
                 Feature(
                     "data.browse",
@@ -95,7 +110,7 @@ public sealed class CapabilityContractBuilder
                         ? CapabilityState.Unavailable
                         : CapabilityState.Available,
                     isServer
-                        ? "Staged editing requires server key metadata and verified server transactions."
+                        ? ServerEditReason
                         : session.LocalReadOnly
                             ? "This local connection is read-only, so staged saves cannot be applied."
                             : "Double-click a cell to stage an update, or use × to stage a row delete; Save applies the set atomically."),

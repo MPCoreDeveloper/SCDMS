@@ -29,17 +29,24 @@ Al het SCDMS ⇄ SharpCoreDB-dataverkeer loopt over **gRPC**. Browser-URL in de 
 
 1. ✅ **Server-image gepubliceerd** → `ghcr.io/mpcoredeveloper/sharpcoredb-server`
    (`linux/amd64` + `linux/arm64`, getagd op elke `v*`-tag én via `workflow_dispatch` met een
-   `version`-input). Sinds 2026-12-04 staat `2.3.1` en `latest` in het register; vóór die datum was
+   `version`-input). Sinds 2026-12-04 staan `2.3.2` en `latest` in het register; vóór die datum was
    `latest` nog `2.1.4`, omdat geen enkele release sinds 2.1.4 een `v*`-tag had gemaakt en de
    Docker-workflow dus nooit draaide.
 2. ✅ **`SharpCoreDB.Aspire.Hosting`-pakket gepubliceerd** → versie `2.1.4`
    (dependency: `Aspire.Hosting` 13.6.5+, net11.0; SCDMS pint de securitypatch 13.6.5).
 
-> **Versiesplit:** de lokale embedded engine en ADO.NET-provider gebruiken SharpCoreDB **2.3.1**
-> (issue #546 fixes). De netwerkclient en de Aspire-host blijven op **2.1.4**, maar de
-> **servercontainer kan wél naar 2.3.1** — pin hem met `.WithImageTag("2.3.1")`. Dat is een aparte knop:
-> `SharpCoreDB.Aspire.Hosting` 2.3.1 hangt aan `Aspire.Hosting` 17.0.0 (zo staat het in zijn nuspec) en dat
-> past niet bij de 13.6.5-pin, terwijl de image-tag geen pakketafhankelijkheid is.
+> **Versies:** de lokale embedded engine, de ADO.NET-provider én de netwerkclient gebruiken SharpCoreDB
+> **2.3.2** (de #546-fixes plus de serverfixes uit #550). De **`SharpCoreDB.Aspire.Hosting`-integratie
+> blijft op 2.1.4**: elke versie vanaf 2.2.0 hangt aan `Aspire.Hosting` 17.0.0 (nuspec) en dat past niet
+> bij de 13.6.5-pin. De **serverimage is 2.3.2** en wordt expliciet gepind; de image-tag is geen
+> pakketafhankelijkheid.
+>
+> **Servermode werkt sinds 2.3.2:** `Connect` levert een JWT dat de client als `Bearer` meestuurt, dus
+> queries, parameters, schemametadata (`PRAGMA table_info`) en de tabelpreview lopen over gRPC. De image
+> start zonder extra configuratie (de dubbele-`master`-fout is gefixt) en levert de ontwikkelaccounts
+> `admin`/`writer`/`reader`. **Servertransacties en server-editing blijven gated:** de
+> `Begin/Commit/Rollback`-endpoints accepteren de calls maar voeren elke statement in autocommit uit,
+> dus een rollback zou schrijfacties niet terugdraaien.
 
 Publieke API die dit repo gebruikt:
 

@@ -64,10 +64,10 @@ All settings are configured through environment variables using the `SCDMS__` pr
 | `SCDMS__DefaultServerHost` | *(empty)* | SharpCoreDB gRPC server host to prefill/auto-connect to. When set, SCDMS skips creating the local `scdb` scratch database. |
 | `SCDMS__DefaultServerPort` | `5001` | gRPC port. Use `443` when the gRPC endpoint is fronted by a TLS-terminating reverse proxy. |
 | `SCDMS__DefaultServerDatabase` | `master` | Database name for the default server connection. |
-| `SCDMS__DefaultServerUsername` | `anonymous` | Username for the default server connection. |
-| `SCDMS__DefaultServerPassword` | *(empty)* | Password for the default server connection. |
+| `SCDMS__DefaultServerUsername` | `anonymous` | Username for the default server connection. The published server image ships `admin`, `writer` and `reader`; the client's own default (`anonymous`) is not a server account, so set a real username. |
+| `SCDMS__DefaultServerPassword` | *(empty)* | Password for the default server connection. Required: the server rejects an empty password with `InvalidCredentials`. |
 | `SCDMS__DefaultServerUseSsl` | `true` | TLS for the gRPC channel. Keep `true`; disable only on trusted plaintext networks. |
-| `SCDMS__DefaultServerPreferHttp3` | `true` | Prefer HTTP/3 (QUIC) when the server supports it. |
+| `SCDMS__DefaultServerPreferHttp3` | `false` | Prefer HTTP/3 (QUIC). Off by default because the container samples publish only TCP ports; enable it only when UDP/QUIC is reachable end-to-end. |
 | `SCDMS__DefaultServerAutoConnect` | `false` | Auto-connect to the default server when the UI opens. |
 
 ### Reverse proxy & gRPC TLS
@@ -119,6 +119,19 @@ Use this when connecting to SharpCoreDB server:
 - `ServerUseSsl`
 - `ServerPreferHttp3`
 - `Password`
+
+Server mode against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.2`: connecting, running queries,
+binding parameters, reading schema metadata (columns, types, primary keys) and the bounded table
+preview all work. The server rejects an empty password (`InvalidCredentials`); the image ships the
+development accounts `admin`, `writer` and `reader`. Two capabilities stay unavailable on purpose:
+
+- **Transactions** — the server's `Begin/Commit/Rollback` endpoints accept the calls without enlisting
+  statements, so every statement runs in autocommit and a rollback would not undo writes.
+- **Staged editing** — it applies a changeset in one atomic transaction, which the server cannot offer
+  yet.
+
+Both are reported in the capability contract with the reason, and
+[`tools/ServerProbe`](../tools/ServerProbe/Program.cs) prints the observed behaviour per image.
 
 ## SQL editor and parameters
 

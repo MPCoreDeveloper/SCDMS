@@ -3,19 +3,21 @@
     <!-- Central Package Management (CPM): all package versions are declared here. -->
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <!-- Local embedded engine and ADO.NET provider. 2.3.1 carries the key-metadata,
-         transaction, LIMIT/OFFSET, quoted-DESC and PRAGMA fixes from SharpCoreDB issue #546. -->
-    <SharpCoreDBVersion>2.3.1</SharpCoreDBVersion>
-    <!-- The published server container is still 2.1.4, so keep the network client and the
-         Aspire hosting integration on that train until a 2.3.1 server image is published.
-         SharpCoreDB.Aspire.Hosting 2.3.1 additionally requires Aspire.Hosting 17.0.0. -->
-    <SharpCoreDBClientVersion>2.1.4</SharpCoreDBClientVersion>
+         transaction, LIMIT/OFFSET, quoted-DESC and PRAGMA fixes from SharpCoreDB issue #546;
+         2.3.2 adds the server-side fixes for issue #550 (duplicate "master" startup failure,
+         gRPC Connect reachability, the discarded Connect JWT and the version it reports). -->
+    <SharpCoreDBVersion>2.3.2</SharpCoreDBVersion>
+    <!-- The network client follows the published 2.3.2 server image. The Aspire hosting
+         integration stays on 2.1.4 because SharpCoreDB.Aspire.Hosting 2.2.0+ requires
+         Aspire.Hosting 17.0.0, while SCDMS pins 13.6.5 for the security fixes. -->
+    <SharpCoreDBClientVersion>2.3.2</SharpCoreDBClientVersion>
     <SharpCoreDBAspireVersion>2.1.4</SharpCoreDBAspireVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageVersion Include="SharpCoreDB" Version="$(SharpCoreDBVersion)" />
     <PackageVersion Include="SharpCoreDB.Data.Provider" Version="$(SharpCoreDBVersion)" />
     <PackageVersion Include="SharpCoreDB.Client" Version="$(SharpCoreDBClientVersion)" />
-    <!-- Aspire hosting integration for the SharpCoreDB server container (same release train). -->
+    <!-- Aspire hosting integration for the SharpCoreDB server container; kept on 2.1.4 (see above). -->
     <PackageVersion Include="SharpCoreDB.Aspire.Hosting" Version="$(SharpCoreDBAspireVersion)" />
     <PackageVersion Include="SafeWebCore" Version="1.7.0" />
     <PackageVersion Include="SharpDispatch" Version="1.0.2" />

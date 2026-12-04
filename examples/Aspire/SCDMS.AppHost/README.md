@@ -3,7 +3,7 @@
 This Aspire host runs SharpCoreDB server and SCDMS as one application, the same topology as the
 production Docker Compose sample in [`samples/docker/`](../../../samples/docker/README.md):
 
-- **SharpCoreDB server** container (`ghcr.io/mpcoredeveloper/sharpcoredb-server`) — HTTPS gRPC
+- **SharpCoreDB server** container (`ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.2`) — HTTPS gRPC
   on container port 5001, HTTPS REST API on container port 8443.
 - **SCDMS** web studio container (`ghcr.io/mpcoredeveloper/scdms`) — plain HTTP on container
   port 8080, auto-wired to the server over **gRPC**.
@@ -40,8 +40,13 @@ Optional overrides:
 # different JWT secret for the dev server (min. 32 characters)
 SCDMS_SERVER_JWT_SECRET="some-random-32-char-secret!" dotnet run
 
-# pin a specific SharpCoreDB server image tag instead of "latest"
-SCDB_IMAGE_TAG="2.1.4" dotnet run
+# SCDMS login for the server container. The image ships the development account "admin"; pass its
+# password out-of-band — SCDMS sends an empty password otherwise and the server answers
+# InvalidCredentials.
+SCDMS_SERVER_PASSWORD="admin123" dotnet run
+
+# pin a different SharpCoreDB server image tag instead of the tested 2.3.2 default
+SCDB_IMAGE_TAG="2.3.2" dotnet run
 ```
 
 The Aspire dashboard opens automatically; the resources (`db`, `admin`) and their endpoints are
@@ -49,9 +54,17 @@ listed there. Open the SCDMS **http** endpoint to reach the web studio.
 
 > Note: with the self-signed `dotnet dev-certs` certificate, the *browser* will warn about the
 > SCDMS endpoint certificate **only if** you open the dashboard/SCDMS over TLS. SCDMS itself
-> serves plain HTTP inside the container. Because SCDMS validates the server certificate, an
-> end-to-end auto-connect over gRPC in this container-only dev setup requires a certificate that
-> is trusted by the SCDMS container — see the TLS section below.
+> serves plain HTTP inside the container. SCDMS validates the server certificate against the OS
+> trust store of *its own* container, so a full auto-connect in this container-only dev setup needs a
+> certificate that the SCDMS container trusts — see the TLS section below.
+>
+> The AppHost pins `2.3.2` (the issue #550 fix: `Connect` works and hands the client a JWT) and passes
+> `SCDMS__DefaultServerUsername` plus, when you set `SCDMS_SERVER_PASSWORD`, the password. Without a
+> trusted certificate the connection reports a TLS error instead of `Unauthenticated`; use the
+> trusted-certificate recipe in
+> [`docs/container-and-aspire-guide.md`](../../../docs/container-and-aspire-guide.md) §5 to verify the
+> data path, and `tools/ServerProbe` to check the server on its own. Server transactions and staged
+> editing stay gated: the server executes every statement in autocommit.
 
 ## TLS & production notes
 

@@ -61,7 +61,7 @@ services:
       - SCDMS__DefaultServerHost=${GRPC_DOMAIN:-scdb.example.com}
       - SCDMS__DefaultServerPort=443
       - SCDMS__DefaultServerDatabase=master
-      - SCDMS__DefaultServerUsername=${SDB_USERNAME:-anonymous}
+      - SCDMS__DefaultServerUsername=${SDB_USERNAME:-admin}
       - SCDMS__DefaultServerPassword=${SDB_PASSWORD:-}
       - SCDMS__DefaultServerUseSsl=true
       - SCDMS__DefaultServerAutoConnect=true
@@ -77,7 +77,7 @@ services:
       start_period: 15s
 
   sharpcoredb:
-    image: ghcr.io/mpcoredeveloper/sharpcoredb-server:latest
+    image: ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.2
     # The image is published on every v* tag. To build it from a local SharpCoreDB checkout,
     # uncomment:
     #   build:
@@ -87,7 +87,6 @@ services:
     environment:
       - Server__Security__TlsCertificatePath=${SERVER_TLS_CERT_PATH:-/app/certs/server.pfx}
       - Server__Security__JwtSecretKey=${SERVER_JWT_SECRET:-change-me-to-a-random-32-char-secret!}
-      - Server__SystemDatabases__Enabled=true
     volumes:
       - sharpcoredb-data:/app/data
       - ./server-certs:/app/certs:ro

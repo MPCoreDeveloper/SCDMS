@@ -19,8 +19,26 @@ public sealed class ViewerSessionStateTests
 
         Assert.Equal("db.example.com:5001/catalog", session.DisplayTarget);
         Assert.True(session.ServerUseSsl);
-        Assert.True(session.ServerPreferHttp3);
+        Assert.False(session.ServerPreferHttp3);
         Assert.DoesNotContain("do-not-display", session.DisplayTarget, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ServerTransport_DefaultsToHttp2ForTcpOnlyContainers()
+    {
+        Assert.False(new ScdmsOptions().DefaultServerPreferHttp3);
+        Assert.False(new ConnectionRequest().ServerPreferHttp3);
+        Assert.False(new ConnectionProfile
+        {
+            Name = "server",
+            ConnectionMode = ViewerConnectionMode.Server
+        }.ServerPreferHttp3);
+        Assert.False(new ViewerSessionState
+        {
+            Name = "server",
+            ConnectionMode = ViewerConnectionMode.Server,
+            Password = "secret"
+        }.ServerPreferHttp3);
     }
 
     [Fact]

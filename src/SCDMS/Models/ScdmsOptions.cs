@@ -133,7 +133,7 @@ public sealed class ScdmsOptions
     /// <summary>
     /// When true, the gRPC channel prefers HTTP/3 when the server advertises it.
     /// </summary>
-    public bool DefaultServerPreferHttp3 { get; set; } = true;
+    public bool DefaultServerPreferHttp3 { get; set; } = false;
 
     /// <summary>
     /// When true and <see cref="DefaultServerHost"/> is set, SCDMS connects to the default

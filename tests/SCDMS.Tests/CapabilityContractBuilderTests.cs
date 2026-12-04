@@ -172,10 +172,33 @@ public sealed class CapabilityContractBuilderTests
         Assert.Equal("gRPC", contract.Connection?.Protocol);
         Assert.True(contract.Connection?.ReadOnly);
         Assert.Equal("db.example.com:5001/catalog", contract.Connection?.Target);
+
+        // Server mode connects (SharpCoreDB 2.3.2 fixed Connect), so queries, parameters and browsing
+        // are offered; the server's transaction endpoints do not enrol statements, so transactions and
+        // staged editing stay gated.
+        Assert.True(GetFeature(contract, "sql.query").IsOffered);
+        Assert.True(GetFeature(contract, "sql.parameters").IsOffered);
+        Assert.True(GetFeature(contract, "data.browse").IsOffered);
+
+        FeatureCapability transactions = GetFeature(contract, "sql.transactions");
+        Assert.Equal(CapabilityState.Unknown, transactions.Engine);
+        Assert.Equal(CapabilityState.Unavailable, transactions.Studio);
+        Assert.False(transactions.IsOffered);
+        Assert.Contains("autocommit", transactions.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        FeatureCapability metadata = GetFeature(contract, "schema.metadata");
+        Assert.Equal(CapabilityState.Limited, metadata.Engine);
+        Assert.Equal(CapabilityState.Limited, metadata.Studio);
+        Assert.Contains("PRAGMA", metadata.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        FeatureCapability editData = GetFeature(contract, "data.edit");
+        Assert.Equal(CapabilityState.Unavailable, editData.Studio);
+        Assert.False(editData.IsOffered);
+        Assert.Contains("transaction", editData.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
         FeatureCapability metrics = GetFeature(contract, "server.metrics");
         Assert.Equal(CapabilityState.Unknown, metrics.Engine);
         Assert.Contains("management endpoint", metrics.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal(CapabilityState.Unknown, GetFeature(contract, "sql.transactions").Engine);
         Assert.DoesNotContain("super-secret-password", json, StringComparison.Ordinal);
         Assert.DoesNotContain("operator", json, StringComparison.Ordinal);
         Assert.Contains("\"Available\"", json, StringComparison.Ordinal);

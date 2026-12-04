@@ -94,15 +94,19 @@ rows as arrays aligned with `columns`.
 ## Transactions
 
 SCDMS wires async executions to the same session transaction connection and serializes execution
-against commit/rollback with a per-transaction gate. SharpCoreDB **2.3.1** fixes the local ADO.NET
-provider commit defect from issue #546; the former canary
+against commit/rollback with a per-transaction gate. SharpCoreDB **2.3.2** includes the fix for the
+local ADO.NET provider commit defect from issue #546; the former canary
 `TransactionScope_RunsOnTheLiveConnectionUntilCommit` now runs in CI.
 
 - Local directory and single-file connections advertise `sql.transactions` as offered.
-- Read-only local connections and server-mode connections keep Studio transactions limited or
+- Read-only local connections keep Studio transactions limited; server-mode connections keep them
   unavailable and explain why in the capability contract.
-- The published server container is 2.3.1 since 2026-12-04 (2.1.4 before that), so server-side
-  transactions can be re-evaluated against a 2.3.1 image; they stay gated until that check passes.
+- The published server container is 2.3.2 since 2026-12-04 (2.1.4 before that). `Connect` works and
+  issues a JWT the client sends as `Bearer`, but the server's `Begin/Commit/Rollback` endpoints accept
+  the calls without enlisting statements: every statement runs in autocommit, so a rollback would not
+  undo writes. Server-side transactions therefore stay gated until SharpCoreDB enrols statements in
+  the session transaction; [`tools/ServerProbe`](../tools/ServerProbe/Program.cs) reports the observed
+  behaviour for a given image.
 - The staged Data changeset endpoint uses a dedicated local connection and one provider transaction;
   see [data-preview.md](data-preview.md).
 

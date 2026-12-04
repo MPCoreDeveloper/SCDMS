@@ -7,7 +7,7 @@ namespace SCDMS.Tests;
 /// Verifies that the application's exact SharpCoreDB package line can open a local
 /// directory database, write data, query it and reopen it on .NET 11.
 /// </summary>
-public sealed class SharpCoreDb21IntegrationTests
+public sealed class SharpCoreDbIntegrationTests
 {
     [Fact]
     public async Task LocalDirectoryDatabase_RoundTripsDataAndPersistsAcrossReopen()

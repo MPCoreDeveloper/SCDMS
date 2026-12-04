@@ -112,12 +112,50 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
 
     private async Task<IReadOnlyList<string>> GetServerTableNamesAsync(ViewerSessionState session, CancellationToken cancellationToken)
     {
-        var sql = "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name";
-        var result = await ExecuteServerQueryAsync(session, sql, cancellationToken).ConfigureAwait(false);
-        return [.. result.Select(static row => row.Count == 0 ? string.Empty : row[0] ?? string.Empty)
+        // The server runs sqlite_master against the engine's virtual table, which answers with its own
+        // five columns (type, name, tbl_name, rootpage, sql), ignores the projection and the ORDER BY,
+        // and sends no column names. Asking for those five columns in that order keeps the positional
+        // read valid if a later server starts honouring the projection.
+        var result = await ExecuteServerQueryAsync(
+            session,
+            "SELECT type, name, tbl_name, rootpage, sql FROM sqlite_master WHERE type='table'",
+            cancellationToken).ConfigureAwait(false);
+
+        return [.. result
+            .Select(static row => ReadSqliteMasterName(row, rowIndex: 1))
             .Where(static name => !string.IsNullOrWhiteSpace(name))
+            .Select(static name => name!)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(static name => name, StringComparer.OrdinalIgnoreCase)];
     }
+
+    /// <summary>
+    /// Reads one value out of a <c>sqlite_master</c> row. The documented shape is
+    /// <c>type, name, tbl_name, rootpage, sql</c>; a server that honours the projection returns only
+    /// the requested column, which is then the single column of the row.
+    /// </summary>
+    private static string? ReadSqliteMasterName(IReadOnlyList<string?> row, int rowIndex) =>
+        row.Count switch
+        {
+            0 => null,
+            1 => row[0],
+            _ => row[rowIndex]
+        };
+
+    /// <summary>
+    /// Reads the object names of a <c>sqlite_master</c> result for one table. The server does not
+    /// apply the <c>tbl_name</c> filter, so rows are filtered here when the row carries that column.
+    /// </summary>
+    private static IReadOnlyList<string> ReadServerObjectNames(
+        IReadOnlyList<IReadOnlyList<string?>> rows,
+        string tableName) =>
+        [.. rows
+            .Where(row => row.Count < 3
+                || string.Equals(row[2], tableName, StringComparison.OrdinalIgnoreCase))
+            .Select(static row => ReadSqliteMasterName(row, rowIndex: 1))
+            .Where(static name => !string.IsNullOrWhiteSpace(name))
+            .Select(static name => name!)
+            .Distinct(StringComparer.OrdinalIgnoreCase)];
 
     private async Task<TableMetadata?> GetServerTableMetadataAsync(ViewerSessionState session, string tableName, CancellationToken cancellationToken)
     {
@@ -150,12 +188,12 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
 
         var indexRows = await ExecuteServerQueryAsync(
             session,
-            $"SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='{escapedTableName}' ORDER BY name",
+            $"SELECT type, name, tbl_name, rootpage, sql FROM sqlite_master WHERE type='index' AND tbl_name='{escapedTableName}'",
             cancellationToken).ConfigureAwait(false);
 
         var triggerRows = await ExecuteServerQueryAsync(
             session,
-            $"SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='{escapedTableName}' ORDER BY name",
+            $"SELECT type, name, tbl_name, rootpage, sql FROM sqlite_master WHERE type='trigger' AND tbl_name='{escapedTableName}'",
             cancellationToken).ConfigureAwait(false);
 
         return new TableMetadata
@@ -163,8 +201,8 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
             Name = tableName,
             Columns = columns,
             PrimaryKeyColumns = primaryKeyColumns,
-            Indexes = [.. indexRows.Select(static row => row.Count == 0 ? string.Empty : row[0] ?? string.Empty).Where(static name => !string.IsNullOrWhiteSpace(name))],
-            Triggers = [.. triggerRows.Select(static row => row.Count == 0 ? string.Empty : row[0] ?? string.Empty).Where(static name => !string.IsNullOrWhiteSpace(name))],
+            Indexes = ReadServerObjectNames(indexRows, tableName),
+            Triggers = ReadServerObjectNames(triggerRows, tableName),
             Ddl = BuildDdl(tableName, columns, primaryKeyColumns, [])
         };
     }
