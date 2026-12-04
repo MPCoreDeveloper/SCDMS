@@ -16,7 +16,22 @@ public sealed class ScdmsOptions
 
     public int ResultRowLimit { get; set; } = 200;
 
+    /// <summary>Maximum rows written into one server-side export spool file.</summary>
+    public int MaxExportRows { get; set; } = 1_000_000;
+
+    /// <summary>Maximum bytes written into one server-side export spool file.</summary>
+    public long MaxExportBytes { get; set; } = 256L * 1024 * 1024;
+
+    /// <summary>
+    /// Directory for temporary export spool files. When empty, uses
+    /// &lt;DataDirectory&gt;/export-spool. Spool files are always deleted after the download.
+    /// </summary>
+    public string ExportSpoolDirectory { get; set; } = string.Empty;
+
     public int MaxRecentConnections { get; set; } = 8;
+
+    /// <summary>Maximum number of simultaneously open browser connections.</summary>
+    public int MaxConnections { get; set; } = 12;
 
     public int MaxSavedQueries { get; set; } = 50;
 

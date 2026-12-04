@@ -9,6 +9,9 @@ public sealed record class QueryHistoryItem
 
     public required string SqlPreview { get; init; }
 
+    /// <summary>Full SQL text for reloading a history entry. Older files may contain an empty value.</summary>
+    public string Sql { get; init; } = string.Empty;
+
     public string ParametersJson { get; init; } = string.Empty;
 
     public ViewerConnectionMode ConnectionMode { get; init; }

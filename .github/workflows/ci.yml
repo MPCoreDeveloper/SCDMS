@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 env:
-  DOTNET_VERSION: '10.0.x'
+  DOTNET_VERSION: '11.0.x'
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
   DOTNET_NOLOGO: true
@@ -29,7 +29,7 @@ jobs:
     - name: Checkout
       uses: actions/checkout@v7
 
-    - name: Setup .NET 10
+    - name: Setup .NET 11
       uses: actions/setup-dotnet@v6
       with:
         dotnet-version: ${{ env.DOTNET_VERSION }}
@@ -40,6 +40,9 @@ jobs:
     - name: Fail on deprecated NuGet packages
       shell: pwsh
       run: |
+        # Direct references only: current xUnit/MSTest runners transitively carry
+        # Microsoft.Testing.Platform 2.x, which NuGet labels Legacy although it is the
+        # current maintained line. The transitive vulnerability audit remains mandatory below.
         $output = dotnet list SCDMS.slnx package --deprecated --configfile NuGet.Config
         $outputText = $output | Out-String
         Write-Host $outputText
@@ -51,7 +54,7 @@ jobs:
     - name: Fail on vulnerable NuGet packages
       shell: pwsh
       run: |
-        $output = dotnet list SCDMS.slnx package --vulnerable --configfile NuGet.Config
+        $output = dotnet list SCDMS.slnx package --vulnerable --configfile NuGet.Config --include-transitive
         $outputText = $output | Out-String
         Write-Host $outputText
         if ($outputText -match "has the following vulnerable packages") {
@@ -61,6 +64,24 @@ jobs:
 
     - name: Build
       run: dotnet build SCDMS.slnx --configuration Release --no-restore /p:ContinuousIntegrationBuild=true
+
+    - name: Test
+      run: dotnet test tests/SCDMS.Tests/SCDMS.Tests.csproj --configuration Release --no-build --no-restore
+
+    - name: Mutation tests (xUnit v3 + Stryker.NET)
+      if: runner.os == 'Linux'
+      working-directory: tests/SCDMS.Tests
+      run: |
+        dotnet tool restore
+        dotnet stryker --config-file stryker-config.json
+
+    - name: Upload mutation report
+      if: always() && runner.os == 'Linux'
+      uses: actions/upload-artifact@v7
+      with:
+        name: stryker-mutation-report
+        path: tests/SCDMS.Tests/StrykerOutput/**/reports/
+        if-no-files-found: warn
 
     - name: Smoke test (start app, expect HTTPS 200)
       shell: pwsh
@@ -88,3 +109,41 @@ jobs:
         finally {
           Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
         }
+
+  e2e:
+    name: Browser E2E (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [ chromium, firefox, webkit ]
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v7
+
+    - name: Setup .NET 11
+      uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: ${{ env.DOTNET_VERSION }}
+
+    - name: Restore
+      run: dotnet restore SCDMS.slnx --configfile NuGet.Config
+
+    - name: Build
+      run: dotnet build SCDMS.slnx --configuration Release --no-restore /p:ContinuousIntegrationBuild=true
+
+    - name: Cache Playwright browsers
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ matrix.browser }}-${{ hashFiles('Directory.Packages.props') }}
+
+    - name: Install ${{ matrix.browser }}
+      run: pwsh tests/SCDMS.E2E/bin/Release/net11.0/playwright.ps1 install --with-deps ${{ matrix.browser }}
+
+    - name: Run browser tests
+      env:
+        SCDMS_E2E_BROWSER: ${{ matrix.browser }}
+      run: dotnet test tests/SCDMS.E2E/SCDMS.E2E.csproj --configuration Release --no-build --no-restore

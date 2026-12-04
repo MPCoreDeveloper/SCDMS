@@ -28,9 +28,18 @@ Al het SCDMS ⇄ SharpCoreDB-dataverkeer loopt over **gRPC**. Browser-URL in de 
 ## Prerequisites (SharpCoreDB-repo) — klaar
 
 1. ✅ **Server-image gepubliceerd** → `ghcr.io/mpcoredeveloper/sharpcoredb-server`
-   (`linux/amd64` + `linux/arm64`, getagd op elke `v*`-tag).
-2. ✅ **`SharpCoreDB.Aspire.Hosting`-pakket gepubliceerd** → versie `2.0.0.3`
-   (dependency: `Aspire.Hosting` 13.5.3, net10.0).
+   (`linux/amd64` + `linux/arm64`, getagd op elke `v*`-tag én via `workflow_dispatch` met een
+   `version`-input). Sinds 2026-12-04 staat `2.3.1` en `latest` in het register; vóór die datum was
+   `latest` nog `2.1.4`, omdat geen enkele release sinds 2.1.4 een `v*`-tag had gemaakt en de
+   Docker-workflow dus nooit draaide.
+2. ✅ **`SharpCoreDB.Aspire.Hosting`-pakket gepubliceerd** → versie `2.1.4`
+   (dependency: `Aspire.Hosting` 13.6.5+, net11.0; SCDMS pint de securitypatch 13.6.5).
+
+> **Versiesplit:** de lokale embedded engine en ADO.NET-provider gebruiken SharpCoreDB **2.3.1**
+> (issue #546 fixes). De netwerkclient en de Aspire-host blijven op **2.1.4**, maar de
+> **servercontainer kan wél naar 2.3.1** — pin hem met `.WithImageTag("2.3.1")`. Dat is een aparte knop:
+> `SharpCoreDB.Aspire.Hosting` 2.3.1 hangt aan `Aspire.Hosting` 17.0.0 (zo staat het in zijn nuspec) en dat
+> past niet bij de 13.6.5-pin, terwijl de image-tag geen pakketafhankelijkheid is.
 
 Publieke API die dit repo gebruikt:
 

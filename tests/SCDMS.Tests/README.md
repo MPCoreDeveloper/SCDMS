@@ -1,0 +1,60 @@
+# SCDMS tests
+
+The test suite uses **xUnit.net v3** on Microsoft.Testing.Platform and targets .NET 11.
+
+## Unit and integration tests
+
+```bash
+dotnet test tests/SCDMS.Tests/SCDMS.Tests.csproj
+```
+
+- `CsvImportBuilderTests`: CSV parsing, type inference, SQL literal/identifier escaping.
+- `CapabilityContractBuilderTests`: capability states, target metadata and transaction gating reasons.
+- `CatalogServiceTests`: table search and inspector mapping for columns, indexes, triggers and DDL.
+- `SqlParsingTests`: batch splitting, comments/literals and parameter parsing.
+- `SqlSafetyClassifierTests`: Safe Mode top-level keyword/WHERE classification, quoted text/comment
+  spoofing and unknown-statement handling.
+- `ExecutionCoordinatorTests`: real SharpCoreDB execution, cancellation, limits, Safe Mode and the skipped
+  transaction canary for the upstream provider commit fix.
+- `WorkspaceTests`: credential-free target keys, workspace visibility, saved-query slots and history
+  redaction of bound parameter values.
+- `ConnectionRegistryTests`: legacy session migration, multi-connection add/replace/activate/remove and
+  credential-free descriptors with per-connection capabilities.
+- `QueryExportServiceTests`: real SharpCoreDB CSV/JSON spooling, parameter binding, escaping, typed JSON,
+  row limits and cleanup.
+- `TableDataServiceTests`: bounded read-only previews, identifier validation/quoting, sort directions,
+  limit clamping, `hasMore` semantics and explicit editing-unavailable metadata.
+- `SchemaProbeTests`: SharpCoreDB 2.1.4 SQL contract for quoted identifiers, `LIMIT` and descending sorts.
+- `ViewerSessionStateTests`: connection display semantics and password non-disclosure.
+- `SharpCoreDb21IntegrationTests`: real SharpCoreDB 2.1 directory database write/read/reopen cycle.
+
+## Mutation tests
+
+Stryker.NET is pinned in the repository tool manifest and runs against the same xUnit v3 suite:
+
+```bash
+dotnet tool restore
+cd tests/SCDMS.Tests
+dotnet stryker --config-file stryker-config.json
+```
+
+The current phase-0 mutation scope is deliberately limited to product code covered by the first tests:
+
+- `Services/CsvImportBuilder.cs`
+- `Services/CapabilityContractBuilder.cs`
+- `Services/CatalogService.cs`
+- `Services/ConnectionRegistry.cs`
+- `Services/ConnectionTargetKey.cs`
+- `Services/ExportValueFormatter.cs`
+- `Services/SqlParameterParser.cs`
+- `Services/SqlStatementParser.cs`
+- `Services/TableDataService.cs`
+- `Services/WorkspaceVisibility.cs`
+- `Models/DatabaseCapabilities.cs`
+- `Models/ViewerSessionState.cs`
+
+The measured baseline is 90.99%. CI fails below the 85% break threshold and uploads the HTML/JSON reports from `StrykerOutput/`. Expand the `mutate` list as test coverage grows; do not lower the threshold to accommodate untested production code.
+
+`SqlSafetyClassifier` has dedicated branch and spoofing tests but is intentionally excluded from the mutation scope: its case-insensitive keyword set produces equivalent mutants and tokenizer-boundary mutants are better covered by deterministic tests than by noisy mutation runs.
+
+Browser E2E tests live in [`../SCDMS.E2E`](../SCDMS.E2E/README.md) and run separately so the unit/integration matrix does not require browser binaries.

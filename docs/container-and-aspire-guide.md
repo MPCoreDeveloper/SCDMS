@@ -49,12 +49,18 @@ certificate** with SCDMS running on the host for a green data-path test. Both re
 ## 2. Prerequisites
 
 - **Docker** (Docker Desktop or a Linux engine) with the `docker compose` plugin, engine running.
-- **.NET 10 SDK** (the repo's `global.json` pins `10.0.400`).
+- **.NET 11 SDK** (the repo's `global.json` pins `11.0.100`).
 - Ports free: `80`/`443` (Compose/Caddy), `5001`/`8443` (server), `8080` (SCDMS),
   plus dynamically allocated Aspire ports.
 - Container images:
 
-  - `ghcr.io/mpcoredeveloper/sharpcoredb-server` — **published** (tag `2.0.0.3` / `latest`).
+  - `ghcr.io/mpcoredeveloper/sharpcoredb-server` — **published** (tag `2.3.1` / `latest` since
+    2026-12-04; `latest` pointed at `2.1.4` before that because no `v*` tag made the Docker workflow
+    run). The SCDMS local embedded engine/provider use SharpCoreDB `2.3.1`, so server mode and local
+    mode now run the same engine version — pin it with `.WithImageTag("2.3.1")`. The
+    `SharpCoreDB.Aspire.Hosting` *package* is a separate decision: `2.3.1` depends on `Aspire.Hosting`
+    17.0.0 (its nuspec pins that), while SCDMS pins 13.6.5, so the image tag can move without the
+    hosting package.
   - `ghcr.io/mpcoredeveloper/scdms` — built on `v*` tags. **Not published yet** → build locally:
 
     ```bash
@@ -211,7 +217,7 @@ cd <repo-root>/SCDMS
 docker build -t ghcr.io/mpcoredeveloper/scdms:latest .
 
 # 2) Pull the published server image
-docker pull ghcr.io/mpcoredeveloper/sharpcoredb-server:2.0.0.3
+docker pull ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.1
 
 # 3) Development certificate for the server container
 cd examples/Aspire/SCDMS.AppHost
@@ -269,13 +275,18 @@ because you trust it on the host.
 
 ```bash
 # 1) Server container on host ports, using the dev PFX from §3.2/§4.1
+#    The PFX is password-protected (dotnet dev-certs -ep … -p <pw>), so the password has to be passed in
+#    Server__Security__TlsCertificatePassword. Without it the container exits with
+#    "CryptographicException: The certificate data cannot be read with the provided password" — there is no
+#    password-less mode for a protected PFX, and TlsPrivateKeyPath is only read for PEM certificates.
 docker run -d --name scdb-test \
-  -p 5001:5001 -p 8443:8443 \
+  -p 5001:5001 -p 8443:8443 -p 5433:5433 \
   -e Server__Security__JwtSecretKey="some-random-secret-of-at-least-32-chars!" \
   -e Server__Security__TlsCertificatePath=/certs/server.pfx \
+  -e Server__Security__TlsCertificatePassword=devonly \
   -e Server__SystemDatabases__Enabled=true \
   -v "$(pwd)/server-certs:/certs:ro" \
-  ghcr.io/mpcoredeveloper/sharpcoredb-server:2.0.0.3
+  ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.1
 
 # 2) Health check the server
 curl -fsk https://localhost:8443/api/v1/health
@@ -349,7 +360,7 @@ accept an optional `imageTag` and a fixed host `port` for the HTTP endpoint.
 | Caddy logs certificate errors | Domain does not resolve publicly, or ports 80/443 blocked | Use real public DNS + open ports for Let's Encrypt, or switch to the local `localhost` smoke test (§3.4). |
 | SCDMS UI opens but shows a server connection error | SCDMS cannot validate a self-signed server certificate | Expected with self-signed dev certs. Use a public-domain proxy (Option A) or the trusted local recipe (§5). |
 | Aspire resources run but SCDMS does not connect | Same certificate validation + wrong `SCDMS__DefaultServer*` | Verify env via `docker inspect` (§4.2); for a green connect use §5. |
-| `dotnet` uses the wrong SDK version | Machine default is not .NET 10 | The repo's `global.json` requires a .NET 10 SDK (10.0.400). Install it; VS Code/`dotnet` pick it up automatically. |
+| `dotnet` uses the wrong SDK version | Machine default is not .NET 11 | The repo's `global.json` requires a .NET 11 SDK (11.0.100). Install it; VS Code/`dotnet` pick it up automatically. |
 | `docker compose`/Aspire says image not found for `scdms` | Official SCDMS image not published yet | Build it locally: `docker build -t ghcr.io/mpcoredeveloper/scdms:latest .` |
 
 ---

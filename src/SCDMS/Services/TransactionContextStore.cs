@@ -152,6 +152,9 @@ public sealed class TransactionContext
 
     public SharpCoreDB.Client.SharpCoreDBTransaction? ServerTransaction { get; init; }
 
+    /// <summary>Serializes execution and transaction lifecycle operations on this context.</summary>
+    public SemaphoreSlim Gate { get; } = new(1, 1);
+
     /// <summary>UTC timestamp of the last access, used for stale-sweeping.</summary>
     public DateTimeOffset LastUsedUtc { get; private set; } = DateTimeOffset.UtcNow;
 

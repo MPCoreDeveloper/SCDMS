@@ -1,0 +1,202 @@
+@page "/studio"
+@model Scdms.Pages.StudioModel
+@{
+    ViewData["Title"] = "Query";
+    ViewData["StudioTarget"] = Model.ActiveSession?.DisplayTarget;
+    Layout = "_StudioLayout";
+}
+
+<div class="studio-body">
+    <nav class="studio-rail" aria-label="Studio activities">
+        <button type="button" class="studio-rail__item studio-rail__item--active"
+                data-studio-mode-target="query" aria-current="page">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3h9l3 3v11H4zM12 3v4h4M7 10h6M7 13h6" /></svg>
+            <span>Query</span>
+        </button>
+        <button type="button" class="studio-rail__item"
+                data-studio-mode-target="data" title="Read-only table preview">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><ellipse cx="10" cy="5" rx="6" ry="2.5" /><path d="M4 5v5c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5V5M4 10v5c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5v-5" /></svg>
+            <span>Data</span>
+        </button>
+        <button type="button" class="studio-rail__item" disabled title="Analytics Studio is next">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 16V9M8 16V5M13 16v-4M18 16V3" /></svg>
+            <span>Analyze</span>
+        </button>
+        <button type="button" class="studio-rail__item" disabled title="Search Studio is next">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5" /><path d="m12.5 12.5 4 4" /></svg>
+            <span>Search</span>
+        </button>
+    </nav>
+
+    <aside class="studio-sidebar" aria-label="Workspace">
+        <div class="studio-sidebar__header">
+            <span id="studio-sidebar-title">Objects</span>
+            <span id="studio-sidebar-count" class="studio-count">@Model.Tables.Count</span>
+        </div>
+        <div class="studio-sidebar-tabs" role="tablist" aria-label="Workspace views">
+            <button type="button" class="studio-sidebar-tab studio-sidebar-tab--active"
+                    data-studio-pane-target="objects" role="tab" aria-selected="true">Objects</button>
+            <button type="button" class="studio-sidebar-tab"
+                    data-studio-pane-target="saved" role="tab" aria-selected="false">Saved</button>
+            <button type="button" class="studio-sidebar-tab"
+                    data-studio-pane-target="history" role="tab" aria-selected="false">History</button>
+        </div>
+
+        <div data-studio-pane="objects">
+            <input id="studio-object-filter" class="studio-filter" type="search"
+                   placeholder="Filter tables…" aria-label="Filter tables" autocomplete="off" />
+            <div class="studio-sidebar__database">
+                <span class="studio-status-dot" aria-hidden="true"></span>
+                <span class="studio-truncate scdb-mono" title="@Model.ActiveSession?.DisplayTarget">
+                    @Model.ActiveSession?.Name
+                </span>
+            </div>
+            @if (!string.IsNullOrWhiteSpace(Model.LoadError))
+            {
+                <p class="studio-sidebar__error">@Model.LoadError</p>
+            }
+            <ul id="studio-table-list" class="studio-tree" aria-label="Tables">
+                @foreach (string table in Model.Tables)
+                {
+                    <li>
+                        <button type="button" data-studio-table="@table" title="@table">
+                            <svg viewBox="0 0 14 14" aria-hidden="true"><rect x="1" y="2" width="12" height="10" rx="1" /><path d="M1 5h12M4 2v10" /></svg>
+                            <span class="studio-truncate">@table</span>
+                        </button>
+                    </li>
+                }
+            </ul>
+
+            <section id="studio-inspector" class="studio-inspector" aria-label="Object inspector" hidden>
+                <header class="studio-inspector__header">
+                    <span>Inspector</span>
+                    <button type="button" id="studio-inspector-close" class="studio-inspector__close"
+                            title="Close inspector" aria-label="Close inspector">×</button>
+                </header>
+                <div id="studio-inspector-body" class="studio-inspector__body"></div>
+            </section>
+        </div>
+
+        <div data-studio-pane="saved" hidden>
+            <div class="studio-pane-actions">
+                <button type="button" id="studio-save-query" class="studio-button">Save current query</button>
+            </div>
+            <ul id="studio-saved-list" class="studio-tree studio-workspace-list" aria-label="Saved queries"></ul>
+        </div>
+
+        <div data-studio-pane="history" hidden>
+            <div class="studio-pane-actions">
+                <button type="button" id="studio-refresh-workspace" class="studio-button">Refresh history</button>
+            </div>
+            <ul id="studio-history-list" class="studio-tree studio-workspace-list" aria-label="Query history"></ul>
+        </div>
+    </aside>
+
+    <section class="studio-workspace" aria-label="Query workspace"
+             data-studio-target-key="@Model.TargetKey">
+        <div class="studio-tabbar">
+            <div id="studio-query-tabs" class="studio-query-tabs" role="tablist" aria-label="Query tabs"></div>
+            <button type="button" id="studio-new-tab" class="studio-tab-add" title="New query tab" aria-label="New query tab">+</button>
+            <span class="studio-tabbar__mode">Async execution</span>
+        </div>
+
+        <div class="studio-editor-area">
+            <div class="studio-editor-toolbar">
+                <span class="studio-editor-toolbar__label">SQL</span>
+                <input id="studio-parameters" class="studio-parameters" type="text"
+                       placeholder='Parameters JSON, e.g. {"@@id": 1}' aria-label="Parameters JSON"
+                       autocomplete="off" spellcheck="false" />
+                <button type="button" id="studio-run" class="studio-button studio-button--primary">
+                    <span aria-hidden="true">▶</span> Run
+                </button>
+                <button type="button" id="studio-cancel" class="studio-button studio-button--danger" hidden>
+                    Cancel
+                </button>
+                <span class="studio-shortcut">F5 / Ctrl+Enter</span>
+            </div>
+
+            <form id="studio-execute-form" class="studio-editor-form">
+                <textarea id="scdb-sql-editor" class="scdb-editor-textarea studio-editor"
+                          aria-label="SQL query"
+                          spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off">SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;</textarea>
+            </form>
+
+            <div class="studio-txbar" aria-label="Transaction controls">
+                <span id="studio-tx-state" class="studio-tx-state">No transaction</span>
+                <button type="button" id="studio-tx-begin" class="studio-button">Begin transaction</button>
+                <button type="button" id="studio-tx-commit" class="studio-button" disabled>Commit</button>
+                <button type="button" id="studio-tx-rollback" class="studio-button studio-button--danger" disabled>Rollback</button>
+            </div>
+        </div>
+
+        <section class="studio-results-panel" aria-label="Execution results">
+            <header class="studio-results-header">
+                <span>Results</span>
+                <span id="studio-execution-status" class="studio-execution-status" role="status" aria-live="polite">
+                    Ready
+                </span>
+            </header>
+            <div id="studio-results" class="studio-results">
+                <div class="studio-empty">
+                    <strong>No execution yet</strong>
+                    <span>Run a statement to receive typed results from SharpCoreDB.</span>
+                </div>
+            </div>
+        </section>
+    </section>
+
+    <section id="studio-data-workspace" class="studio-workspace studio-data-workspace"
+             aria-label="Table data preview" hidden>
+        <div class="studio-tabbar">
+            <span class="studio-data-title">Data</span>
+            <span id="studio-data-mode" class="studio-tabbar__mode">Read-only</span>
+        </div>
+
+        <div class="studio-data-toolbar">
+            <label class="studio-data-field" for="studio-data-table">
+                Table
+                <select id="studio-data-table" class="studio-data-select"></select>
+            </label>
+            <label class="studio-data-field" for="studio-data-limit">
+                Rows
+                <select id="studio-data-limit" class="studio-data-select">
+                    <option value="50">50</option>
+                    <option value="100" selected>100</option>
+                    <option value="200">200</option>
+                </select>
+            </label>
+            <button type="button" id="studio-data-refresh" class="studio-button">Refresh</button>
+            <button type="button" id="studio-data-save" class="studio-button studio-button--primary" disabled>
+                Save changes
+            </button>
+            <button type="button" id="studio-data-discard" class="studio-button" disabled>
+                Discard
+            </button>
+            <span id="studio-data-status" class="studio-data-status" role="status" aria-live="polite">
+                Choose a table
+            </span>
+        </div>
+
+        <p id="studio-data-note" class="studio-data-note" hidden></p>
+
+        <section class="studio-results-panel" aria-label="Table preview results">
+            <header class="studio-results-header">
+                <span id="studio-data-caption">First rows</span>
+                <span id="studio-data-meta" class="studio-data-meta"></span>
+            </header>
+            <div id="studio-data-grid" class="studio-results">
+                <div class="studio-empty">
+                    <strong>No table selected</strong>
+                    <span>Select a table to preview its rows. This view is read-only.</span>
+                </div>
+            </div>
+        </section>
+    </section>
+</div>
+
+<footer class="studio-statusbar">
+    <span><span class="studio-status-dot" aria-hidden="true"></span> Connected</span>
+    <span class="scdb-mono">@Model.ActiveSession?.DisplayTarget</span>
+    <span>@Model.ActiveSession?.LocalStorageMode</span>
+    <span id="studio-status-message" class="studio-statusbar__message">Async execution ready</span>
+</footer>

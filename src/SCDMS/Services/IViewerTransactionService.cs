@@ -8,6 +8,8 @@ namespace Scdms.Services;
 /// </summary>
 public interface IViewerTransactionService
 {
+    bool TryGetExecutionScope(out TransactionExecutionScope? scope);
+
     /// <summary>
     /// Gets the active transaction state for the session.
     /// </summary>
@@ -54,3 +56,12 @@ public interface IViewerTransactionService
     /// <returns><see langword="true"/> when a server transaction connection is active.</returns>
     bool TryGetServerExecutionConnection(out SharpCoreDB.Client.SharpCoreDBConnection? connection);
 }
+
+/// <summary>
+/// Serialized access to one session's live transaction connection.
+/// </summary>
+public sealed record TransactionExecutionScope(
+    ViewerConnectionMode ConnectionMode,
+    SharpCoreDBConnection? LocalConnection,
+    SharpCoreDB.Client.SharpCoreDBConnection? ServerConnection,
+    SemaphoreSlim Gate);

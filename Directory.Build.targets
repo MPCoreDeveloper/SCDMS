@@ -1,0 +1,8 @@
+<Project>
+  <!-- Enable .NET 11 Runtime Async once for every project. This file is imported after
+       each project body, so the TargetFramework condition is evaluated correctly.
+       Opt out per project with <UseRuntimeAsync>false</UseRuntimeAsync>. -->
+  <PropertyGroup Condition="$(TargetFramework.StartsWith('net11.0')) AND '$(UseRuntimeAsync)' != 'false'">
+    <Features>$(Features);runtime-async=on</Features>
+  </PropertyGroup>
+</Project>

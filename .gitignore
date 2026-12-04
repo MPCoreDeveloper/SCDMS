@@ -13,6 +13,7 @@ publish/
 
 ## Test results
 TestResults/
+StrykerOutput/
 *.trx
 coverage*.xml
 

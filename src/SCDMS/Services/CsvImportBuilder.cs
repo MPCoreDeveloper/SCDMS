@@ -22,11 +22,6 @@ public static class CsvImportBuilder
         }
 
         var headers = ParseCsvLine(lines[0]);
-        if (headers.Count == 0)
-        {
-            throw new InvalidOperationException("CSV header row is empty.");
-        }
-
         var uniqueHeaders = headers
             .Select((header, index) => (header: string.IsNullOrWhiteSpace(header) ? $"Column{index + 1}" : header.Trim(), index))
             .ToList();

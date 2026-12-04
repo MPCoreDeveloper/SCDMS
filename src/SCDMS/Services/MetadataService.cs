@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using SharpCoreDB;
 using SharpCoreDB.Client;
@@ -68,15 +69,29 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
             return null;
         }
 
+        var tableInfo = metadataProvider.GetTables()
+            .FirstOrDefault(table => string.Equals(table.Name, tableName, StringComparison.OrdinalIgnoreCase));
+
         var columns = metadataProvider.GetColumns(tableName)
             .Select(static column => new TableColumnMetadata
             {
                 Name = column.Name,
                 DataType = column.DataType,
                 IsNullable = column.IsNullable,
-                IsHidden = column.IsHidden
+                IsHidden = column.IsHidden,
+                IsPrimaryKey = column.IsPrimaryKey,
+                IsUnique = column.IsUnique,
+                IsAutoIncrement = column.IsAutoIncrement,
+                DefaultValue = FormatDefault(column.DefaultValue),
+                DefaultExpression = column.DefaultExpression
             })
             .ToArray();
+
+        IReadOnlyList<string> primaryKeyColumns = tableInfo?.PrimaryKeyColumns ?? [];
+        IReadOnlyList<IReadOnlyList<string>> uniqueConstraints =
+            tableInfo?.UniqueConstraints is { } constraints
+                ? [.. constraints.Select(static constraint => (IReadOnlyList<string>)[.. constraint])]
+                : [];
 
         var escapedTableName = tableName.Replace("'", "''", StringComparison.Ordinal);
         var indexes = TryGetLocalObjectNames(database, $"SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='{escapedTableName}' ORDER BY name");
@@ -84,11 +99,14 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
 
         return new TableMetadata
         {
-            Name = tableName,
+            Name = tableInfo?.Name ?? tableName,
             Columns = columns,
+            PrimaryKeyColumns = primaryKeyColumns,
+            UniqueConstraints = uniqueConstraints,
+            RowIdColumn = tableInfo?.RowIdColumn,
             Indexes = indexes,
             Triggers = triggers,
-            Ddl = BuildApproximateDdl(tableName, columns)
+            Ddl = BuildDdl(tableInfo?.Name ?? tableName, columns, primaryKeyColumns, uniqueConstraints)
         };
     }
 
@@ -121,9 +139,14 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
                 Name = row.ElementAtOrDefault(1) ?? string.Empty,
                 DataType = row.ElementAtOrDefault(2) ?? "TEXT",
                 IsNullable = row.ElementAtOrDefault(3) != "1",
-                IsHidden = false
+                IsHidden = false,
+                IsPrimaryKey = row.ElementAtOrDefault(5) is { } primaryKey && primaryKey != "0",
+                DefaultValue = row.ElementAtOrDefault(4)
             })
             .ToArray();
+
+        IReadOnlyList<string> primaryKeyColumns =
+            [.. columns.Where(static column => column.IsPrimaryKey).Select(static column => column.Name)];
 
         var indexRows = await ExecuteServerQueryAsync(
             session,
@@ -139,41 +162,127 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
         {
             Name = tableName,
             Columns = columns,
+            PrimaryKeyColumns = primaryKeyColumns,
             Indexes = [.. indexRows.Select(static row => row.Count == 0 ? string.Empty : row[0] ?? string.Empty).Where(static name => !string.IsNullOrWhiteSpace(name))],
             Triggers = [.. triggerRows.Select(static row => row.Count == 0 ? string.Empty : row[0] ?? string.Empty).Where(static name => !string.IsNullOrWhiteSpace(name))],
-            Ddl = BuildApproximateDdl(tableName, columns)
+            Ddl = BuildDdl(tableName, columns, primaryKeyColumns, [])
+        };
+    }
+
+    private static string? FormatDefault(object? value)
+    {
+        if (value is null or DBNull)
+        {
+            return null;
+        }
+
+        return value switch
+        {
+            string text => text,
+            DateTime dateTime => dateTime.ToString("O", CultureInfo.InvariantCulture),
+            DateTimeOffset dateTimeOffset => dateTimeOffset.ToString("O", CultureInfo.InvariantCulture),
+            bool boolean => boolean ? "1" : "0",
+            IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
+            _ => value.ToString()
         };
     }
 
     /// <summary>
-    /// Reconstructs an approximate CREATE TABLE statement from live column metadata.
-    /// The engine's metadata provider does not expose PK/FK/UNIQUE/DEFAULT constraints,
-    /// so the result is intentionally marked as approximate.
+    /// Reconstructs a CREATE TABLE statement from live column and key metadata.
+    /// Foreign keys, checks and triggers are not fully represented, so callers still mark the
+    /// script as approximate before offering it for execution.
     /// </summary>
-    /// <param name="tableName">Table name.</param>
-    /// <param name="columns">Column metadata.</param>
-    /// <returns>Approximate DDL script.</returns>
-    private static string BuildApproximateDdl(string tableName, TableColumnMetadata[] columns)
+    private static string BuildDdl(
+        string tableName,
+        IReadOnlyList<TableColumnMetadata> columns,
+        IReadOnlyList<string> primaryKeyColumns,
+        IReadOnlyList<IReadOnlyList<string>> uniqueConstraints)
     {
         var builder = new StringBuilder();
-        builder.AppendLine("-- Approximate DDL reconstructed from live table metadata.");
-        builder.AppendLine("-- Constraints (PRIMARY KEY / FOREIGN KEY / UNIQUE / DEFAULT) are not exposed by the engine and are omitted.");
+        builder.AppendLine("-- DDL reconstructed from live table metadata.");
+        builder.AppendLine("-- Foreign keys, checks and triggers may be incomplete; review before executing.");
         builder.Append("CREATE TABLE ").Append(QuoteIdentifier(tableName)).AppendLine(" (");
 
-        for (var index = 0; index < columns.Length; index++)
+        var tableConstraints = new List<string>();
+        if (primaryKeyColumns.Count > 1)
         {
-            var column = columns[index];
+            tableConstraints.Add($"PRIMARY KEY ({string.Join(", ", primaryKeyColumns.Select(QuoteIdentifier))})");
+        }
+
+        foreach (IReadOnlyList<string> constraint in uniqueConstraints)
+        {
+            if (constraint.Count > 1 && !constraint.SequenceEqual(primaryKeyColumns, StringComparer.OrdinalIgnoreCase))
+            {
+                tableConstraints.Add($"UNIQUE ({string.Join(", ", constraint.Select(QuoteIdentifier))})");
+            }
+        }
+
+        for (var index = 0; index < columns.Count; index++)
+        {
+            TableColumnMetadata column = columns[index];
             builder.Append("    ").Append(QuoteIdentifier(column.Name)).Append(' ').Append(column.DataType.ToUpperInvariant());
+
+            if (primaryKeyColumns.Count == 1 && column.IsPrimaryKey)
+            {
+                builder.Append(" PRIMARY KEY");
+            }
+
+            if (column.IsAutoIncrement)
+            {
+                builder.Append(column.IsPrimaryKey ? " AUTOINCREMENT" : " AUTO");
+            }
+
+            if (column.IsUnique && !column.IsPrimaryKey)
+            {
+                builder.Append(" UNIQUE");
+            }
+
             if (!column.IsNullable)
             {
                 builder.Append(" NOT NULL");
             }
 
-            builder.AppendLine(index < columns.Length - 1 ? "," : string.Empty);
+            if (!string.IsNullOrWhiteSpace(column.DefaultExpression))
+            {
+                builder.Append(" DEFAULT ").Append(column.DefaultExpression);
+            }
+            else if (column.DefaultValue is not null)
+            {
+                builder.Append(" DEFAULT ").Append(FormatDefaultLiteral(column.DefaultValue, column.DataType));
+            }
+
+            builder.AppendLine(index < columns.Count - 1 || tableConstraints.Count > 0 ? "," : string.Empty);
+        }
+
+        for (var index = 0; index < tableConstraints.Count; index++)
+        {
+            builder.Append("    ").Append(tableConstraints[index]);
+            builder.AppendLine(index < tableConstraints.Count - 1 ? "," : string.Empty);
         }
 
         builder.Append(");");
         return builder.ToString();
+    }
+
+    private static string FormatDefaultLiteral(string value, string dataType)
+    {
+        ReadOnlySpan<char> normalized = dataType.AsSpan().Trim();
+        bool isNumeric = normalized.StartsWith("INT", StringComparison.OrdinalIgnoreCase)
+            || normalized.StartsWith("BIGINT", StringComparison.OrdinalIgnoreCase)
+            || normalized.StartsWith("SMALLINT", StringComparison.OrdinalIgnoreCase)
+            || normalized.StartsWith("REAL", StringComparison.OrdinalIgnoreCase)
+            || normalized.StartsWith("DOUBLE", StringComparison.OrdinalIgnoreCase)
+            || normalized.StartsWith("FLOAT", StringComparison.OrdinalIgnoreCase)
+            || normalized.StartsWith("DECIMAL", StringComparison.OrdinalIgnoreCase)
+            || normalized.StartsWith("NUMERIC", StringComparison.OrdinalIgnoreCase);
+        bool isBoolean = normalized.StartsWith("BOOL", StringComparison.OrdinalIgnoreCase);
+
+        if (isNumeric || isBoolean)
+        {
+            return value;
+        }
+
+        return string.Concat("'", value.Replace("'", "''", StringComparison.Ordinal), "'");
     }
 
     private static string QuoteIdentifier(string identifier) =>

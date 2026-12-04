@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
-    <LangVersion>14.0</LangVersion>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>preview</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
@@ -15,7 +15,7 @@
          overridden from the git tag at release time). -->
     <PackageId>SCDMS.Aspire.Hosting</PackageId>
     <Authors>MPCoreDeveloper</Authors>
-    <PackageTags>database;aspire;hosting;container;sharpcoredb;scdms;net10</PackageTags>
+    <PackageTags>database;aspire;hosting;container;sharpcoredb;scdms;net11</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/MPCoreDeveloper/SCDMS</PackageProjectUrl>
     <RepositoryUrl>https://github.com/MPCoreDeveloper/SCDMS</RepositoryUrl>

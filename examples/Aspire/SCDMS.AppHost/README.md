@@ -12,7 +12,7 @@ All SCDMS ⇄ SharpCoreDB data traffic flows over gRPC.
 
 ## Prerequisites
 
-- .NET 10 SDK and Docker (with a running Docker engine).
+- .NET 11 SDK and Docker (with a running Docker engine).
 - SharpCoreDB server image: published (`ghcr.io/mpcoredeveloper/sharpcoredb-server`).
 - SCDMS image: defaults to `ghcr.io/mpcoredeveloper/scdms:latest`. Until that image is
   published, build it locally from the repository root:
@@ -41,7 +41,7 @@ Optional overrides:
 SCDMS_SERVER_JWT_SECRET="some-random-32-char-secret!" dotnet run
 
 # pin a specific SharpCoreDB server image tag instead of "latest"
-SCDB_IMAGE_TAG="2.0.0.3" dotnet run
+SCDB_IMAGE_TAG="2.1.4" dotnet run
 ```
 
 The Aspire dashboard opens automatically; the resources (`db`, `admin`) and their endpoints are

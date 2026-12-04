@@ -3,7 +3,7 @@
 # Image: yarp-proxy (local build from samples/yarp/proxy)
 
 # ── Stage 1: Build ──
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 
 COPY YarpProxy.csproj .
@@ -16,7 +16,7 @@ RUN dotnet publish YarpProxy.csproj \
     -o /app/publish
 
 # ── Stage 2: Runtime ──
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
 WORKDIR /app
 
 # curl for the container HEALTHCHECK

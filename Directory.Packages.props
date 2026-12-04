@@ -2,22 +2,32 @@
   <PropertyGroup>
     <!-- Central Package Management (CPM): all package versions are declared here. -->
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
-    <!-- SharpCoreDB packages consumed from NuGet.org. Bump when a newer stable is required. -->
-    <SharpCoreDBVersion>2.0.0.3</SharpCoreDBVersion>
+    <!-- Local embedded engine and ADO.NET provider. 2.3.1 carries the key-metadata,
+         transaction, LIMIT/OFFSET, quoted-DESC and PRAGMA fixes from SharpCoreDB issue #546. -->
+    <SharpCoreDBVersion>2.3.1</SharpCoreDBVersion>
+    <!-- The published server container is still 2.1.4, so keep the network client and the
+         Aspire hosting integration on that train until a 2.3.1 server image is published.
+         SharpCoreDB.Aspire.Hosting 2.3.1 additionally requires Aspire.Hosting 17.0.0. -->
+    <SharpCoreDBClientVersion>2.1.4</SharpCoreDBClientVersion>
+    <SharpCoreDBAspireVersion>2.1.4</SharpCoreDBAspireVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageVersion Include="SharpCoreDB" Version="$(SharpCoreDBVersion)" />
     <PackageVersion Include="SharpCoreDB.Data.Provider" Version="$(SharpCoreDBVersion)" />
-    <PackageVersion Include="SharpCoreDB.Client" Version="$(SharpCoreDBVersion)" />
+    <PackageVersion Include="SharpCoreDB.Client" Version="$(SharpCoreDBClientVersion)" />
     <!-- Aspire hosting integration for the SharpCoreDB server container (same release train). -->
-    <PackageVersion Include="SharpCoreDB.Aspire.Hosting" Version="$(SharpCoreDBVersion)" />
+    <PackageVersion Include="SharpCoreDB.Aspire.Hosting" Version="$(SharpCoreDBAspireVersion)" />
     <PackageVersion Include="SafeWebCore" Version="1.7.0" />
     <PackageVersion Include="SharpDispatch" Version="1.0.2" />
   </ItemGroup>
 
   <ItemGroup>
-    <!-- .NET Aspire hosting (src/SCDMS.Aspire.Hosting + examples/Aspire). Version must match the
-         Aspire.Hosting dependency of SharpCoreDB.Aspire.Hosting (13.5.3). -->
-    <PackageVersion Include="Aspire.Hosting" Version="13.5.3" />
+    <!-- SharpCoreDB.Aspire.Hosting requires Aspire.Hosting 13.5.3+.
+         Pin 13.6.5 across SCDMS and the AppHost for the Aspire security fixes. -->
+    <PackageVersion Include="Aspire.Hosting" Version="13.6.5" />
+    <!-- xUnit v3 on Microsoft.Testing.Platform (net11). -->
+    <PackageVersion Include="xunit.v3.mtp-v2" Version="4.0.3" />
+    <!-- Browser E2E library (xUnit v3 test assembly consumes the Playwright API directly). -->
+    <PackageVersion Include="Microsoft.Playwright" Version="1.65.2" />
   </ItemGroup>
 </Project>

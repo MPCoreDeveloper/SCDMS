@@ -68,21 +68,28 @@ public sealed class ViewerTransactionService(
         _store.SweepStale();
         var context = GetRequiredContext();
 
-        if (context.LocalTransaction is not null)
+        await context.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            await context.LocalTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-            await ClearAsync(cancellationToken).ConfigureAwait(false);
-            return;
+            if (context.LocalTransaction is not null)
+            {
+                await context.LocalTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            else if (context.ServerTransaction is not null)
+            {
+                await context.ServerTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                throw new InvalidOperationException("No active transaction instance is available.");
+            }
+        }
+        finally
+        {
+            context.Gate.Release();
         }
 
-        if (context.ServerTransaction is not null)
-        {
-            await context.ServerTransaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-            await ClearAsync(cancellationToken).ConfigureAwait(false);
-            return;
-        }
-
-        throw new InvalidOperationException("No active transaction instance is available.");
+        await ClearAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -91,21 +98,28 @@ public sealed class ViewerTransactionService(
         _store.SweepStale();
         var context = GetRequiredContext();
 
-        if (context.LocalTransaction is not null)
+        await context.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            await context.LocalTransaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
-            await ClearAsync(cancellationToken).ConfigureAwait(false);
-            return;
+            if (context.LocalTransaction is not null)
+            {
+                await context.LocalTransaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            }
+            else if (context.ServerTransaction is not null)
+            {
+                await context.ServerTransaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                throw new InvalidOperationException("No active transaction instance is available.");
+            }
+        }
+        finally
+        {
+            context.Gate.Release();
         }
 
-        if (context.ServerTransaction is not null)
-        {
-            await context.ServerTransaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
-            await ClearAsync(cancellationToken).ConfigureAwait(false);
-            return;
-        }
-
-        throw new InvalidOperationException("No active transaction instance is available.");
+        await ClearAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -120,6 +134,35 @@ public sealed class ViewerTransactionService(
         }
 
         await _store.TryRemoveAsync(sessionId, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public bool TryGetExecutionScope(out TransactionExecutionScope? scope)
+    {
+        _store.SweepStale();
+        TransactionContext? context = GetCurrentContextOrNull();
+        if (context?.LocalConnection is not null)
+        {
+            scope = new TransactionExecutionScope(
+                ViewerConnectionMode.Local,
+                context.LocalConnection,
+                null,
+                context.Gate);
+            return true;
+        }
+
+        if (context?.ServerConnection is not null)
+        {
+            scope = new TransactionExecutionScope(
+                ViewerConnectionMode.Server,
+                null,
+                context.ServerConnection,
+                context.Gate);
+            return true;
+        }
+
+        scope = null;
+        return false;
     }
 
     /// <inheritdoc />

@@ -40,6 +40,16 @@ public sealed class ViewerQueryService(
             throw new ArgumentException("Provide at least one SQL statement.", nameof(request));
         }
 
+        if (session.SafeModeEnabled && !request.ConfirmDestructive)
+        {
+            IReadOnlyList<SqlSafetyViolation> violations = SqlSafetyClassifier.FindDestructive(
+                [.. statements.Select(statement => new SqlStatement(statement, statement))]);
+            if (violations.Count > 0)
+            {
+                throw new SafeModeViolationException(violations);
+            }
+        }
+
         var parameters = ParseParameters(request.ParametersJson);
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

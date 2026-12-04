@@ -1,0 +1,668 @@
+using System.Text.Json;
+using Microsoft.Playwright;
+
+namespace SCDMS.E2E;
+
+public sealed class BrowserSmokeTests : IAsyncLifetime
+{
+    private readonly List<string> _browserErrors = [];
+    private ScdmsTestServer? _server;
+    private IPlaywright? _playwright;
+    private IBrowser? _browser;
+    private IBrowserContext? _context;
+    private IPage? _page;
+
+    public async ValueTask InitializeAsync()
+    {
+        _server = await ScdmsTestServer.StartAsync();
+        _playwright = await Playwright.CreateAsync();
+        string browserName = (Environment.GetEnvironmentVariable("SCDMS_E2E_BROWSER") ?? "chromium")
+            .Trim()
+            .ToLowerInvariant();
+        IBrowserType browserType = browserName switch
+        {
+            "chromium" => _playwright.Chromium,
+            "firefox" => _playwright.Firefox,
+            "webkit" => _playwright.Webkit,
+            _ => throw new InvalidOperationException(
+                $"Unsupported SCDMS_E2E_BROWSER '{browserName}'. Use chromium, firefox or webkit.")
+        };
+        _browser = await browserType.LaunchAsync(new BrowserTypeLaunchOptions
+        {
+            Headless = true
+        });
+        _context = await _browser.NewContextAsync(new BrowserNewContextOptions
+        {
+            IgnoreHTTPSErrors = true,
+            AcceptDownloads = true
+        });
+        _page = await _context.NewPageAsync();
+        _page.SetDefaultTimeout(30_000);
+        _page.PageError += (_, error) => _browserErrors.Add($"pageerror: {error}");
+        _page.Console += (_, message) =>
+        {
+            if (string.Equals(message.Type, "error", StringComparison.Ordinal))
+            {
+                _browserErrors.Add($"console: {message.Text}");
+            }
+        };
+    }
+
+    [Fact]
+    public async Task Shell_ConnectsExecutesQueryAndOpensCommandPalette()
+    {
+        IPage page = _page ?? throw new InvalidOperationException("Playwright page was not initialized.");
+        ScdmsTestServer server = _server ?? throw new InvalidOperationException("SCDMS test server was not initialized.");
+
+        await page.GotoAsync(server.BaseUrl, new PageGotoOptions
+        {
+            WaitUntil = WaitUntilState.DOMContentLoaded
+        });
+
+        Assert.Contains("SCDMS", await page.TitleAsync(), StringComparison.Ordinal);
+        await page.Locator(".scdb-toolbar__connection--connected").WaitForAsync(new LocatorWaitForOptions
+        {
+            State = WaitForSelectorState.Visible
+        });
+
+        ILocator editor = page.Locator("#scdb-sql-editor");
+        IAPIResponse capabilityResponse = await page.APIRequest.GetAsync(
+            $"{server.BaseUrl}/api/session/capabilities");
+        Assert.True(capabilityResponse.Ok);
+        string capabilityJson = await capabilityResponse.TextAsync();
+        Assert.Contains("\"connected\":true", capabilityJson, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("SharpCoreDB", capabilityJson, StringComparison.Ordinal);
+        Assert.Contains("schema.metadata", capabilityJson, StringComparison.Ordinal);
+
+        string? antiforgeryToken = await page
+            .Locator("meta[name='scdb-request-verification-token']")
+            .GetAttributeAsync("content");
+        Assert.False(string.IsNullOrWhiteSpace(antiforgeryToken));
+
+        IAPIResponse unauthorizedExecution = await page.APIRequest.PostAsync(
+            $"{server.BaseUrl}/api/executions",
+            new APIRequestContextOptions
+            {
+                DataObject = new { sql = "SELECT 1 AS answer", parametersJson = string.Empty }
+            });
+        Assert.Equal(400, unauthorizedExecution.Status);
+
+        IAPIResponse executionResponse = await page.APIRequest.PostAsync(
+            $"{server.BaseUrl}/api/executions",
+            new APIRequestContextOptions
+            {
+                DataObject = new
+                {
+                    sql = "SELECT 21 AS half, 2 + 19 AS answer; SELECT 'ok' AS status;",
+                    parametersJson = string.Empty
+                },
+                Headers = new Dictionary<string, string>
+                {
+                    ["RequestVerificationToken"] = antiforgeryToken!
+                }
+            });
+        Assert.Equal(202, executionResponse.Status);
+
+        JsonElement execution = (await executionResponse.JsonAsync())!.Value;
+        Guid executionId = execution.GetProperty("id").GetGuid();
+        JsonElement completedExecution = await WaitForExecutionAsync(page, server.BaseUrl, executionId);
+
+        Assert.Equal("Succeeded", completedExecution.GetProperty("status").GetString());
+        JsonElement statements = completedExecution.GetProperty("statements");
+        Assert.Equal(2, statements.GetArrayLength());
+        Assert.Equal(21, statements[0].GetProperty("rows")[0][0].GetInt32());
+        Assert.Equal("ok", statements[1].GetProperty("rows")[0][0].GetString());
+
+        string eventStream = await page.EvaluateAsync<string>(
+            """
+            async url => {
+                const response = await fetch(url, { credentials: 'same-origin' });
+                return await response.text();
+            }
+            """,
+            $"{server.BaseUrl}/api/executions/{executionId}/events");
+        Assert.Contains("event: snapshot", eventStream, StringComparison.Ordinal);
+        Assert.Contains("Succeeded", eventStream, StringComparison.Ordinal);
+
+        await editor.FillAsync("SELECT 1 AS answer;");
+        await page.Locator("#btn-execute-inner").ClickAsync();
+
+        ILocator resultGrid = page.Locator("#pane-results table.scdb-grid");
+        try
+        {
+            await resultGrid.WaitForAsync(new LocatorWaitForOptions
+            {
+                State = WaitForSelectorState.Visible
+            });
+        }
+        catch (TimeoutException exception)
+        {
+            string screenshotPath = Path.Combine(
+                Path.GetTempPath(),
+                $"scdms-e2e-{Environment.GetEnvironmentVariable("SCDMS_E2E_BROWSER") ?? "chromium"}-{Guid.NewGuid():N}.png");
+            await page.ScreenshotAsync(new PageScreenshotOptions
+            {
+                Path = screenshotPath,
+                FullPage = true
+            });
+            string pageText = await page.Locator("body").InnerTextAsync();
+            throw new InvalidOperationException(
+                $"Result grid did not become visible. Url: {page.Url}. Browser errors: {string.Join(" | ", _browserErrors)}. Screenshot: {screenshotPath}. Page text: {pageText}",
+                exception);
+        }
+
+        IReadOnlyList<string> headers = await resultGrid.Locator("thead th").AllInnerTextsAsync();
+        Assert.Contains("answer", headers);
+        string value = (await resultGrid.Locator("tbody tr").First.Locator("td").Nth(1).InnerTextAsync()).Trim();
+        Assert.Equal("1", value);
+
+        await page.Locator("#scdb-capabilities-toggle").ClickAsync();
+        ILocator capabilityDialog = page.Locator("#scdb-capabilities-dialog");
+        await capabilityDialog.WaitForAsync(new LocatorWaitForOptions
+        {
+            State = WaitForSelectorState.Visible
+        });
+        ILocator firstCapability = page.Locator("#scdb-capabilities-list .scdb-capability").First;
+        await firstCapability.WaitForAsync(new LocatorWaitForOptions
+        {
+            State = WaitForSelectorState.Visible
+        });
+        Assert.Contains("sql.query", await firstCapability.InnerTextAsync(), StringComparison.Ordinal);
+        await page.Locator("#scdb-capabilities-done").ClickAsync();
+        await capabilityDialog.WaitForAsync(new LocatorWaitForOptions
+        {
+            State = WaitForSelectorState.Hidden
+        });
+
+        await page.Locator("#scdb-open-command-palette").ClickAsync();
+        ILocator commandPalette = page.Locator("#scdb-command-palette");
+        await commandPalette.WaitForAsync(new LocatorWaitForOptions
+        {
+            State = WaitForSelectorState.Visible
+        });
+        await page.Keyboard.PressAsync("Escape");
+        await commandPalette.WaitForAsync(new LocatorWaitForOptions
+        {
+            State = WaitForSelectorState.Hidden
+        });
+
+        Assert.Empty(_browserErrors);
+    }
+
+    [Fact]
+    public async Task StudioShell_RunsAsyncQueryAndRendersTypedResults()
+    {
+        IPage page = _page ?? throw new InvalidOperationException("Playwright page was not initialized.");
+        ScdmsTestServer server = _server ?? throw new InvalidOperationException("SCDMS test server was not initialized.");
+
+        await page.GotoAsync($"{server.BaseUrl}/studio", new PageGotoOptions
+        {
+            WaitUntil = WaitUntilState.DOMContentLoaded
+        });
+
+        Assert.Contains("SCDMS Studio", await page.TitleAsync(), StringComparison.Ordinal);
+        await page.Locator(".studio-header__brand").WaitForAsync(new LocatorWaitForOptions
+        {
+            State = WaitForSelectorState.Visible
+        });
+        await page.Locator("#studio-object-filter").WaitForAsync(new LocatorWaitForOptions
+        {
+            State = WaitForSelectorState.Visible
+        });
+
+        await page.Locator("#studio-tx-begin").WaitForAsync(new LocatorWaitForOptions
+        {
+            State = WaitForSelectorState.Visible
+        });
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-tx-state')?.textContent?.includes('No transaction') === true");
+        Assert.True(await page.Locator("#studio-tx-begin").IsEnabledAsync());
+        await page.Locator("#studio-tx-begin").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-tx-state')?.textContent?.includes('TXN ·') === true");
+        IAPIResponse transactionResponse = await page.APIRequest.GetAsync(
+            $"{server.BaseUrl}/api/transactions");
+        Assert.True(transactionResponse.Ok);
+        using (JsonDocument transactionDocument = JsonDocument.Parse(await transactionResponse.TextAsync()))
+        {
+            Assert.True(transactionDocument.RootElement.GetProperty("active").GetBoolean());
+        }
+
+        await page.Locator("#studio-tx-rollback").ClickAsync();
+        try
+        {
+            await page.WaitForFunctionAsync(
+                "() => document.getElementById('studio-tx-state')?.textContent?.includes('No transaction') === true");
+        }
+        catch (TimeoutException exception)
+        {
+            string stateText = await page.Locator("#studio-tx-state").InnerTextAsync();
+            string statusText = await page.Locator("#studio-execution-status").InnerTextAsync();
+            string transactionJson = await page.EvaluateAsync<string>(
+                "async () => JSON.stringify(await (await fetch('/api/transactions')).json())");
+            throw new InvalidOperationException(
+                $"Transaction did not return to idle. State: {stateText}; status: {statusText}; api: {transactionJson}",
+                exception);
+        }
+
+        await page.Keyboard.PressAsync("Control+K");
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-command-palette')?.open === true");
+        await page.Locator("#studio-command-input").FillAsync("show history");
+        await page.Locator("#studio-command-input").PressAsync("Enter");
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-sidebar-title')?.textContent === 'History'");
+        await page.Keyboard.PressAsync("Control+Shift+P");
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-command-palette')?.open === true");
+        await page.Locator("#studio-command-input").FillAsync("show objects");
+        await page.Locator("#studio-command-input").PressAsync("Enter");
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-sidebar-title')?.textContent === 'Objects'");
+
+        await page.Locator("#scdb-sql-editor").FillAsync("SELECT 7 AS seven, 'studio' AS mode;");
+        await page.Locator("#studio-run").ClickAsync();
+
+        ILocator resultGrid = page.Locator("#studio-results table.studio-grid");
+        await resultGrid.WaitForAsync(new LocatorWaitForOptions
+        {
+            State = WaitForSelectorState.Visible
+        });
+
+        IReadOnlyList<string> headers = await resultGrid.Locator("thead th").AllInnerTextsAsync();
+        Assert.Contains("seven", headers);
+        Assert.Contains("mode", headers);
+        Assert.Equal("7", (await resultGrid.Locator("tbody td").Nth(1).InnerTextAsync()).Trim());
+        Assert.Equal("studio", (await resultGrid.Locator("tbody td").Nth(2).InnerTextAsync()).Trim());
+        Assert.Contains("Succeeded", await page.Locator("#studio-execution-status").InnerTextAsync(), StringComparison.Ordinal);
+
+        await page.Locator("[data-studio-pane-target='history']").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-history-list')?.textContent?.includes('SELECT 7') === true");
+        string historyJson = await page.EvaluateAsync<string>(@"async () => {
+            const response = await fetch('/api/workspace', { credentials: 'same-origin' });
+            return JSON.stringify(await response.json());
+        }");
+        using JsonDocument historyDocument = JsonDocument.Parse(historyJson);
+        JsonElement historyEntry = historyDocument.RootElement.GetProperty("history")[0];
+        Assert.Contains("SELECT 7", historyEntry.GetProperty("sql").GetString(), StringComparison.Ordinal);
+        Assert.Equal(string.Empty, historyEntry.GetProperty("parametersJson").GetString());
+
+        await page.Locator("#studio-new-tab").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.querySelectorAll('#studio-query-tabs [data-tab-id]').length === 2");
+        await page.Locator("#scdb-sql-editor").FillAsync("SELECT 8 AS eight;");
+        await page.Locator("#studio-query-tabs [data-tab-id]").First.ClickAsync();
+        Assert.Contains("SELECT 7", await page.Locator("#scdb-sql-editor").InputValueAsync(), StringComparison.Ordinal);
+        await page.Locator("#studio-query-tabs [data-tab-id]").Nth(1).ClickAsync();
+        Assert.Contains("SELECT 8", await page.Locator("#scdb-sql-editor").InputValueAsync(), StringComparison.Ordinal);
+        await page.Locator("#studio-query-tabs [data-tab-id]").Nth(1).Locator("button.studio-tab__close").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.querySelectorAll('#studio-query-tabs [data-tab-id]').length === 1");
+
+        string saveResult = await page.EvaluateAsync<string>(@"async () => {
+            const token = document.querySelector(""meta[name='scdb-request-verification-token']"")?.content || '';
+            const response = await fetch('/api/workspace/queries', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'Content-Type': 'application/json',
+                    RequestVerificationToken: token
+                },
+                body: JSON.stringify({ name: 'E2E saved query', sql: 'SELECT 9 AS nine;', parametersJson: '' })
+            });
+            return JSON.stringify({ ok: response.ok, id: response.ok ? (await response.json()).id : null });
+        }");
+        using JsonDocument saveDocument = JsonDocument.Parse(saveResult);
+        Assert.True(saveDocument.RootElement.GetProperty("ok").GetBoolean());
+        await page.Locator("[data-studio-pane-target='saved']").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-saved-list')?.textContent?.includes('E2E saved query') === true");
+        await page.Locator("#studio-saved-list button.studio-workspace-item__delete").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-saved-list')?.textContent?.includes('E2E saved query') === false");
+
+        string values = string.Join(
+            ", ",
+            Enumerable.Range(1, 150).Select(index => $"({index}, 'row {index}')"));
+        string virtualBatch =
+            "CREATE TABLE virtual_rows (id INTEGER PRIMARY KEY, value TEXT);"
+            + $"INSERT INTO virtual_rows (id, value) VALUES {values};"
+            + "SELECT id, value FROM virtual_rows ORDER BY id;";
+        await page.Locator("#studio-new-tab").ClickAsync();
+        await page.Locator("#scdb-sql-editor").FillAsync(virtualBatch);
+        await page.Locator("#studio-run").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => { const text = document.getElementById('studio-execution-status')?.textContent || '';"
+            + " return text.includes('Succeeded') && text.includes('3 statement(s)'); }");
+
+        await page.WaitForFunctionAsync(@"async () => {
+            const response = await fetch('/api/catalog/objects?q=virtual');
+            if (!response.ok) return false;
+            const objects = await response.json();
+            return objects.some(item => item.name === 'virtual_rows');
+        }");
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-table-list')?.textContent?.includes('virtual_rows') === true");
+        await page.Keyboard.PressAsync("Control+O");
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-command-palette')?.open === true");
+        await page.Locator("#studio-command-input").FillAsync("open table virtual");
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-command-list')?.textContent?.includes('Open Table: virtual_rows') === true");
+        await page.Locator("#studio-command-input").PressAsync("Enter");
+        await page.WaitForFunctionAsync(
+            "() => { const inspector = document.getElementById('studio-inspector');"
+            + " return inspector && !inspector.hidden"
+            + " && inspector.textContent.includes('virtual_rows')"
+            + " && inspector.textContent.includes('value'); }");
+
+        ILocator virtualGrid = page.Locator("#studio-results table.studio-grid");
+        await virtualGrid.WaitForAsync(new LocatorWaitForOptions
+        {
+            State = WaitForSelectorState.Visible
+        });
+        int renderedRows = await virtualGrid.Locator("tbody tr.studio-grid__row").CountAsync();
+        Assert.InRange(renderedRows, 1, 119);
+        ILocator gridScroller = page.Locator("#studio-results .studio-grid-wrap");
+        await gridScroller.EvaluateAsync("element => { element.scrollTop = element.scrollHeight; }");
+        await page.WaitForFunctionAsync(
+            "() => Array.from(document.querySelectorAll('#studio-results table.studio-grid tbody tr'))"
+            + ".some(row => row.textContent.includes('row 150'))");
+
+        ILocator csvLink = page.Locator("#studio-results a[data-export-format='csv']").Last;
+        Assert.NotNull(await csvLink.GetAttributeAsync("download"));
+        string csvHref = await csvLink.GetAttributeAsync("href")
+            ?? throw new InvalidOperationException("CSV export link has no href.");
+        IAPIResponse csvResponse = await page.APIRequest.GetAsync($"{server.BaseUrl}{csvHref}");
+        Assert.True(csvResponse.Ok);
+        Assert.Contains("text/csv", csvResponse.Headers["content-type"], StringComparison.OrdinalIgnoreCase);
+        string[] csvLines = (await csvResponse.TextAsync())
+            .Split(["\r\n"], StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(151, csvLines.Length);
+        Assert.Equal("id,value", csvLines[0].TrimStart('\uFEFF'));
+        Assert.Equal("150,row 150", csvLines[^1]);
+
+        ILocator jsonLink = page.Locator("#studio-results a[data-export-format='json']").Last;
+        Assert.NotNull(await jsonLink.GetAttributeAsync("download"));
+        string jsonHref = await jsonLink.GetAttributeAsync("href")
+            ?? throw new InvalidOperationException("JSON export link has no href.");
+        IAPIResponse jsonResponse = await page.APIRequest.GetAsync($"{server.BaseUrl}{jsonHref}");
+        Assert.True(jsonResponse.Ok);
+        using (JsonDocument exportDocument = JsonDocument.Parse(await jsonResponse.TextAsync()))
+        {
+            JsonElement exportedRows = exportDocument.RootElement;
+            Assert.Equal(150, exportedRows.GetArrayLength());
+            Assert.Equal("row 150", exportedRows[149].GetProperty("value").GetString());
+        }
+
+        Assert.Contains("Safe Mode: On", await page.Locator("#studio-safe-mode-toggle").InnerTextAsync(), StringComparison.Ordinal);
+        bool safeModeDialogSeen = false;
+        void AcceptSafeModeDialog(object? sender, IDialog dialog)
+        {
+            safeModeDialogSeen = true;
+            _ = dialog.AcceptAsync();
+        }
+
+        page.Dialog += AcceptSafeModeDialog;
+        try
+        {
+            await page.Locator("#scdb-sql-editor").FillAsync("DELETE FROM virtual_rows;");
+            await page.Locator("#studio-run").ClickAsync();
+            await page.WaitForFunctionAsync(
+                "() => document.getElementById('studio-execution-status')?.textContent?.includes('Succeeded · 1 statement(s)') === true");
+        }
+        finally
+        {
+            page.Dialog -= AcceptSafeModeDialog;
+        }
+
+        Assert.True(safeModeDialogSeen);
+        _browserErrors.RemoveAll(error =>
+            error.Contains("status of 409", StringComparison.OrdinalIgnoreCase));
+
+        Assert.Empty(_browserErrors);
+    }
+
+    [Fact]
+    public async Task StudioConnections_ListSwitchAndCloseWithoutLosingTheFirstConnection()
+    {
+        IPage page = _page ?? throw new InvalidOperationException("Playwright page was not initialized.");
+        ScdmsTestServer server = _server ?? throw new InvalidOperationException("SCDMS test server was not initialized.");
+
+        await page.GotoAsync($"{server.BaseUrl}/studio", new PageGotoOptions
+        {
+            WaitUntil = WaitUntilState.DOMContentLoaded
+        });
+        await page.WaitForFunctionAsync(
+            "() => document.querySelectorAll('#studio-connection-select option').length === 1");
+        string token = await page
+            .Locator("meta[name='scdb-request-verification-token']")
+            .GetAttributeAsync("content") ?? string.Empty;
+        Dictionary<string, string> headers = new()
+        {
+            ["RequestVerificationToken"] = token
+        };
+
+        string secondPath = $"e2e-second-{Guid.NewGuid():N}";
+        IAPIResponse created = await page.APIRequest.PostAsync(
+            $"{server.BaseUrl}/api/connections",
+            new APIRequestContextOptions
+            {
+                Headers = headers,
+                DataObject = new
+                {
+                    name = "E2E second database",
+                    connectionMode = 0,
+                    localDatabasePath = secondPath,
+                    localStorageMode = 0,
+                    localReadOnly = false,
+                    password = "scdb"
+                }
+            });
+        Assert.Equal(201, created.Status);
+
+        IAPIResponse listed = await page.APIRequest.GetAsync($"{server.BaseUrl}/api/connections");
+        Assert.True(listed.Ok);
+        using JsonDocument listDocument = JsonDocument.Parse(await listed.TextAsync());
+        JsonElement connections = listDocument.RootElement.GetProperty("connections");
+        Assert.Equal(2, connections.GetArrayLength());
+        Guid secondId = connections.EnumerateArray()
+            .First(connection => connection.GetProperty("name").GetString() == "E2E second database")
+            .GetProperty("id")
+            .GetGuid();
+        Guid firstId = connections.EnumerateArray()
+            .First(connection => connection.GetProperty("id").GetGuid() != secondId)
+            .GetProperty("id")
+            .GetGuid();
+
+        await page.GotoAsync($"{server.BaseUrl}/studio", new PageGotoOptions
+        {
+            WaitUntil = WaitUntilState.DOMContentLoaded
+        });
+        await page.WaitForFunctionAsync(
+            "() => document.querySelectorAll('#studio-connection-select option').length === 2");
+        Assert.Equal(secondId.ToString(), await page.Locator("#studio-connection-select").InputValueAsync());
+
+        await page.Locator("#studio-safe-mode-toggle").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-safe-mode-toggle')?.textContent?.includes('Safe Mode: Off') === true");
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-safe-mode-toggle')?.disabled === false");
+        await page.Locator("#studio-safe-mode-toggle").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-safe-mode-toggle')?.textContent?.includes('Safe Mode: On') === true");
+
+        await page.Locator("#scdb-sql-editor").FillAsync("SELECT 42 AS second_connection;");
+        await page.Locator("#studio-run").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-execution-status')?.textContent?.includes('Succeeded') === true");
+
+        await page.Locator("#studio-connection-select").SelectOptionAsync(firstId.ToString());
+        await page.WaitForFunctionAsync(
+            "(id) => document.getElementById('studio-connection-select')?.value === id",
+            firstId.ToString());
+
+        IAPIResponse removed = await page.APIRequest.DeleteAsync(
+            $"{server.BaseUrl}/api/connections/{secondId}",
+            new APIRequestContextOptions { Headers = headers });
+        Assert.Equal(204, removed.Status);
+
+        IAPIResponse afterRemoval = await page.APIRequest.GetAsync($"{server.BaseUrl}/api/connections");
+        using JsonDocument afterDocument = JsonDocument.Parse(await afterRemoval.TextAsync());
+        Assert.Single(afterDocument.RootElement.GetProperty("connections").EnumerateArray());
+        Assert.Equal(
+            firstId,
+            afterDocument.RootElement.GetProperty("activeConnectionId").GetGuid());
+
+        Assert.Empty(_browserErrors);
+    }
+
+    [Fact]
+    public async Task DataPreview_ShowsBoundedReadOnlyRowsAndSorts()
+    {
+        IPage page = _page ?? throw new InvalidOperationException("Playwright page was not initialized.");
+        ScdmsTestServer server = _server ?? throw new InvalidOperationException("SCDMS test server was not initialized.");
+
+        await page.GotoAsync($"{server.BaseUrl}/studio", new PageGotoOptions
+        {
+            WaitUntil = WaitUntilState.DOMContentLoaded
+        });
+        await page.WaitForFunctionAsync(
+            "() => document.querySelectorAll('#studio-table-list button[data-studio-table]').length > 0");
+
+        IAPIResponse apiResponse = await page.APIRequest.GetAsync(
+            $"{server.BaseUrl}/api/data/table?name=welcome&limit=2&orderBy=id&descending=true");
+        Assert.True(apiResponse.Ok);
+        using JsonDocument apiDocument = JsonDocument.Parse(await apiResponse.TextAsync());
+        JsonElement apiPage = apiDocument.RootElement;
+        Assert.Equal("welcome", apiPage.GetProperty("table").GetString());
+        Assert.Equal(2, apiPage.GetProperty("rows").GetArrayLength());
+        Assert.Equal("3", apiPage.GetProperty("rows")[0][0].GetString());
+        Assert.True(apiPage.GetProperty("hasMore").GetBoolean());
+        Assert.True(apiPage.GetProperty("editingSupported").GetBoolean());
+        Assert.Equal("id", apiPage.GetProperty("identityColumns")[0].GetString());
+        Assert.Equal(2, apiPage.GetProperty("rowKeys").GetArrayLength());
+        Assert.Equal("3", apiPage.GetProperty("rowKeys")[0].GetProperty("id").GetString());
+
+        await page.Locator("[data-studio-mode-target='data']").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-data-workspace')?.hidden === false"
+            + " && document.getElementById('studio-data-status')?.textContent === 'Preview ready'");
+        Assert.Equal("welcome", await page.Locator("#studio-data-table").InputValueAsync());
+        Assert.Contains(
+            "Double-click",
+            await page.Locator("#studio-data-note").InnerTextAsync(),
+            StringComparison.OrdinalIgnoreCase);
+
+        ILocator dataGrid = page.Locator("#studio-data-workspace table.studio-grid");
+        await dataGrid.WaitForAsync(new LocatorWaitForOptions
+        {
+            State = WaitForSelectorState.Visible
+        });
+        Assert.Equal(3, await dataGrid.Locator("tbody tr").CountAsync());
+        Assert.Contains(
+            "Welcome to SharpCoreDB!",
+            await dataGrid.Locator("tbody").InnerTextAsync(),
+            StringComparison.Ordinal);
+
+        await dataGrid.Locator("button[data-data-sort='id']").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => { const first = document.querySelector(\"#studio-data-workspace table.studio-grid tbody tr td:nth-child(2)\");"
+            + " return first && first.textContent === '3'; }");
+        Assert.Contains(
+            "sorted by id desc",
+            await page.Locator("#studio-data-caption").InnerTextAsync(),
+            StringComparison.OrdinalIgnoreCase);
+        ILocator messageCell = dataGrid.Locator("tbody tr").First.Locator("td").Nth(2);
+        await messageCell.DblClickAsync();
+        ILocator cellEditor = messageCell.Locator("input.studio-grid__editor");
+        await cellEditor.WaitForAsync(new LocatorWaitForOptions
+        {
+            State = WaitForSelectorState.Visible
+        });
+        await cellEditor.FillAsync("Updated from E2E");
+        await cellEditor.PressAsync("Enter");
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-data-save')?.disabled === false");
+
+        bool saveDialogSeen = false;
+        void AcceptSaveDialog(object? sender, IDialog dialog)
+        {
+            saveDialogSeen = true;
+            _ = dialog.AcceptAsync();
+        }
+
+        page.Dialog += AcceptSaveDialog;
+        try
+        {
+            await page.Locator("#studio-data-save").ClickAsync();
+            await page.WaitForFunctionAsync(
+                "() => document.getElementById('studio-data-status')?.textContent?.includes('Saved') === true");
+        }
+        finally
+        {
+            page.Dialog -= AcceptSaveDialog;
+        }
+
+        Assert.True(saveDialogSeen);
+        string updatedPageJson = await page.EvaluateAsync<string>(@"
+            async () => {
+                const response = await fetch('/api/data/table?name=welcome&limit=10&orderBy=id&descending=false');
+                return JSON.stringify(await response.json());
+            }");
+        using JsonDocument updatedPageDocument = JsonDocument.Parse(updatedPageJson);
+        JsonElement updatedRows = updatedPageDocument.RootElement.GetProperty("rows");
+        JsonElement updatedRow = updatedRows.EnumerateArray()
+            .First(row => row[0].GetString() == "3");
+        Assert.Equal("Updated from E2E", updatedRow[1].GetString());
+
+
+
+        await page.Locator("[data-studio-mode-target='query']").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-data-workspace')?.hidden === true"
+            + " && document.querySelector('.studio-workspace')?.hidden === false");
+
+        Assert.Empty(_browserErrors);
+    }
+
+    private static async Task<JsonElement> WaitForExecutionAsync(IPage page, string baseUrl, Guid executionId)
+    {
+        for (int attempt = 0; attempt < 100; attempt++)
+        {
+            IAPIResponse response = await page.APIRequest.GetAsync($"{baseUrl}/api/executions/{executionId}");
+            Assert.True(response.Ok);
+            JsonElement snapshot = (await response.JsonAsync())!.Value;
+            string? status = snapshot.GetProperty("status").GetString();
+            if (status is "Succeeded" or "Failed" or "Cancelled")
+            {
+                return snapshot;
+            }
+
+            await Task.Delay(100);
+        }
+
+        throw new TimeoutException($"Execution {executionId} did not reach a terminal state.");
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_context is not null)
+        {
+            await _context.DisposeAsync();
+        }
+
+        if (_browser is not null)
+        {
+            await _browser.DisposeAsync();
+        }
+
+        _playwright?.Dispose();
+
+        if (_server is not null)
+        {
+            await _server.DisposeAsync();
+        }
+    }
+}

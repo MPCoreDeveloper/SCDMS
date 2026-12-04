@@ -1,0 +1,575 @@
+using Microsoft.Extensions.Options;
+using Scdms.Models;
+using Scdms.Services;
+
+namespace Scdms.Tests;
+
+public sealed class TableDataServiceTests
+{
+    [Fact]
+    public async Task GetPageAsync_ValidatesAndQuotesSortAndReturnsBoundedPreview()
+    {
+        FakeQueryService queryService = new()
+        {
+            ResultFactory = _ => new QueryExecutionResult
+            {
+                Columns = ["id", "name"],
+                Rows =
+                [
+                    Row("2", "Grace"),
+                    Row("3", "Linus"),
+                    Row("4", "Margaret")
+                ],
+                ExecutionTimeMs = 12,
+                Summary = "ok"
+            }
+        };
+        TableDataService service = CreateService(queryService);
+
+        TableDataPage? page = await service.GetPageAsync(
+            " people ",
+            limit: 2,
+            orderBy: "NAME",
+            descending: true,
+            TestContext.Current.CancellationToken);
+
+        Assert.NotNull(page);
+        Assert.Equal("people", page.Table);
+        Assert.Equal(
+            "SELECT \"id\", \"name\" FROM \"people\" ORDER BY \"name\" DESC LIMIT 3",
+            queryService.LastRequest?.Sql);
+        Assert.Equal(["id", "name"], page.Columns.Select(column => column.Name));
+        Assert.Equal(2, page.Rows.Count);
+        Assert.Equal("Grace", page.Rows[0][1]);
+        Assert.Equal(2, page.Limit);
+        Assert.Equal("name", page.OrderBy);
+        Assert.True(page.Descending);
+        Assert.True(page.HasMore);
+        Assert.Equal(12, page.DurationMs);
+        Assert.True(page.EditingSupported);
+        Assert.Null(page.EditingReason);
+        Assert.Equal(["id"], page.IdentityColumns);
+        Assert.Equal(2, page.RowKeys.Count);
+        Assert.Equal(["2", "3"], page.RowKeys.Select(key => key["id"]));
+        Assert.False(page.Columns[0].IsEditable);
+        Assert.True(page.Columns[1].IsEditable);
+    }
+
+    [Fact]
+    public async Task GetPageAsync_DefaultsToFirstVisibleColumnAndClampsLimit()
+    {
+        FakeQueryService queryService = new()
+        {
+            ResultFactory = _ => new QueryExecutionResult
+            {
+                Columns = ["id", "name"],
+                Rows = [.. Enumerable.Range(1, 201).Select(index => Row(index.ToString(), $"row {index}"))],
+                Summary = "ok"
+            }
+        };
+        TableDataService service = CreateService(queryService);
+
+        TableDataPage page = Assert.IsType<TableDataPage>(await service.GetPageAsync(
+            "people",
+            limit: 99_999,
+            orderBy: null,
+            descending: false,
+            TestContext.Current.CancellationToken));
+
+        Assert.Equal(
+            "SELECT \"id\", \"name\" FROM \"people\" ORDER BY \"id\" ASC LIMIT 201",
+            queryService.LastRequest?.Sql);
+        Assert.Equal(TableDataService.MaxPreviewRows, page.Limit);
+        Assert.Equal(TableDataService.MaxPreviewRows, page.Rows.Count);
+        Assert.Equal("id", page.OrderBy);
+        Assert.True(page.HasMore);
+    }
+
+    [Fact]
+    public async Task GetPageAsync_RespectsConfiguredResultRowLimit()
+    {
+        FakeQueryService queryService = new();
+        TableDataService service = CreateService(queryService, resultRowLimit: 50);
+
+        TableDataPage page = Assert.IsType<TableDataPage>(await service.GetPageAsync(
+            "people",
+            limit: 200,
+            orderBy: null,
+            descending: false,
+            TestContext.Current.CancellationToken));
+
+        Assert.Equal(50, page.Limit);
+        Assert.Equal(
+            "SELECT \"id\", \"name\" FROM \"people\" ORDER BY \"id\" ASC LIMIT 51",
+            queryService.LastRequest?.Sql);
+    }
+
+    [Fact]
+    public async Task GetPageAsync_ReturnsNullForUnknownTableAndRejectsUnsafeSort()
+    {
+        TableDataService service = CreateService(new FakeQueryService());
+
+        Assert.Null(await service.GetPageAsync(
+            "missing",
+            limit: 100,
+            orderBy: null,
+            descending: false,
+            TestContext.Current.CancellationToken));
+
+        ArgumentException exception = await Assert.ThrowsAsync<ArgumentException>(() =>
+            service.GetPageAsync(
+                "people",
+                limit: 100,
+                orderBy: "name\" DESC; DROP TABLE people; --",
+                descending: false,
+                TestContext.Current.CancellationToken));
+        Assert.Contains("not part", exception.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task GetPageAsync_QuotesDescendingSortForNonPlainColumn()
+    {
+        FakeQueryService queryService = new();
+        TableDataService service = CreateService(queryService);
+
+        TableDataPage page = Assert.IsType<TableDataPage>(await service.GetPageAsync(
+            "quoted",
+            limit: 10,
+            orderBy: "full name",
+            descending: true,
+            TestContext.Current.CancellationToken));
+
+        Assert.Equal(
+            "SELECT \"full name\" FROM \"quoted\" ORDER BY \"full name\" DESC LIMIT 11",
+            queryService.LastRequest?.Sql);
+        Assert.Equal("full name", page.OrderBy);
+        Assert.True(page.Descending);
+
+        _ = await service.GetPageAsync(
+            "quoted",
+            limit: 10,
+            orderBy: "full name",
+            descending: false,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(
+            "SELECT \"full name\" FROM \"quoted\" ORDER BY \"full name\" ASC LIMIT 11",
+            queryService.LastRequest?.Sql);
+    }
+
+    [Fact]
+    public async Task GetPageAsync_AllowsLeadingUnderscoreAndQuotesEscapedIdentifiers()
+    {
+        FakeQueryService queryService = new();
+        TableDataService service = CreateService(queryService);
+
+        TableDataPage underscored = Assert.IsType<TableDataPage>(await service.GetPageAsync(
+            "underscore",
+            limit: 10,
+            orderBy: "_id",
+            descending: true,
+            TestContext.Current.CancellationToken));
+        Assert.Equal("_id", underscored.OrderBy);
+        Assert.Equal(
+            "SELECT \"_id\" FROM \"underscore\" ORDER BY \"_id\" DESC LIMIT 11",
+            queryService.LastRequest?.Sql);
+
+        _ = await service.GetPageAsync(
+            "weird",
+            limit: 10,
+            orderBy: "a\"b",
+            descending: false,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(
+            "SELECT \"a\"\"b\" FROM \"weird\" ORDER BY \"a\"\"b\" ASC LIMIT 11",
+            queryService.LastRequest?.Sql);
+    }
+
+    [Fact]
+    public async Task GetPageAsync_RejectsBlankTableName()
+    {
+        TableDataService service = CreateService(new FakeQueryService());
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            service.GetPageAsync(
+                " ",
+                limit: 10,
+                orderBy: null,
+                descending: false,
+                TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task GetPageAsync_TreatsZeroLimitAsDefaultAndStaysReadOnly()
+    {
+        FakeQueryService queryService = new();
+        TableDataService service = CreateService(queryService);
+
+        _ = await service.GetPageAsync(
+            "people",
+            limit: 0,
+            orderBy: null,
+            descending: false,
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(
+            "SELECT \"id\", \"name\" FROM \"people\" ORDER BY \"id\" ASC LIMIT 101",
+            queryService.LastRequest?.Sql);
+        Assert.False(queryService.LastRequest?.ConfirmDestructive);
+    }
+
+    [Fact]
+    public async Task GetPageAsync_ExactlyPageLimitRowsHasNoMore()
+    {
+        FakeQueryService queryService = new()
+        {
+            ResultFactory = _ => new QueryExecutionResult
+            {
+                Columns = ["id", "name"],
+                Rows = [Row("1", "Ada"), Row("2", "Grace")],
+                Summary = "ok"
+            }
+        };
+        TableDataService service = CreateService(queryService);
+
+        TableDataPage page = Assert.IsType<TableDataPage>(await service.GetPageAsync(
+            "people",
+            limit: 2,
+            orderBy: null,
+            descending: false,
+            TestContext.Current.CancellationToken));
+
+        Assert.False(page.HasMore);
+    }
+
+    [Fact]
+    public async Task GetPageAsync_RejectsTablesWithoutVisibleColumns()
+    {
+        TableDataService service = CreateService(new FakeQueryService());
+
+        ArgumentException exception = await Assert.ThrowsAsync<ArgumentException>(() =>
+            service.GetPageAsync(
+                "hidden",
+                limit: 10,
+                orderBy: null,
+                descending: false,
+                TestContext.Current.CancellationToken));
+        Assert.Contains("visible", exception.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task GetPageAsync_ReportsEngineTruncationAsMoreRows()
+    {
+        FakeQueryService queryService = new()
+        {
+            ResultFactory = _ => new QueryExecutionResult
+            {
+                Columns = ["id", "name"],
+                Rows = [Row("1", "Ada"), Row("2", "Grace")],
+                Truncated = true,
+                Summary = "truncated"
+            }
+        };
+        TableDataService service = CreateService(queryService);
+
+        TableDataPage page = Assert.IsType<TableDataPage>(await service.GetPageAsync(
+            "people",
+            limit: 100,
+            orderBy: "id",
+            descending: false,
+            TestContext.Current.CancellationToken));
+
+        Assert.True(page.HasMore);
+        Assert.True(page.Truncated);
+    }
+
+    [Fact]
+    public async Task GetPageAsync_UsesRowIdWhenTableHasNoPrimaryKey()
+    {
+        FakeQueryService queryService = new()
+        {
+            ResultFactory = _ => new QueryExecutionResult
+            {
+                Columns = ["body", "_rowid"],
+                Rows = [Row("first note", "row-1")],
+                Summary = "ok"
+            }
+        };
+        TableDataService service = CreateService(queryService);
+
+        TableDataPage page = Assert.IsType<TableDataPage>(await service.GetPageAsync(
+            "notes",
+            limit: 10,
+            orderBy: null,
+            descending: false,
+            TestContext.Current.CancellationToken));
+
+        Assert.Equal(
+            "SELECT \"body\", \"_rowid\" FROM \"notes\" ORDER BY \"_rowid\" ASC LIMIT 11",
+            queryService.LastRequest?.Sql);
+        Assert.Equal(["_rowid"], page.IdentityColumns);
+        Assert.Equal("row-1", page.RowKeys[0]["_rowid"]);
+        Assert.Equal("_rowid", page.OrderBy);
+        Assert.True(page.EditingSupported);
+    }
+
+    [Fact]
+    public async Task GetPageAsync_ReportsEditingReasonsForServerReadOnlyAndKeylessTables()
+    {
+        FakeQueryService queryService = new();
+        ViewerSessionState serverSession = LocalSession() with
+        {
+            ConnectionMode = ViewerConnectionMode.Server,
+            ServerHost = "db.example.com",
+            ServerDatabase = "catalog"
+        };
+        TableDataService serverService = CreateService(queryService, session: serverSession);
+        TableDataPage serverPage = Assert.IsType<TableDataPage>(await serverService.GetPageAsync(
+            "people",
+            limit: 10,
+            orderBy: null,
+            descending: false,
+            TestContext.Current.CancellationToken));
+        Assert.False(serverPage.EditingSupported);
+        Assert.Contains("local connections", serverPage.EditingReason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        ViewerSessionState readOnlySession = LocalSession() with { LocalReadOnly = true };
+        TableDataService readOnlyService = CreateService(queryService, session: readOnlySession);
+        TableDataPage readOnlyPage = Assert.IsType<TableDataPage>(await readOnlyService.GetPageAsync(
+            "people",
+            limit: 10,
+            orderBy: null,
+            descending: false,
+            TestContext.Current.CancellationToken));
+        Assert.False(readOnlyPage.EditingSupported);
+        Assert.Contains("read-only", readOnlyPage.EditingReason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        TableDataService keylessService = CreateService(queryService);
+        TableDataPage keylessPage = Assert.IsType<TableDataPage>(await keylessService.GetPageAsync(
+            "no-key",
+            limit: 10,
+            orderBy: null,
+            descending: false,
+            TestContext.Current.CancellationToken));
+        Assert.False(keylessPage.EditingSupported);
+        Assert.Contains("no primary key", keylessPage.EditingReason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static ViewerSessionState LocalSession() => new()
+    {
+        Name = "test",
+        ConnectionMode = ViewerConnectionMode.Local,
+        LocalDatabasePath = @"C:\data\test",
+        LocalStorageMode = DatabaseStorageMode.Directory,
+        Password = "test-password"
+    };
+
+
+    private static TableDataService CreateService(
+        FakeQueryService queryService,
+        int resultRowLimit = 200,
+        ViewerSessionState? session = null) =>
+        new(
+            new FakeMetadataService(),
+            queryService,
+            new FakeConnectionService(session),
+            Options.Create(new ScdmsOptions { ResultRowLimit = resultRowLimit }));
+
+    private static QueryResultRow Row(params string?[] values) => new() { Values = values };
+
+    private sealed class FakeQueryService : IViewerQueryService
+    {
+        public QueryExecutionRequest? LastRequest { get; private set; }
+
+        public Func<QueryExecutionRequest, QueryExecutionResult>? ResultFactory { get; init; }
+
+        public Task<QueryExecutionResult> ExecuteAsync(
+            QueryExecutionRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            LastRequest = request;
+            return Task.FromResult(ResultFactory?.Invoke(request) ?? new QueryExecutionResult
+            {
+                Columns = ["id", "name"],
+                Rows = [],
+                Summary = "empty"
+            });
+        }
+    }
+
+    private sealed class FakeMetadataService : IMetadataService
+    {
+        public Task<IReadOnlyList<string>> GetTableNamesAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<string>>(["people"]);
+
+        public Task<TableMetadata?> GetTableMetadataAsync(
+            string tableName,
+            CancellationToken cancellationToken = default)
+        {
+            if (string.Equals(tableName, "quoted", StringComparison.Ordinal))
+            {
+                return Task.FromResult<TableMetadata?>(new TableMetadata
+                {
+                    Name = "quoted",
+                    Columns =
+                    [
+                        new TableColumnMetadata
+                        {
+                            Name = "full name",
+                            DataType = "TEXT",
+                            IsNullable = true
+                        }
+                    ]
+                });
+            }
+
+            if (string.Equals(tableName, "hidden", StringComparison.Ordinal))
+            {
+                return Task.FromResult<TableMetadata?>(new TableMetadata
+                {
+                    Name = "hidden",
+                    Columns =
+                    [
+                        new TableColumnMetadata
+                        {
+                            Name = "_rowid",
+                            DataType = "INTEGER",
+                            IsNullable = false,
+                            IsHidden = true
+                        }
+                    ]
+                });
+            }
+
+            if (string.Equals(tableName, "underscore", StringComparison.Ordinal))
+            {
+                return Task.FromResult<TableMetadata?>(new TableMetadata
+                {
+                    Name = "underscore",
+                    Columns =
+                    [
+                        new TableColumnMetadata
+                        {
+                            Name = "_id",
+                            DataType = "INTEGER",
+                            IsNullable = false
+                        }
+                    ]
+                });
+            }
+
+            if (string.Equals(tableName, "weird", StringComparison.Ordinal))
+            {
+                return Task.FromResult<TableMetadata?>(new TableMetadata
+                {
+                    Name = "weird",
+                    Columns =
+                    [
+                        new TableColumnMetadata
+                        {
+                            Name = "a\"b",
+                            DataType = "TEXT",
+                            IsNullable = true
+                        }
+                    ]
+                });
+            }
+
+            if (string.Equals(tableName, "notes", StringComparison.Ordinal))
+            {
+                return Task.FromResult<TableMetadata?>(new TableMetadata
+                {
+                    Name = "notes",
+                    RowIdColumn = "_rowid",
+                    Columns =
+                    [
+                        new TableColumnMetadata { Name = "body", DataType = "TEXT", IsNullable = true }
+                    ]
+                });
+            }
+
+            if (string.Equals(tableName, "no-key", StringComparison.Ordinal))
+            {
+                return Task.FromResult<TableMetadata?>(new TableMetadata
+                {
+                    Name = "no-key",
+                    Columns =
+                    [
+                        new TableColumnMetadata { Name = "name", DataType = "TEXT", IsNullable = true }
+                    ]
+                });
+            }
+
+            if (!string.Equals(tableName, "people", StringComparison.Ordinal))
+            {
+                return Task.FromResult<TableMetadata?>(null);
+            }
+
+            return Task.FromResult<TableMetadata?>(new TableMetadata
+            {
+                Name = "people",
+                PrimaryKeyColumns = ["id"],
+                Columns =
+                [
+                    new TableColumnMetadata
+                    {
+                        Name = "id",
+                        DataType = "INTEGER",
+                        IsNullable = false
+                    },
+                    new TableColumnMetadata
+                    {
+                        Name = "name",
+                        DataType = "TEXT",
+                        IsNullable = true
+                    },
+                    new TableColumnMetadata
+                    {
+                        Name = "_rowid",
+                        DataType = "INTEGER",
+                        IsNullable = false,
+                        IsHidden = true
+                    }
+                ]
+            });
+        }
+    }
+
+    private sealed class FakeConnectionService(ViewerSessionState? session = null) : IViewerConnectionService
+    {
+        private readonly ViewerSessionState _session = session ?? LocalSession();
+
+        public Guid? ActiveConnectionId => null;
+
+        public ViewerSessionState? GetCurrentSession() => _session;
+
+        public Task<ViewerSessionState> ConnectAsync(
+            ConnectionRequest request,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public Task<RegisteredConnection> ConnectRegisteredAsync(
+            ConnectionRequest request,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public IReadOnlyList<RegisteredConnection> GetConnections() => [];
+
+        public Task<bool> ActivateConnectionAsync(Guid id, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<bool> RemoveConnectionAsync(Guid id, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<bool> SetSafeModeAsync(
+            Guid id,
+            bool enabled,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public Task DisconnectAsync(CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public string BuildLocalConnectionString(ViewerSessionState session) =>
+            "Data Source=:memory:";
+
+        public string BuildServerConnectionString(ViewerSessionState session) =>
+            throw new NotSupportedException();
+    }
+}

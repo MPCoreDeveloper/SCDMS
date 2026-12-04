@@ -3,6 +3,10 @@
     <Project Path="src/SCDMS/SCDMS.csproj" />
     <Project Path="src/SCDMS.Aspire.Hosting/SCDMS.Aspire.Hosting.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SCDMS.E2E/SCDMS.E2E.csproj" />
+    <Project Path="tests/SCDMS.Tests/SCDMS.Tests.csproj" />
+  </Folder>
   <Folder Name="/examples/">
     <Project Path="examples/Aspire/SCDMS.AppHost/SCDMS.AppHost.csproj" />
   </Folder>

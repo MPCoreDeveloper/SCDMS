@@ -22,6 +22,9 @@ public sealed class ConnectionRequest
     [Display(Name = "Read-only")]
     public bool LocalReadOnly { get; set; }
 
+    [Display(Name = "Safe Mode")]
+    public bool SafeModeEnabled { get; set; } = true;
+
     [Display(Name = "Server host")]
     public string ServerHost { get; set; } = "localhost";
 
