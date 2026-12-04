@@ -133,6 +133,22 @@ development accounts `admin`, `writer` and `reader`. Two capabilities stay unava
 Both are reported in the capability contract with the reason, and
 [`tools/ServerProbe`](../tools/ServerProbe/Program.cs) prints the observed behaviour per image.
 
+The upstream work these two depend on is tracked in the SharpCoreDB repository:
+
+| Issue | What it fixes for server mode |
+|---|---|
+| [#560](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/560) | `Begin/Commit/Rollback` are stubs — statements never enlist in the transaction, so a rollback keeps the writes. Blocks server transactions and staged editing. |
+| [#559](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/559) | `GetSchema` works server-side but is not exposed by `SharpCoreDB.Client`; SCDMS has to scrape `sqlite_master`/`PRAGMA` instead. |
+| [#558](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/558) | `sqlite_master` over gRPC ignores the projection/`ORDER BY`, sends no column names, fabricates `sql` and never lists indexes. |
+| [#557](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/557) | `rowsAffected` is wrong for multi-row `INSERT` (1) and multi-row `UPDATE` (0). |
+| [#556](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/556) | `ExecuteQuery` buffers the whole result, ignores `TimeoutMs`/cancellation and reports every column as `String`. |
+| [#554](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/554) | A zero-row result carries no column metadata at all. |
+| [#555](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/555) | RPCs declared in the proto (batch, prepared statements, DDL, metrics, server info) answer `UNIMPLEMENTED` without a reason. |
+| [#553](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/553) | Release gate: validate each published image from a client's perspective before tagging. |
+
+When one of these lands, re-run `tools/ServerProbe` against the new image and update the capability
+reasons (`CapabilityContractBuilder`) plus this table.
+
 ## SQL editor and parameters
 
 The SQL editor supports multiple statements in one execution.
