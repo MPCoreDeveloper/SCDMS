@@ -1,3 +1,5 @@
+using System.Threading.Channels;
+
 namespace Scdms.Mcp;
 
 /// <summary>
@@ -18,6 +20,7 @@ public sealed class McpResourceSubscriptionRegistry
     ];
 
     private readonly HashSet<string> _subscribed = new(StringComparer.Ordinal);
+    private readonly List<ResourceListener> _listeners = [];
     private readonly Lock _gate = new();
 
     /// <summary>Records a subscription. Returns <see langword="false"/> for an unknown URI.</summary>
@@ -73,4 +76,92 @@ public sealed class McpResourceSubscriptionRegistry
         StaticResources.Contains(uri, StringComparer.Ordinal) ||
         (uri.StartsWith(McpResourceUris.TablePrefix, StringComparison.Ordinal) &&
          uri.Length > McpResourceUris.TablePrefix.Length);
+
+    /// <summary>
+    /// Classic subscriptions (via <c>resources/subscribe</c>) that are affected by a change to
+    /// <paramref name="changedUri"/>. Used to push <c>notifications/resources/updated</c> on the caller's
+    /// server session.
+    /// </summary>
+    public IReadOnlyList<string> GetMatchingSubscriptions(string changedUri)
+    {
+        lock (_gate)
+        {
+            return [.. _subscribed.Where(uri => Matches(changedUri, uri))];
+        }
+    }
+
+    /// <summary>
+    /// Registers a long-lived <c>subscriptions/listen</c> stream (2026-07-28 / SEP-2575) for the supplied
+    /// resource URIs. Matching changes are written to the returned reader until the registration is disposed.
+    /// </summary>
+    public IDisposable RegisterListener(IReadOnlyList<string> resourceUris, out ChannelReader<string> updates)
+    {
+        ArgumentNullException.ThrowIfNull(resourceUris);
+
+        Channel<string> channel = Channel.CreateUnbounded<string>(new UnboundedChannelOptions { SingleReader = true });
+        ResourceListener listener = new(resourceUris, channel.Writer);
+        lock (_gate)
+        {
+            _listeners.Add(listener);
+        }
+
+        updates = channel.Reader;
+        return new ListenerRegistration(this, listener);
+    }
+
+    /// <summary>Forwards changed URIs to every active <c>subscriptions/listen</c> that matches.</summary>
+    public void PublishToListeners(IEnumerable<string> changedUris)
+    {
+        ArgumentNullException.ThrowIfNull(changedUris);
+        string[] changes = [.. changedUris];
+
+        ResourceListener[] listeners;
+        lock (_gate)
+        {
+            listeners = [.. _listeners];
+        }
+
+        foreach (ResourceListener listener in listeners)
+        {
+            foreach (string changed in changes.Where(changed =>
+                listener.ResourceUris.Any(uri => Matches(changed, uri))))
+            {
+                listener.Writer.TryWrite(changed);
+            }
+        }
+    }
+
+    /// <summary>
+    /// True when a change to <paramref name="changedUri"/> affects <paramref name="subscribedUri"/>.
+    /// A schema change also affects every subscribed <c>scdms://table/{name}</c> instance.
+    /// </summary>
+    public static bool Matches(string changedUri, string subscribedUri) =>
+        string.Equals(changedUri, subscribedUri, StringComparison.Ordinal) ||
+        (string.Equals(changedUri, McpResourceUris.Schema, StringComparison.Ordinal) &&
+         subscribedUri.StartsWith(McpResourceUris.TablePrefix, StringComparison.Ordinal));
+
+    private void RemoveListener(ResourceListener listener)
+    {
+        lock (_gate)
+        {
+            _listeners.Remove(listener);
+        }
+
+        listener.Writer.TryComplete();
+    }
+
+    private sealed record ResourceListener(IReadOnlyList<string> ResourceUris, ChannelWriter<string> Writer);
+
+    private sealed class ListenerRegistration(McpResourceSubscriptionRegistry registry, ResourceListener listener) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            {
+                registry.RemoveListener(listener);
+            }
+        }
+    }
 }
