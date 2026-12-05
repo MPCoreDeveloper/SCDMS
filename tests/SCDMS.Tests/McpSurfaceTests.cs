@@ -46,6 +46,30 @@ public sealed class McpSurfaceTests
     }
 
     [Fact]
+    public void Tools_ExposeExpectedNames()
+    {
+        string[] names = [.. typeof(ScdmsMcpTools)
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance)
+            .Select(method => method.GetCustomAttribute<McpServerToolAttribute>()?.Name)
+            .OfType<string>()
+            .OrderBy(name => name, StringComparer.Ordinal)];
+
+        Assert.Equal(
+            [
+                "delete_saved_query",
+                "describe_schema",
+                "execute_readonly_query",
+                "execute_write_query",
+                "get_active_database",
+                "list_connections",
+                "list_tables",
+                "save_query",
+                "validate_sql"
+            ],
+            names);
+    }
+
+    [Fact]
     public void TableTemplate_IsAdvertisedAsAResourceTemplate()
     {
         McpServerResourceAttribute? template = typeof(McpResources)

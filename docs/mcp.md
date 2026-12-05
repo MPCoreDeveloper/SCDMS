@@ -61,6 +61,8 @@ CLI overrides for the stdio server:
 | `validate_sql` | Parses SQL and reports destructive/read-only classification without executing. |
 | `execute_readonly_query` | Runs SELECT/VALUES/EXPLAIN/PRAGMA and returns typed rows. |
 | `execute_write_query` | Runs INSERT/UPDATE/DELETE/DDL — read-only mode or Safe Mode confirm required. |
+| `save_query` | Saves SQL to the workspace (visible in `scdms://queries/saved`); does not execute it. |
+| `delete_saved_query` | Deletes a saved query by id from the workspace. |
 
 ## Resources
 
@@ -89,6 +91,25 @@ In **stdio** mode the server advertises `resources.subscribe` and honours `resou
 |---|---|
 | `execute_write_query` succeeds | `scdms://schema` and every subscribed `scdms://table/{name}` |
 | Any executed statement finishes (success or failure) | `scdms://history` |
+| `save_query` / `delete_saved_query` | `scdms://queries/saved` |
+
+Clients on the **2026-07-28** revision (SEP-2575) use `subscriptions/listen` instead of
+`resources/subscribe`. The server acknowledges the granted URIs and streams the same
+`notifications/resources/updated` notifications over that request, each tagged with
+`_meta["io.modelcontextprotocol/subscriptionId"]`:
+
+```jsonc
+{"jsonrpc":"2.0","id":10,"method":"subscriptions/listen","params":{
+  "notifications":{"resourceSubscriptions":["scdms://queries/saved"]},
+  "_meta":{
+    "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+    "io.modelcontextprotocol/clientInfo":{"name":"my-agent","version":"1.0"},
+    "io.modelcontextprotocol/clientCapabilities":{}
+  }}}
+// → {"method":"notifications/subscriptions/acknowledged","params":{
+//      "notifications":{"resourceSubscriptions":["scdms://queries/saved"]},
+//      "_meta":{"io.modelcontextprotocol/subscriptionId":10}}}
+```
 
 Notifications are only sent for URIs the client actually subscribed to, so a client never receives
 unsolicited updates. The stateless HTTP endpoint (`/mcp`) cannot push and therefore does **not** advertise

@@ -151,6 +151,106 @@ public sealed class ScdmsMcpTools
         return RunAsync(sql, parametersJson: null, confirmDestructive, server, mayChangeSchema: true);
     }
 
+    [McpServerTool(Name = "save_query"), Description("Saves a SQL query to the workspace so it appears in scdms://queries/saved. Does not execute it.")]
+    public async Task<string> SaveQueryAsync(
+        [Description("The SQL text to save.")] string sql,
+        [Description("Optional friendly name; derived from the SQL when omitted.")] string? name = null,
+        McpServer? server = null)
+    {
+        ArgumentNullException.ThrowIfNull(sql);
+        if (string.IsNullOrWhiteSpace(sql))
+        {
+            return Serialize(new { error = "Enter SQL before saving a query." });
+        }
+
+        using IServiceScope scope = _services.CreateScope();
+        IViewerConnectionService connections = scope.ServiceProvider.GetRequiredService<IViewerConnectionService>();
+        IQueryWorkspaceStore store = scope.ServiceProvider.GetRequiredService<IQueryWorkspaceStore>();
+        ViewerSessionState? session = connections.GetCurrentSession();
+        if (session is null)
+        {
+            return Serialize(new { error = "No active MCP database connection." });
+        }
+
+        string trimmedSql = sql.Trim();
+        string queryName = string.IsNullOrWhiteSpace(name)
+            ? (trimmedSql.Length <= 60 ? trimmedSql : trimmedSql[..60])
+            : name.Trim();
+        if (queryName.Length > 80)
+        {
+            queryName = queryName[..80];
+        }
+
+        string? targetKey = ConnectionTargetKey.Build(session);
+        QueryWorkspaceState workspace = await store.LoadAsync().ConfigureAwait(false);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        SavedQueryItem saved = new()
+        {
+            Id = Guid.NewGuid(),
+            Name = queryName,
+            Sql = sql,
+            ConnectionMode = session.ConnectionMode,
+            TargetKey = targetKey,
+            TargetDisplay = session.DisplayTarget,
+            CreatedAtUtc = now,
+            LastUsedUtc = now
+        };
+
+        List<SavedQueryItem> savedQueries = workspace.SavedQueries
+            .Where(item => !WorkspaceVisibility.IsSameSavedQuerySlot(item, queryName, session.ConnectionMode, targetKey))
+            .Append(saved)
+            .ToList();
+
+        await store.SaveAsync(new QueryWorkspaceState
+        {
+            SavedQueries = savedQueries,
+            History = workspace.History
+        }).ConfigureAwait(false);
+
+        if (server is not null)
+        {
+            await NotifyChangedAsync(server, [McpResourceUris.SavedQueries]).ConfigureAwait(false);
+        }
+
+        return Serialize(saved);
+    }
+
+    [McpServerTool(Name = "delete_saved_query"), Description("Deletes a saved query (by id) from the workspace. Does not touch database data.")]
+    public async Task<string> DeleteSavedQueryAsync(
+        [Description("The saved-query id returned by save_query or listed in scdms://queries/saved.")] string id,
+        McpServer? server = null)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        if (!Guid.TryParse(id, out Guid queryId))
+        {
+            return Serialize(new { error = $"'{id}' is not a valid saved-query id." });
+        }
+
+        using IServiceScope scope = _services.CreateScope();
+        IViewerConnectionService connections = scope.ServiceProvider.GetRequiredService<IViewerConnectionService>();
+        IQueryWorkspaceStore store = scope.ServiceProvider.GetRequiredService<IQueryWorkspaceStore>();
+        string? targetKey = ConnectionTargetKey.Build(connections.GetCurrentSession());
+        QueryWorkspaceState workspace = await store.LoadAsync().ConfigureAwait(false);
+        SavedQueryItem? saved = workspace.SavedQueries.FirstOrDefault(item => item.Id == queryId);
+        if (saved is null || !WorkspaceVisibility.IsVisibleForTarget(saved.TargetKey, targetKey))
+        {
+            return Serialize(new { error = $"Saved query '{id}' was not found for the active target." });
+        }
+
+        await store.SaveAsync(new QueryWorkspaceState
+        {
+            SavedQueries = workspace.SavedQueries.Where(item => item.Id != queryId).ToArray(),
+            History = workspace.History
+        }).ConfigureAwait(false);
+
+        if (server is not null)
+        {
+            await NotifyChangedAsync(server, [McpResourceUris.SavedQueries]).ConfigureAwait(false);
+        }
+
+        return Serialize(new { deleted = queryId });
+    }
+
     private async Task<string> RunAsync(
         string sql,
         string? parametersJson,
@@ -226,20 +326,30 @@ public sealed class ScdmsMcpTools
             return;
         }
 
+        List<string> changed = [McpResourceUris.History];
         if (mayChangeSchema && snapshot.Status is ExecutionLifecycle.Succeeded)
         {
-            foreach (string uri in _subscriptions.Snapshot().Where(uri =>
-                string.Equals(uri, McpResourceUris.Schema, StringComparison.Ordinal) ||
-                uri.StartsWith(McpResourceUris.TablePrefix, StringComparison.Ordinal)))
+            changed.Add(McpResourceUris.Schema);
+        }
+
+        await NotifyChangedAsync(server, changed).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Pushes updates for <paramref name="changedUris"/> to classic subscribers (on the caller's session)
+    /// and to any active <c>subscriptions/listen</c> streams (2026-07-28 clients).
+    /// </summary>
+    private async Task NotifyChangedAsync(McpServer server, IReadOnlyList<string> changedUris)
+    {
+        foreach (string changedUri in changedUris)
+        {
+            foreach (string subscribed in _subscriptions.GetMatchingSubscriptions(changedUri))
             {
-                await SendResourceUpdatedAsync(server, uri).ConfigureAwait(false);
+                await SendResourceUpdatedAsync(server, subscribed).ConfigureAwait(false);
             }
         }
 
-        if (_subscriptions.IsSubscribed(McpResourceUris.History))
-        {
-            await SendResourceUpdatedAsync(server, McpResourceUris.History).ConfigureAwait(false);
-        }
+        _subscriptions.PublishToListeners(changedUris);
     }
 
     private async Task SendResourceUpdatedAsync(McpServer server, string uri)

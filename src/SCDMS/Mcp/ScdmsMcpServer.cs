@@ -122,7 +122,9 @@ public static class ScdmsMcpServer
             {
                 request.Services!.GetRequiredService<McpResourceSubscriptionRegistry>().Unsubscribe(request.Params.Uri);
                 return ValueTask.FromResult(new EmptyResult());
-            });
+            })
+            .WithSubscriptionsListenHandler(static (request, cancellationToken) =>
+                McpSubscriptionsListener.HandleAsync(request, cancellationToken));
 
         IHost host = builder.Build();
         try

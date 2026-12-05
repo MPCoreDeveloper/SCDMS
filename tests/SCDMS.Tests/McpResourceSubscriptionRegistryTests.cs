@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using Scdms.Mcp;
 
 namespace Scdms.Tests;
@@ -67,5 +68,56 @@ public sealed class McpResourceSubscriptionRegistryTests
         Assert.True(McpResourceSubscriptionRegistry.IsKnown(TableUri));
         Assert.False(McpResourceSubscriptionRegistry.IsKnown(TablePrefix));
         Assert.False(McpResourceSubscriptionRegistry.IsKnown(UnknownUri));
+    }
+
+    [Fact]
+    public void PublishToListeners_DeliversOnlyMatchingChanges()
+    {
+        McpResourceSubscriptionRegistry registry = new();
+        using IDisposable registration = registry.RegisterListener([McpResourceUris.History], out ChannelReader<string> updates);
+
+        registry.PublishToListeners([McpResourceUris.Schema, McpResourceUris.History]);
+
+        Assert.True(updates.TryRead(out string? received));
+        Assert.Equal(McpResourceUris.History, received);
+        Assert.False(updates.TryRead(out _));
+    }
+
+    [Fact]
+    public void PublishToListeners_SchemaChange_ReachesTableSubscribers()
+    {
+        McpResourceSubscriptionRegistry registry = new();
+        using IDisposable registration = registry.RegisterListener([TableUri], out ChannelReader<string> updates);
+
+        registry.PublishToListeners([McpResourceUris.Schema]);
+
+        Assert.True(updates.TryRead(out string? received));
+        Assert.Equal(McpResourceUris.Schema, received);
+    }
+
+    [Fact]
+    public void GetMatchingSubscriptions_IncludesSchemaAndTableSubscriptions()
+    {
+        McpResourceSubscriptionRegistry registry = new();
+        registry.Subscribe(McpResourceUris.Schema);
+        registry.Subscribe(TableUri);
+        registry.Subscribe(McpResourceUris.History);
+
+        string[] matched = [.. registry.GetMatchingSubscriptions(McpResourceUris.Schema)
+            .OrderBy(uri => uri, StringComparer.Ordinal)];
+
+        Assert.Equal([McpResourceUris.Schema, TableUri], matched);
+    }
+
+    [Fact]
+    public void DisposedListener_NoLongerReceivesChanges()
+    {
+        McpResourceSubscriptionRegistry registry = new();
+        IDisposable registration = registry.RegisterListener([McpResourceUris.History], out ChannelReader<string> updates);
+
+        registration.Dispose();
+        registry.PublishToListeners([McpResourceUris.History]);
+
+        Assert.False(updates.TryRead(out _));
     }
 }
