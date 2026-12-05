@@ -110,25 +110,13 @@ public static class SqlSafetyClassifier
 
         while (index < sql.Length)
         {
+            if (TrySkipNonCode(sql, index, out int nextIndex))
+            {
+                index = nextIndex;
+                continue;
+            }
+
             char character = sql[index];
-            if (character is '\'' or '"' or '`')
-            {
-                index = SkipQuotedLiteral(sql, index, character);
-                continue;
-            }
-
-            if (character == '-' && index + 1 < sql.Length && sql[index + 1] == '-')
-            {
-                index = SkipLineComment(sql, index);
-                continue;
-            }
-
-            if (character == '/' && index + 1 < sql.Length && sql[index + 1] == '*')
-            {
-                index = SkipBlockComment(sql, index);
-                continue;
-            }
-
             if (character == '(')
             {
                 FlushToken(tokens, current);
@@ -153,6 +141,31 @@ public static class SqlSafetyClassifier
 
         FlushToken(tokens, current);
         return tokens;
+    }
+
+    private static bool TrySkipNonCode(string sql, int index, out int nextIndex)
+    {
+        nextIndex = index;
+        char character = sql[index];
+        if (character is '\'' or '"' or '`')
+        {
+            nextIndex = SkipQuotedLiteral(sql, index, character);
+            return true;
+        }
+
+        if (character == '-' && index + 1 < sql.Length && sql[index + 1] == '-')
+        {
+            nextIndex = SkipLineComment(sql, index);
+            return true;
+        }
+
+        if (character == '/' && index + 1 < sql.Length && sql[index + 1] == '*')
+        {
+            nextIndex = SkipBlockComment(sql, index);
+            return true;
+        }
+
+        return false;
     }
 
     private static void FlushToken(List<string> tokens, StringBuilder current)

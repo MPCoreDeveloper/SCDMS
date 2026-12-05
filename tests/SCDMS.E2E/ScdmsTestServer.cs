@@ -251,7 +251,7 @@ internal sealed class ScdmsTestServer : IAsyncDisposable
 /// </summary>
 internal static class ScdmsTestCertificate
 {
-    private static readonly object Gate = new();
+    private static readonly Lock Gate = new();
     private static string? _expectedThumbprint;
     private static string? _loadedFrom;
 

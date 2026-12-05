@@ -14,8 +14,8 @@ public sealed class ConnectionRegistryTests
     {
         RecordingSession session = new();
         ConnectionRegistry registry = CreateRegistry(session);
-        ViewerSessionState first = CreateSession("first", @"C:\data\first.db");
-        ViewerSessionState second = CreateSession("second", @"C:\data\second.db");
+        ViewerSessionState first = CreateSession("first", @"C:\data\first.db"); // NOSONAR(S1075): test-only fixture
+        ViewerSessionState second = CreateSession("second", @"C:\data\second.db"); // NOSONAR(S1075): test-only fixture
 
         RegisteredConnection one = registry.Upsert(first);
         RegisteredConnection two = registry.Upsert(second, activate: false);
@@ -46,9 +46,9 @@ public sealed class ConnectionRegistryTests
     {
         RecordingSession session = new();
         ConnectionRegistry registry = CreateRegistry(session);
-        session.SetString("Scdms.ActiveConnection", "legacy");
+        session.SetString("Scdms.ActiveConnection", "legacy"); // NOSONAR(S1192): test-only fixture
 
-        RegisteredConnection only = registry.Upsert(CreateSession("only", @"C:\data\only.db"), activate: false);
+        RegisteredConnection only = registry.Upsert(CreateSession("only", @"C:\data\only.db"), activate: false); // NOSONAR(S1075): test-only fixture
 
         Assert.Equal(only.Id, registry.ActiveConnectionId);
         registry.Clear();
@@ -62,9 +62,9 @@ public sealed class ConnectionRegistryTests
     {
         RecordingSession session = new();
         ConnectionRegistry registry = CreateRegistry(session);
-        RegisteredConnection one = registry.Upsert(CreateSession("one", @"C:\data\one.db"));
-        RegisteredConnection two = registry.Upsert(CreateSession("two", @"C:\data\two.db"), activate: false);
-        _ = registry.Upsert(CreateSession("three", @"C:\data\three.db"), activate: false);
+        RegisteredConnection one = registry.Upsert(CreateSession("one", @"C:\data\one.db")); // NOSONAR(S1075): test-only fixture
+        RegisteredConnection two = registry.Upsert(CreateSession("two", @"C:\data\two.db"), activate: false); // NOSONAR(S1075): test-only fixture
+        _ = registry.Upsert(CreateSession("three", @"C:\data\three.db"), activate: false); // NOSONAR(S1075): test-only fixture
         Assert.True(registry.Activate(two.Id));
         Assert.True(registry.Activate(one.Id));
 
@@ -78,9 +78,9 @@ public sealed class ConnectionRegistryTests
     {
         RecordingSession session = new();
         ConnectionRegistry registry = CreateRegistry(session);
-        RegisteredConnection one = registry.Upsert(CreateSession("one", @"C:\data\one.db"));
-        RegisteredConnection two = registry.Upsert(CreateSession("two", @"C:\data\two.db"), activate: false);
-        _ = registry.Upsert(CreateSession("three", @"C:\data\three.db"), activate: false);
+        RegisteredConnection one = registry.Upsert(CreateSession("one", @"C:\data\one.db")); // NOSONAR(S1075): test-only fixture
+        RegisteredConnection two = registry.Upsert(CreateSession("two", @"C:\data\two.db"), activate: false); // NOSONAR(S1075): test-only fixture
+        _ = registry.Upsert(CreateSession("three", @"C:\data\three.db"), activate: false); // NOSONAR(S1075): test-only fixture
 
         Assert.True(registry.Remove(two.Id));
 
@@ -94,7 +94,7 @@ public sealed class ConnectionRegistryTests
         ConnectionRegistry registry = CreateRegistry(session);
         Assert.Throws<ArgumentNullException>(() => registry.Upsert(null!));
 
-        _ = registry.Upsert(CreateSession("one", @"C:\data\one.db"));
+        _ = registry.Upsert(CreateSession("one", @"C:\data\one.db")); // NOSONAR(S1075): test-only fixture
         session.SetString("Scdms.ActiveConnection", "late-legacy");
         registry.Clear();
 
@@ -112,11 +112,11 @@ public sealed class ConnectionRegistryTests
             activeConnectionId = duplicateId,
             connections = new object[]
             {
-                new { id = duplicateId, session = CreateSession("old", @"C:\data\old.db"), lastUsedUtc = now.AddMinutes(-5) },
-                new { id = duplicateId, session = CreateSession("new", @"C:\data\new.db"), lastUsedUtc = now }
+                new { id = duplicateId, session = CreateSession("old", @"C:\data\old.db"), lastUsedUtc = now.AddMinutes(-5) }, // NOSONAR(S1075): test-only fixture
+                new { id = duplicateId, session = CreateSession("new", @"C:\data\new.db"), lastUsedUtc = now } // NOSONAR(S1075): test-only fixture
             }
         }, JsonOptions);
-        session.SetString("Scdms.ConnectionRegistry", payload);
+        session.SetString("Scdms.ConnectionRegistry", payload); // NOSONAR(S1192): test-only fixture
         ConnectionRegistry registry = CreateRegistry(session);
 
         RegisteredConnection entry = Assert.Single(registry.GetAll());
@@ -127,7 +127,7 @@ public sealed class ConnectionRegistryTests
     public void Registry_MigratesLegacySingleConnectionSession()
     {
         RecordingSession session = new();
-        ViewerSessionState legacy = CreateSession("legacy", @"C:\data\legacy.db");
+        ViewerSessionState legacy = CreateSession("legacy", @"C:\data\legacy.db"); // NOSONAR(S1075): test-only fixture
         session.SetString("Scdms.ActiveConnection", JsonSerializer.Serialize(legacy, JsonOptions));
         ConnectionRegistry registry = CreateRegistry(session);
 
@@ -167,9 +167,9 @@ public sealed class ConnectionRegistryTests
             activeConnectionId = missingActive,
             connections = new object[]
             {
-                new { id = oldId, session = CreateSession("old", @"C:\data\old.db"), lastUsedUtc = now.AddHours(-2) },
-                new { id = newId, session = CreateSession("new", @"C:\data\new.db"), lastUsedUtc = now },
-                new { id = Guid.Empty, session = CreateSession("empty", @"C:\data\empty.db"), lastUsedUtc = now },
+                new { id = oldId, session = CreateSession("old", @"C:\data\old.db"), lastUsedUtc = now.AddHours(-2) }, // NOSONAR(S1075): test-only fixture
+                new { id = newId, session = CreateSession("new", @"C:\data\new.db"), lastUsedUtc = now }, // NOSONAR(S1075): test-only fixture
+                new { id = Guid.Empty, session = CreateSession("empty", @"C:\data\empty.db"), lastUsedUtc = now }, // NOSONAR(S1075): test-only fixture
                 new { id = Guid.NewGuid(), session = (ViewerSessionState?)null, lastUsedUtc = now }
             }
         }, JsonOptions);

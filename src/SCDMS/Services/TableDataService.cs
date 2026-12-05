@@ -45,18 +45,17 @@ public sealed class TableDataService(
 
         var allColumns = metadata.Columns.ToList();
         IReadOnlyList<string> identityColumns = ResolveIdentityColumns(metadata);
-        foreach (string identity in identityColumns)
+        IEnumerable<string> missingIdentityColumns = identityColumns.Where(identity =>
+            !allColumns.Any(column => string.Equals(column.Name, identity, StringComparison.OrdinalIgnoreCase)));
+        foreach (string identity in missingIdentityColumns)
         {
-            if (!allColumns.Any(column => string.Equals(column.Name, identity, StringComparison.OrdinalIgnoreCase)))
+            // GetColumns omits the hidden _rowid, but it is still selectable as the row locator.
+            allColumns.Add(new TableColumnMetadata
             {
-                // GetColumns omits the hidden _rowid, but it is still selectable as the row locator.
-                allColumns.Add(new TableColumnMetadata
-                {
-                    Name = identity,
-                    DataType = "TEXT",
-                    IsHidden = true
-                });
-            }
+                Name = identity,
+                DataType = "TEXT",
+                IsHidden = true
+            });
         }
 
         TableColumnMetadata[] visibleColumns = [.. allColumns.Where(static column => !column.IsHidden)];

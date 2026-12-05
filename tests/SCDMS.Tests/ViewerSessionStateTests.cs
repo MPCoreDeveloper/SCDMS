@@ -48,7 +48,7 @@ public sealed class ViewerSessionStateTests
         {
             Name = "local",
             ConnectionMode = ViewerConnectionMode.Local,
-            LocalDatabasePath = @"C:\data\catalog",
+            LocalDatabasePath = @"C:\data\catalog", // NOSONAR(S1075): test-only fixture
             Password = "secret" // NOSONAR(S2068): test-only fixture value
         };
 

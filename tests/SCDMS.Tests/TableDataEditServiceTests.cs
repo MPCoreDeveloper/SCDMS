@@ -16,7 +16,7 @@ public sealed class TableDataEditServiceTests
         {
             TableDataEditService service = CreateService(databasePath, safeMode: true);
             TableChangesetResult result = await service.ApplyAsync(
-                "people",
+                "people", // NOSONAR(S1192): test-only fixture
                 new TableChangesetRequest
                 {
                     ConfirmDestructive = true,
@@ -24,14 +24,14 @@ public sealed class TableDataEditServiceTests
                     [
                         new TableRowChange
                         {
-                            Kind = "update",
+                            Kind = "update", // NOSONAR(S1192): test-only fixture
                             Key = new Dictionary<string, string?> { ["id"] = "1" },
                             Values = new Dictionary<string, string?> { ["name"] = "Ada Lovelace" },
                             OriginalValues = new Dictionary<string, string?> { ["name"] = "Ada" }
                         },
                         new TableRowChange
                         {
-                            Kind = "insert",
+                            Kind = "insert", // NOSONAR(S1192): test-only fixture
                             Values = new Dictionary<string, string?>
                             {
                                 ["id"] = "3",
@@ -41,7 +41,7 @@ public sealed class TableDataEditServiceTests
                         },
                         new TableRowChange
                         {
-                            Kind = "delete",
+                            Kind = "delete", // NOSONAR(S1192): test-only fixture
                             Key = new Dictionary<string, string?> { ["id"] = "2" },
                             OriginalValues = new Dictionary<string, string?> { ["name"] = "Grace" }
                         }
@@ -280,7 +280,7 @@ public sealed class TableDataEditServiceTests
                     new TableRowChange
                     {
                         Kind = "insert",
-                        Values = new Dictionary<string, string?> { ["_rowid"] = "x" }
+                        Values = new Dictionary<string, string?> { ["_rowid"] = "x" } // NOSONAR(S1192): test-only fixture
                     },
                     cancellationToken),
                 "cannot write hidden column");
@@ -387,7 +387,7 @@ public sealed class TableDataEditServiceTests
         {
             TableDataEditService service = CreateService(databasePath, safeMode: false);
             TableChangesetResult result = await service.ApplyAsync(
-                "typed",
+                "typed", // NOSONAR(S1192): test-only fixture
                 new TableChangesetRequest
                 {
                     Changes =
@@ -525,7 +525,7 @@ public sealed class TableDataEditServiceTests
             string rowId = await ReadNoteRowIdAsync(databasePath);
             TableDataEditService service = CreateService(databasePath, safeMode: false);
             TableChangesetResult result = await service.ApplyAsync(
-                "notes",
+                "notes", // NOSONAR(S1192): test-only fixture
                 new TableChangesetRequest
                 {
                     Changes =
@@ -632,13 +632,12 @@ public sealed class TableDataEditServiceTests
                 databasePath,
                 "edit-test-password",
                 DatabaseOptions.CreateDirectoryDefault()));
-        database.ExecuteSQL("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT, note TEXT);");
-        database.ExecuteSQL("INSERT INTO people (id, name, note) VALUES (1, 'Ada', NULL);");
-        database.ExecuteSQL("INSERT INTO people (id, name, note) VALUES (2, 'Grace', 'navy');");
-        database.ExecuteSQL(
-            "CREATE TABLE typed (id INTEGER PRIMARY KEY, i INTEGER, r REAL, d DECIMAL, b BOOLEAN, t DATETIME, s TEXT);");
-        database.ExecuteSQL("CREATE TABLE notes (body TEXT);");
-        database.ExecuteSQL("INSERT INTO notes (body) VALUES ('first note');");
+        await database.ExecuteSQLAsync("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT, note TEXT);", TestContext.Current.CancellationToken);
+        await database.ExecuteSQLAsync("INSERT INTO people (id, name, note) VALUES (1, 'Ada', NULL);", TestContext.Current.CancellationToken);
+        await database.ExecuteSQLAsync("INSERT INTO people (id, name, note) VALUES (2, 'Grace', 'navy');", TestContext.Current.CancellationToken);
+        await database.ExecuteSQLAsync("CREATE TABLE typed (id INTEGER PRIMARY KEY, i INTEGER, r REAL, d DECIMAL, b BOOLEAN, t DATETIME, s TEXT);", TestContext.Current.CancellationToken);
+        await database.ExecuteSQLAsync("CREATE TABLE notes (body TEXT);", TestContext.Current.CancellationToken);
+        await database.ExecuteSQLAsync("INSERT INTO notes (body) VALUES ('first note');", TestContext.Current.CancellationToken);
         return databasePath;
     }
 
@@ -685,11 +684,13 @@ public sealed class TableDataEditServiceTests
                 Directory.Delete(path, recursive: true);
             }
         }
-        catch (IOException)
+        catch (IOException exception)
         {
+            System.Diagnostics.Debug.WriteLine($"Cleanup failed: {exception.Message}");
         }
-        catch (UnauthorizedAccessException)
+        catch (UnauthorizedAccessException exception)
         {
+            System.Diagnostics.Debug.WriteLine($"Cleanup denied: {exception.Message}");
         }
     }
 

@@ -22,6 +22,10 @@ if (args.Contains("--check-update", StringComparer.OrdinalIgnoreCase) ||
     return;
 }
 
+// Shared Cache-Control and route constants for the minimal API endpoints.
+const string NoStore = "no-store";
+const string TransactionsPath = "/api/transactions";
+
 var builder = WebApplication.CreateBuilder(args);
 
 var scdmsOptions = builder.Configuration.GetSection(ScdmsOptions.SectionName).Get<ScdmsOptions>() ?? new ScdmsOptions();
@@ -59,7 +63,7 @@ app.MapGet("/health", () => Results.Text("OK"));
 // advanced actions without guessing which engine/storage/protocol features are available.
 app.MapGet("/api/session/capabilities", (HttpContext context, IStudioCapabilityService capabilityService) =>
 {
-    context.Response.Headers.CacheControl = "no-store";
+    context.Response.Headers.CacheControl = NoStore;
     return Results.Json(capabilityService.GetCurrent());
 });
 
@@ -72,7 +76,7 @@ app.MapGet("/api/catalog/objects", async (
     IReadOnlyList<CatalogObjectInfo> objects = await catalogService
         .SearchAsync(q, cancellationToken)
         .ConfigureAwait(false);
-    context.Response.Headers.CacheControl = "no-store";
+    context.Response.Headers.CacheControl = NoStore;
     return Results.Json(objects);
 });
 
@@ -85,7 +89,7 @@ app.MapGet("/api/catalog/inspect", async (
     CatalogTableDetails? details = await catalogService
         .InspectAsync(name, cancellationToken)
         .ConfigureAwait(false);
-    context.Response.Headers.CacheControl = "no-store";
+    context.Response.Headers.CacheControl = NoStore;
     return details is null ? Results.NotFound() : Results.Json(details);
 });
 
@@ -110,7 +114,7 @@ app.MapGet("/api/data/table", async (
                 descending ?? false,
                 cancellationToken)
             .ConfigureAwait(false);
-        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers.CacheControl = NoStore;
         return page is null ? Results.NotFound() : Results.Json(page);
     }
     catch (OperationCanceledException)
@@ -146,12 +150,8 @@ app.MapPost("/api/data/table/changes", async (
         TableChangesetResult result = await editService
             .ApplyAsync(name, request, cancellationToken)
             .ConfigureAwait(false);
-        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers.CacheControl = NoStore;
         return Results.Json(result);
-    }
-    catch (OperationCanceledException)
-    {
-        throw;
     }
     catch (ArgumentException exception)
     {
@@ -176,7 +176,7 @@ app.Use(async (context, next) =>
 {
     bool requiresAntiforgery = (
             context.Request.Path.StartsWithSegments("/api/executions")
-            || context.Request.Path.StartsWithSegments("/api/transactions")
+            || context.Request.Path.StartsWithSegments(TransactionsPath)
             || context.Request.Path.StartsWithSegments("/api/workspace")
             || context.Request.Path.StartsWithSegments("/api/connections")
             || context.Request.Path.StartsWithSegments("/api/data"))
@@ -226,7 +226,7 @@ app.MapPost("/api/executions", (
                 transactionScope,
                 ConnectionTargetKey.Build(session),
                 session.SafeModeEnabled));
-        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers.CacheControl = NoStore;
         return Results.Accepted($"/api/executions/{snapshot.Id}", snapshot);
     }
     catch (SafeModeViolationException exception)
@@ -252,7 +252,7 @@ app.MapGet("/api/executions/{id:guid}", (
         return Results.NotFound();
     }
 
-    context.Response.Headers.CacheControl = "no-store";
+    context.Response.Headers.CacheControl = NoStore;
     return Results.Json(snapshot);
 });
 
@@ -269,7 +269,7 @@ app.MapGet("/api/executions/{id:guid}/events", async (
     }
 
     context.Response.ContentType = "text/event-stream";
-    context.Response.Headers.CacheControl = "no-store";
+    context.Response.Headers.CacheControl = NoStore;
     context.Response.Headers["X-Accel-Buffering"] = "no";
 
     try
@@ -312,7 +312,7 @@ app.MapDelete("/api/executions/{id:guid}", (
         return Results.NotFound();
     }
 
-    context.Response.Headers.CacheControl = "no-store";
+    context.Response.Headers.CacheControl = NoStore;
     return Results.Json(snapshot);
 });
 
@@ -323,18 +323,19 @@ app.MapGet("/api/exports/{executionId:guid}/{statementIndex:int}", async (
     Guid executionId,
     int statementIndex,
     string? format,
-    HttpContext context,
-    IExecutionCoordinator coordinator,
-    IViewerConnectionService connectionService,
-    IViewerTransactionService transactionService,
-    IQueryExportService exportService,
-    IOptions<ScdmsOptions> options) =>
+    HttpContext context) =>
 {
     if (!Enum.TryParse(format, ignoreCase: true, out ExportFormat exportFormat)
         || !Enum.IsDefined(exportFormat))
     {
         return Results.BadRequest(new { error = "Use format=csv or format=json." });
     }
+
+    IExecutionCoordinator coordinator = context.RequestServices.GetRequiredService<IExecutionCoordinator>();
+    IViewerConnectionService connectionService = context.RequestServices.GetRequiredService<IViewerConnectionService>();
+    IViewerTransactionService transactionService = context.RequestServices.GetRequiredService<IViewerTransactionService>();
+    IQueryExportService exportService = context.RequestServices.GetRequiredService<IQueryExportService>();
+    IOptions<ScdmsOptions> options = context.RequestServices.GetRequiredService<IOptions<ScdmsOptions>>();
 
     ViewerSessionState? session = connectionService.GetCurrentSession();
     if (session is null)
@@ -376,7 +377,7 @@ app.MapGet("/api/exports/{executionId:guid}/{statementIndex:int}", async (
             exportFormat,
             context.RequestAborted).ConfigureAwait(false);
 
-        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers.CacheControl = NoStore;
         context.Response.Headers["X-SCDMS-Export-Rows"] = export.Rows.ToString(CultureInfo.InvariantCulture);
         context.Response.Headers["X-SCDMS-Export-Bytes"] = export.Bytes.ToString(CultureInfo.InvariantCulture);
         return Results.Stream(
@@ -514,9 +515,16 @@ app.MapPost("/api/workspace/queries", async (
         return Results.Conflict(new { error = "Connect to a database before saving a query." });
     }
 
-    string name = string.IsNullOrWhiteSpace(request.Name)
-        ? request.Sql.Trim().Length <= 60 ? request.Sql.Trim() : request.Sql.Trim()[..60]
-        : request.Name.Trim();
+    string name;
+    if (string.IsNullOrWhiteSpace(request.Name))
+    {
+        string trimmedSql = request.Sql.Trim();
+        name = trimmedSql.Length <= 60 ? trimmedSql : trimmedSql[..60];
+    }
+    else
+    {
+        name = request.Name.Trim();
+    }
     if (name.Length > 80)
     {
         name = name[..80];
@@ -575,7 +583,7 @@ app.MapDelete("/api/workspace/queries/{id:guid}", async (
     return Results.NoContent();
 });
 
-app.MapGet("/api/transactions", (
+app.MapGet(TransactionsPath, (
     IViewerTransactionService transactionService,
     IStudioCapabilityService capabilityService) =>
 {
@@ -591,7 +599,7 @@ app.MapGet("/api/transactions", (
     });
 });
 
-app.MapPost("/api/transactions", async (
+app.MapPost(TransactionsPath, async (
     HttpContext context,
     IViewerTransactionService transactionService,
     IStudioCapabilityService capabilityService) =>
@@ -608,7 +616,7 @@ app.MapPost("/api/transactions", async (
         ViewerTransactionState state = await transactionService
             .BeginAsync(context.User?.Identity?.Name, context.RequestAborted)
             .ConfigureAwait(false);
-        return Results.Created("/api/transactions", new { active = true, supported = true, transaction = state });
+        return Results.Created(TransactionsPath, new { active = true, supported = true, transaction = state });
     }
     catch (InvalidOperationException exception)
     {
@@ -631,7 +639,7 @@ app.MapPost("/api/transactions/commit", async (
     }
 });
 
-app.MapDelete("/api/transactions", async (
+app.MapDelete(TransactionsPath, async (
     IViewerTransactionService transactionService,
     CancellationToken cancellationToken) =>
 {

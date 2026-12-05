@@ -253,6 +253,7 @@ public sealed class QueryExportServiceTests
         await using (var database = await Task.Run(
             () => factory.CreateWithOptions(databasePath, Password, DatabaseOptions.CreateDirectoryDefault())))
         {
+            System.Diagnostics.Debug.WriteLine($"Seeded export database at {databasePath}.");
         }
 
         SharpCoreDBConnectionStringBuilder builder = new()
@@ -304,11 +305,13 @@ public sealed class QueryExportServiceTests
                 Directory.Delete(path, recursive: true);
             }
         }
-        catch (IOException)
+        catch (IOException exception)
         {
+            System.Diagnostics.Debug.WriteLine($"Cleanup failed: {exception.Message}");
         }
-        catch (UnauthorizedAccessException)
+        catch (UnauthorizedAccessException exception)
         {
+            System.Diagnostics.Debug.WriteLine($"Cleanup denied: {exception.Message}");
         }
     }
 }

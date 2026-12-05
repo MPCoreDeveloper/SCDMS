@@ -16,7 +16,7 @@ public sealed class CatalogServiceTests
         Assert.Equal(2, all.Count);
         CatalogObjectInfo person = Assert.Single(filtered);
         Assert.Equal("table", person.Kind);
-        Assert.Equal("people", person.Name);
+        Assert.Equal("people", person.Name); // NOSONAR(S1192): test-only fixture
         Assert.Equal("Table", person.Detail);
         Assert.Equal("people", (await service.SearchAsync("people", TestContext.Current.CancellationToken)).Single().Name);
         Assert.Empty(await service.SearchAsync("missing", TestContext.Current.CancellationToken));

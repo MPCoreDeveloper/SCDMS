@@ -29,10 +29,8 @@ public sealed class SharpCoreDbIntegrationTests
             await using (var database = await Task.Run(
                 () => factory.CreateWithOptions(databasePath, "phase0-test-password", DatabaseOptions.CreateDirectoryDefault())))
             {
-                database.ExecuteSQL(
-                    "CREATE TABLE people (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL);");
-                database.ExecuteSQL(
-                    "INSERT INTO people (name) VALUES ('Ada Lovelace');");
+                await database.ExecuteSQLAsync("CREATE TABLE people (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL);", TestContext.Current.CancellationToken);
+                await database.ExecuteSQLAsync("INSERT INTO people (name) VALUES ('Ada Lovelace');", TestContext.Current.CancellationToken);
 
                 var rows = database.ExecuteQuery("SELECT id, name FROM people;", []);
 

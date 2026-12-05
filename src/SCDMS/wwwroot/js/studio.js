@@ -296,9 +296,12 @@
             stored = null;
         }
 
-        const rawTabs = stored && Array.isArray(stored.tabs)
-            ? stored.tabs
-            : Array.isArray(stored) ? stored : [];
+        let rawTabs = [];
+        if (stored && Array.isArray(stored.tabs)) {
+            rawTabs = stored.tabs;
+        } else if (Array.isArray(stored)) {
+            rawTabs = stored;
+        }
         tabs = rawTabs
             .filter(tab => tab && typeof tab.id === 'string' && typeof tab.sql === 'string')
             .map(tab => ({
@@ -325,15 +328,17 @@
         if (!transactionState || !transactionBegin || !transactionCommit || !transactionRollback) {
             return;
         }
-        const active = payload && payload.active === true;
-        const supported = payload && payload.supported === true;
+        const active = payload?.active === true;
+        const supported = payload?.supported === true;
         transactionState.dataset.active = active ? 'true' : 'false';
         transactionState.title = payload?.reason || '';
-        transactionState.textContent = active
-            ? `TXN · ${payload.transaction?.connectionMode ?? 'active'}`
-            : supported
-                ? 'No transaction'
-                : 'Transactions unavailable';
+        let transactionLabel = 'Transactions unavailable';
+        if (active) {
+            transactionLabel = `TXN · ${payload.transaction?.connectionMode ?? 'active'}`;
+        } else if (supported) {
+            transactionLabel = 'No transaction';
+        }
+        transactionState.textContent = transactionLabel;
         transactionBegin.disabled = active || !supported;
         transactionCommit.disabled = !active;
         transactionRollback.disabled = !active;
@@ -653,19 +658,21 @@
             commands.push({ label: 'Cycle Theme', hint: '', action: () => themeToggle.click() });
         }
         catalogObjects.forEach(objectInfo => {
-            commands.push({
-                label: `Open Table: ${objectInfo.name}`,
-                hint: 'Table',
-                action: () => inspectTable(objectInfo.name)
-            });
-            commands.push({
-                label: `Browse Data: ${objectInfo.name}`,
-                hint: 'Read-only',
-                action: () => {
-                    selectedTableName = objectInfo.name;
-                    setStudioMode('data');
+            commands.push(
+                {
+                    label: `Open Table: ${objectInfo.name}`,
+                    hint: 'Table',
+                    action: () => inspectTable(objectInfo.name)
+                },
+                {
+                    label: `Browse Data: ${objectInfo.name}`,
+                    hint: 'Read-only',
+                    action: () => {
+                        selectedTableName = objectInfo.name;
+                        setStudioMode('data');
+                    }
                 }
-            });
+            );
         });
         workspaceState.savedQueries.forEach(saved => {
             commands.push({
@@ -928,7 +935,8 @@
     }
 
     function addInspectorAction(label, className, action) {
-        const button = element('button', `studio-button${className ? ` ${className}` : ''}`, label);
+        const modifier = className ? ` ${className}` : '';
+        const button = element('button', `studio-button${modifier}`, label);
         button.type = 'button';
         button.addEventListener('click', action);
         return button;
@@ -942,11 +950,12 @@
         inspectorBody.replaceChildren();
         inspectorBody.appendChild(element('h3', 'studio-inspector__title', details.name));
         const primaryKeyColumns = Array.isArray(details.primaryKeyColumns) ? details.primaryKeyColumns : [];
-        const keySummary = primaryKeyColumns.length > 0
-            ? `PK: ${primaryKeyColumns.join(', ')}`
-            : details.rowIdColumn
-                ? `rowid: ${details.rowIdColumn}`
-                : 'no declared key';
+        let keySummary = 'no declared key';
+        if (primaryKeyColumns.length > 0) {
+            keySummary = `PK: ${primaryKeyColumns.join(', ')}`;
+        } else if (details.rowIdColumn) {
+            keySummary = `rowid: ${details.rowIdColumn}`;
+        }
         inspectorBody.appendChild(element(
             'div',
             'studio-inspector__meta',
@@ -1419,6 +1428,51 @@
         return `${fallback || 'Execution request failed'} (${response.status}).`;
     }
 
+    function postExecution(sql, confirmDestructive) {
+        return fetch('/api/executions', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+                RequestVerificationToken: antiforgeryToken
+            },
+            body: JSON.stringify({
+                sql,
+                parametersJson: parametersInput ? parametersInput.value : '',
+                confirmDestructive
+            })
+        });
+    }
+
+    async function handleExecutionError(response, confirmDestructive) {
+        let payload = null;
+        const responseText = await response.text();
+        try {
+            payload = responseText ? JSON.parse(responseText) : null;
+        } catch {
+            // Fall through to the generic status message.
+        }
+
+        if (!confirmDestructive && response.status === 409 && Array.isArray(payload?.safeMode) && payload.safeMode.length > 0) {
+            const details = payload.safeMode
+                .map(item => `${item.statementIndex}. ${item.reason}`)
+                .join('\n');
+            const proceed = window.confirm(
+                `Safe Mode blocked ${payload.safeMode.length} destructive statement(s):\n\n${details}\n\nRun anyway?`);
+            if (proceed) {
+                finished = true;
+                setRunning(false);
+                await run(true);
+                return;
+            }
+
+            throw new Error('Execution cancelled. Safe Mode blocked destructive SQL.');
+        }
+
+        throw new Error(payload?.error || `Execution request failed (${response.status}).`);
+    }
+
     async function run(confirmDestructive = false) {
         const sql = (editor.value || '').trim();
         if (!sql) {
@@ -1440,45 +1494,10 @@
         setStatus('Starting execution…', 'working');
 
         try {
-            const response = await fetch('/api/executions', {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: {
-                    'Content-Type': 'application/json',
-                    Accept: 'application/json',
-                    RequestVerificationToken: antiforgeryToken
-                },
-                body: JSON.stringify({
-                    sql,
-                    parametersJson: parametersInput ? parametersInput.value : '',
-                    confirmDestructive
-                })
-            });
+            const response = await postExecution(sql, confirmDestructive);
             if (!response.ok) {
-                let payload = null;
-                const responseText = await response.text();
-                try {
-                    payload = responseText ? JSON.parse(responseText) : null;
-                } catch {
-                    // Fall through to the generic status message.
-                }
-
-                if (!confirmDestructive && response.status === 409 && Array.isArray(payload?.safeMode) && payload.safeMode.length > 0) {
-                    const details = payload.safeMode
-                        .map(item => `${item.statementIndex}. ${item.reason}`)
-                        .join('\n');
-                    const proceed = window.confirm(
-                        `Safe Mode blocked ${payload.safeMode.length} destructive statement(s):\n\n${details}\n\nRun anyway?`);
-                    if (proceed) {
-                        finished = true;
-                        setRunning(false);
-                        return run(true);
-                    }
-
-                    throw new Error('Execution cancelled. Safe Mode blocked destructive SQL.');
-                }
-
-                throw new Error(payload?.error || `Execution request failed (${response.status}).`);
+                await handleExecutionError(response, confirmDestructive);
+                return;
             }
 
             const snapshot = await response.json();
@@ -1582,19 +1601,7 @@
                 + (page.hasMore ? ' · more rows available' : '')
                 + staged;
         }
-        if (dataNote) {
-            const notes = [];
-            if (page.editingReason) {
-                notes.push(page.editingReason);
-            } else if (editing) {
-                notes.push('Double-click an editable cell to stage a value. Use × to stage a row delete; an empty input writes NULL.');
-            }
-            if (page.hasMore) {
-                notes.push(`Showing the first ${page.limit} rows. Refine the sort or limit to narrow the preview.`);
-            }
-            dataNote.textContent = notes.join(' ');
-            dataNote.hidden = notes.length === 0;
-        }
+        renderDataNotes(page, editing);
 
         dataGrid.replaceChildren();
         if (columns.length === 0) {
@@ -1607,6 +1614,25 @@
 
         const scroller = element('div', 'studio-grid-wrap');
         const table = element('table', 'studio-grid');
+        table.appendChild(buildGridHead(columns, page, editing));
+
+        const body = document.createElement('tbody');
+        rows.forEach((values, rowIndex) => {
+            body.appendChild(buildDataRow(values, rowIndex, columns, editing));
+        });
+        table.appendChild(body);
+        scroller.appendChild(table);
+        dataGrid.appendChild(scroller);
+
+        if (rows.length === 0) {
+            const empty = element('div', 'studio-empty');
+            empty.appendChild(element('strong', '', 'No rows'));
+            empty.appendChild(element('span', '', 'The selected table is empty.'));
+            dataGrid.appendChild(empty);
+        }
+    }
+
+    function buildGridHead(columns, page, editing) {
         const head = document.createElement('thead');
         const headRow = document.createElement('tr');
         headRow.appendChild(element('th', 'studio-grid__row-number', '#'));
@@ -1629,69 +1655,87 @@
             headRow.appendChild(actions);
         }
         head.appendChild(headRow);
-        table.appendChild(head);
+        return head;
+    }
 
-        const body = document.createElement('tbody');
-        rows.forEach((values, rowIndex) => {
-            const row = document.createElement('tr');
-            row.className = `studio-grid__row studio-grid__row--${rowIndex % 2 === 0 ? 'even' : 'odd'}`;
-            row.appendChild(element('td', 'studio-grid__row-number', rowIndex + 1));
-            const rowChange = findStagedRowChange(rowIndex);
-            if (rowChange?.kind === 'delete') {
-                row.classList.add('studio-grid__row--deleted');
-            }
-            columns.forEach((column, columnIndex) => {
-                const value = Array.isArray(values) ? values[columnIndex] : null;
-                const cell = element('td');
-                const editable = editing && column.isEditable !== false && column.isIdentity !== true;
-                cell.dataset.rowIndex = String(rowIndex);
-                cell.dataset.columnIndex = String(columnIndex);
-                if (editable) {
-                    cell.classList.add('studio-grid__cell--editable');
-                    cell.dataset.editable = 'true';
-                    cell.title = 'Double-click to edit';
-                }
-                if (rowChange?.kind === 'update' && Object.hasOwn(rowChange.values, column.name)) {
-                    cell.classList.add('studio-grid__cell--dirty');
-                }
-                if (value === null || value === undefined) {
-                    cell.textContent = 'NULL';
-                    cell.classList.add('studio-grid__value--null');
-                } else {
-                    cell.textContent = String(value);
-                    if (column.dataType) {
-                        cell.dataset.type = column.dataType;
-                    }
-                    if (/^(INT|INTEGER|BIGINT|SMALLINT|REAL|DOUBLE|FLOAT|DECIMAL|NUMERIC)/i.test(column.dataType || '')) {
-                        cell.classList.add('studio-grid__value--number');
-                    } else if (/^(BOOL|BOOLEAN)/i.test(column.dataType || '')) {
-                        cell.classList.add('studio-grid__value--boolean');
-                    }
-                }
-                row.appendChild(cell);
-            });
-            if (editing) {
-                const actions = element('td', 'studio-grid__actions');
-                const deleteButton = element('button', 'studio-grid__delete', '×');
-                deleteButton.type = 'button';
-                deleteButton.dataset.deleteRow = String(rowIndex);
-                deleteButton.title = 'Stage delete for this row';
-                deleteButton.setAttribute('aria-label', `Stage delete for row ${rowIndex + 1}`);
-                actions.appendChild(deleteButton);
-                row.appendChild(actions);
-            }
-            body.appendChild(row);
-        });
-        table.appendChild(body);
-        scroller.appendChild(table);
-        dataGrid.appendChild(scroller);
-
-        if (rows.length === 0) {
-            const empty = element('div', 'studio-empty');
-            empty.appendChild(element('strong', '', 'No rows'));
-            empty.appendChild(element('span', '', 'The selected table is empty.'));
-            dataGrid.appendChild(empty);
+    function renderDataNotes(page, editing) {
+        if (!dataNote) {
+            return;
         }
+        const notes = [];
+        if (page.editingReason) {
+            notes.push(page.editingReason);
+        } else if (editing) {
+            notes.push('Double-click an editable cell to stage a value. Use × to stage a row delete; an empty input writes NULL.');
+        }
+        if (page.hasMore) {
+            notes.push(`Showing the first ${page.limit} rows. Refine the sort or limit to narrow the preview.`);
+        }
+        dataNote.textContent = notes.join(' ');
+        dataNote.hidden = notes.length === 0;
+    }
+
+    function buildDataRow(values, rowIndex, columns, editing) {
+        const row = document.createElement('tr');
+        row.className = `studio-grid__row studio-grid__row--${rowIndex % 2 === 0 ? 'even' : 'odd'}`;
+        row.appendChild(element('td', 'studio-grid__row-number', rowIndex + 1));
+        const rowChange = findStagedRowChange(rowIndex);
+        if (rowChange?.kind === 'delete') {
+            row.classList.add('studio-grid__row--deleted');
+        }
+        columns.forEach((column, columnIndex) => {
+            row.appendChild(buildDataCell(values, column, columnIndex, rowIndex, rowChange, editing));
+        });
+        if (editing) {
+            row.appendChild(buildRowActions(rowIndex));
+        }
+        return row;
+    }
+
+    function buildDataCell(values, column, columnIndex, rowIndex, rowChange, editing) {
+        const value = Array.isArray(values) ? values[columnIndex] : null;
+        const cell = element('td');
+        const editable = editing && column.isEditable !== false && column.isIdentity !== true;
+        cell.dataset.rowIndex = String(rowIndex);
+        cell.dataset.columnIndex = String(columnIndex);
+        if (editable) {
+            cell.classList.add('studio-grid__cell--editable');
+            cell.dataset.editable = 'true';
+            cell.title = 'Double-click to edit';
+        }
+        if (rowChange?.kind === 'update' && Object.hasOwn(rowChange.values, column.name)) {
+            cell.classList.add('studio-grid__cell--dirty');
+        }
+        if (value === null || value === undefined) {
+            cell.textContent = 'NULL';
+            cell.classList.add('studio-grid__value--null');
+        } else {
+            cell.textContent = String(value);
+            applyCellType(cell, column.dataType);
+        }
+        return cell;
+    }
+
+    function applyCellType(cell, dataType) {
+        if (dataType) {
+            cell.dataset.type = dataType;
+        }
+        if (/^(INT|INTEGER|BIGINT|SMALLINT|REAL|DOUBLE|FLOAT|DECIMAL|NUMERIC)/i.test(dataType || '')) {
+            cell.classList.add('studio-grid__value--number');
+        } else if (/^(BOOL|BOOLEAN)/i.test(dataType || '')) {
+            cell.classList.add('studio-grid__value--boolean');
+        }
+    }
+
+    function buildRowActions(rowIndex) {
+        const actions = element('td', 'studio-grid__actions');
+        const deleteButton = element('button', 'studio-grid__delete', '×');
+        deleteButton.type = 'button';
+        deleteButton.dataset.deleteRow = String(rowIndex);
+        deleteButton.title = 'Stage delete for this row';
+        deleteButton.setAttribute('aria-label', `Stage delete for row ${rowIndex + 1}`);
+        actions.appendChild(deleteButton);
+        return actions;
     }
 
     function keyFingerprint(key) {
@@ -1812,7 +1856,7 @@
     }
 
     function beginCellEdit(cell) {
-        if (!dataPage || dataPage.editingSupported !== true || cell.dataset.editing === 'true') {
+        if (dataPage?.editingSupported !== true || cell.dataset.editing === 'true') {
             return;
         }
         const rowIndex = Number.parseInt(cell.dataset.rowIndex || '', 10);
@@ -1951,6 +1995,36 @@
     }
 
 
+    function applyDataPage(page) {
+        dataPage = page;
+        selectedTableName = page.table;
+        if (dataTableSelect) {
+            dataTableSelect.value = page.table;
+        }
+        renderDataPage(page);
+        setDataStatus('Preview ready', 'neutral');
+    }
+
+    function renderDataError(error) {
+        dataPage = null;
+        if (dataCaption) {
+            dataCaption.textContent = 'Data preview';
+        }
+        if (dataMeta) {
+            dataMeta.textContent = '';
+        }
+        if (dataNote) {
+            dataNote.hidden = true;
+            dataNote.textContent = '';
+        }
+        dataGrid.replaceChildren();
+        const empty = element('div', 'studio-empty');
+        empty.appendChild(element('strong', '', 'Preview failed'));
+        empty.appendChild(element('span', '', error instanceof Error ? error.message : 'Could not load table data.'));
+        dataGrid.appendChild(empty);
+        setDataStatus(error instanceof Error ? error.message : 'Preview failed.', 'error');
+    }
+
     async function loadDataPage(tableName, orderBy, descending) {
         if (!dataGrid || !tableName) {
             return;
@@ -1984,35 +2058,13 @@
                 return;
             }
 
-            dataPage = page;
-            selectedTableName = page.table;
-            if (dataTableSelect) {
-                dataTableSelect.value = page.table;
-            }
-            renderDataPage(page);
-            setDataStatus('Preview ready', 'neutral');
+            applyDataPage(page);
         } catch (error) {
             if (requestId !== dataRequestId) {
                 return;
             }
 
-            dataPage = null;
-            if (dataCaption) {
-                dataCaption.textContent = 'Data preview';
-            }
-            if (dataMeta) {
-                dataMeta.textContent = '';
-            }
-            if (dataNote) {
-                dataNote.hidden = true;
-                dataNote.textContent = '';
-            }
-            dataGrid.replaceChildren();
-            const empty = element('div', 'studio-empty');
-            empty.appendChild(element('strong', '', 'Preview failed'));
-            empty.appendChild(element('span', '', error instanceof Error ? error.message : 'Could not load table data.'));
-            dataGrid.appendChild(empty);
-            setDataStatus(error instanceof Error ? error.message : 'Preview failed.', 'error');
+            renderDataError(error);
         }
     }
 
@@ -2195,9 +2247,21 @@
         persistTabs();
         if (dataDirty) {
             event.preventDefault();
-            event.returnValue = '';
         }
     });
+
+    function isPaletteShortcut(event, modifier, key) {
+        return event.key === 'F1'
+            || (modifier && event.shiftKey && key === 'p')
+            || (modifier && !event.shiftKey && key === 'k')
+            || (modifier && !event.shiftKey && key === 'o');
+    }
+
+    function isRunShortcut(event) {
+        const inEditor = document.activeElement === editor
+            || document.activeElement === parametersInput;
+        return inEditor && (event.key === 'F5' || (event.ctrlKey && event.key === 'Enter'));
+    }
 
     document.addEventListener('keydown', event => {
         if (paletteDialog?.open) {
@@ -2206,10 +2270,7 @@
 
         const modifier = event.ctrlKey || event.metaKey;
         const key = event.key.toLowerCase();
-        if (event.key === 'F1'
-            || (modifier && event.shiftKey && key === 'p')
-            || (modifier && !event.shiftKey && key === 'k')
-            || (modifier && !event.shiftKey && key === 'o')) {
+        if (isPaletteShortcut(event, modifier, key)) {
             event.preventDefault();
             openPalette();
             return;
@@ -2235,9 +2296,7 @@
             return;
         }
 
-        const inEditor = document.activeElement === editor
-            || document.activeElement === parametersInput;
-        if (inEditor && (event.key === 'F5' || (event.ctrlKey && event.key === 'Enter'))) {
+        if (isRunShortcut(event)) {
             event.preventDefault();
             void run();
         }
@@ -2292,7 +2351,7 @@
     if (themeToggle) {
         const themes = ['dark', 'light', 'system'];
         const applyTheme = theme => {
-            document.documentElement.setAttribute('data-theme', theme);
+            document.documentElement.dataset.theme = theme;
             localStorage.setItem('scdb-theme', theme);
             themeToggle.textContent = `Theme: ${theme[0].toUpperCase()}${theme.slice(1)}`;
         };

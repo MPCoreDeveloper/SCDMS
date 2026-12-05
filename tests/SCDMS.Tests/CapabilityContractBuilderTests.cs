@@ -42,13 +42,13 @@ public sealed class CapabilityContractBuilderTests
         Assert.False(contract.Connection?.ReadOnly);
         Assert.Equal(
             [
-                "sql.query",
+                "sql.query", // NOSONAR(S1192): test-only fixture
                 "sql.parameters",
-                "sql.transactions",
+                "sql.transactions", // NOSONAR(S1192): test-only fixture
                 "sql.safe-mode",
                 "schema.metadata",
                 "data.browse",
-                "data.edit",
+                "data.edit", // NOSONAR(S1192): test-only fixture
                 "analytics.aggregations",
                 "search.fulltext",
                 "vector.search",
@@ -213,7 +213,7 @@ public sealed class CapabilityContractBuilderTests
     {
         Name = "local",
         ConnectionMode = ViewerConnectionMode.Local,
-        LocalDatabasePath = @"C:\data\catalog",
+        LocalDatabasePath = @"C:\data\catalog", // NOSONAR(S1075): test-only fixture
         LocalStorageMode = storageMode,
         LocalReadOnly = readOnly,
         Password = "super-secret-password"
