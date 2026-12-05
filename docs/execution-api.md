@@ -94,7 +94,7 @@ rows as arrays aligned with `columns`.
 ## Transactions
 
 SCDMS wires async executions to the same session transaction connection and serializes execution
-against commit/rollback with a per-transaction gate. SharpCoreDB **2.3.5** includes the local ADO.NET
+against commit/rollback with a per-transaction gate. SharpCoreDB **2.3.6** includes the local ADO.NET
 provider commit defect from issue #546 and the real server transactions from 2.3.3; the former canary
 `TransactionScope_RunsOnTheLiveConnectionUntilCommit` now runs in CI.
 
@@ -107,7 +107,10 @@ provider commit defect from issue #546 and the real server transactions from 2.3
   image in use. Since SharpCoreDB 2.3.5 the server also releases a session's storage transaction on
   every removal path — `Disconnect`, the 30-minute expiry sweep, quota cleanup and REST — so a client
   that disappears without disconnecting can no longer block later transactions for the life of the
-  process ([#563](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/563) is fixed).
+  process ([#563](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/563) is fixed). Since 2.3.6 the
+  client itself ends the session on `CloseAsync`/`DisposeAsync`, so a graceful close also releases the
+  transaction immediately instead of waiting for the sweep
+  ([#566](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/566) is fixed).
 - The staged Data changeset endpoint uses a dedicated connection and one transaction — the provider
   for a local connection, the gRPC client for a server connection; see [data-preview.md](data-preview.md).
 

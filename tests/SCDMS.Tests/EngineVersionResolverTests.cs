@@ -16,10 +16,10 @@ public sealed class EngineVersionResolverTests
         Assert.Null(EngineVersionResolver.Normalize(version));
 
     [Theory]
-    [InlineData("2.3.5", "2.3.5")]
-    [InlineData("2.3.5+7d1c2b9a", "2.3.5")]
+    [InlineData("2.3.6", "2.3.6")]
+    [InlineData("2.3.6+7d1c2b9a", "2.3.6")]
     [InlineData(" 1.4.0 ", "1.4.0")]
-    [InlineData("2.3.5-beta.1", "2.3.5-beta.1")]
+    [InlineData("2.3.6-beta.1", "2.3.6-beta.1")]
     public void Normalize_DropsBuildMetadataAndTrims(string version, string expected) =>
         Assert.Equal(expected, EngineVersionResolver.Normalize(version));
 
@@ -64,10 +64,10 @@ public sealed class EngineVersionResolverTests
     }
 
     [Theory]
-    [InlineData("2.3.5+7d1c2b9a", "0.0.0", "2.3.4", "2.3.5")]
-    [InlineData(null, "2.3.4", "2.3.5", "2.3.4")]
-    [InlineData("0.0.0", "0.0.0", "2.3.5", "2.3.5")]
-    [InlineData("", "   ", "2.3.5", "2.3.5")]
+    [InlineData("2.3.6+7d1c2b9a", "0.0.0", "2.3.5", "2.3.6")]
+    [InlineData(null, "2.3.6", "2.3.5", "2.3.6")]
+    [InlineData("0.0.0", "0.0.0", "2.3.6", "2.3.6")]
+    [InlineData("", "   ", "2.3.6", "2.3.6")]
     [InlineData(null, null, null, EngineVersionResolver.Unknown)]
     public void Resolve_UsesTheFirstUsableSource(
         string? informationalVersion,
@@ -79,16 +79,21 @@ public sealed class EngineVersionResolverTests
             EngineVersionResolver.Resolve(informationalVersion, assemblyVersion, packagedVersion));
 
     [Fact]
-    public void Resolve_Assemblies_IgnoresTheEnginePlaceholderAndUsesThePackagedVersion()
+    public void Resolve_Assemblies_ReportsTheVersionTheEngineAssemblyDeclares()
     {
-        string expected = EngineVersionResolver.Normalize(
-            EngineVersionResolver.PackagedVersion(typeof(EngineVersionResolver).Assembly))!;
-
-        string version = EngineVersionResolver.Resolve(
+        // SharpCoreDB 2.3.6 fixed the metadata the engine assembly reports (2.3.4 and 2.3.5 announced
+        // FileVersion 0.0.0.0), so resolving against the engine assembly alone now yields a real version
+        // instead of depending on the embedded package version — and it must match the version SCDMS pins.
+        string engineOnly = EngineVersionResolver.Resolve(
             typeof(DatabaseFactory).Assembly,
-            typeof(EngineVersionResolver).Assembly);
+            typeof(DatabaseFactory).Assembly);
 
-        Assert.Equal(expected, version);
+        Assert.NotEqual(EngineVersionResolver.Unknown, engineOnly);
+        Assert.False(engineOnly.StartsWith("0.0.0", StringComparison.Ordinal));
+        Assert.Equal(
+            EngineVersionResolver.Normalize(EngineVersionResolver.PackagedVersion(typeof(EngineVersionResolver).Assembly)),
+            engineOnly);
+        Assert.Equal(engineOnly, EngineVersionResolver.Resolve());
     }
 
     [Fact]

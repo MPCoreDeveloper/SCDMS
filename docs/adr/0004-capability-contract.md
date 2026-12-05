@@ -30,8 +30,10 @@ show the SQL or code they will execute.
 - Local and remote parity becomes an explicit engineering deliverable.
 - The UI can be honest without hiding entire feature areas.
 - New SharpCoreDB features require an adapter and contract tests.
-- The reported engine version cannot rely on the SharpCoreDB assembly: it ships without version
-  metadata (`FileVersion` 0.0.0.0 in 2.3.4 and 2.3.5). `SCDMS.csproj` therefore embeds the centrally
-  pinned package version as assembly metadata, and the builder ignores `0.0.0` placeholders instead of
-  displaying them.
+- The reported engine version must not depend on a single metadata source. SharpCoreDB 2.3.4 and 2.3.5
+  shipped without version metadata (`FileVersion` 0.0.0.0), and 2.3.6 still announces a stale
+  `AssemblyVersion` (2.2.0.0) next to a correct informational version. `SCDMS.csproj` therefore keeps
+  embedding the centrally pinned package version as assembly metadata; the resolver prefers the
+  informational version, then the assembly version, then that embedded value, and ignores `0.0.0`
+  placeholders instead of displaying them.
 - Silent fallbacks to local-only execution are forbidden.

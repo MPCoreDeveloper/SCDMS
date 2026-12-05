@@ -9,28 +9,33 @@
          zero-row result metadata, client GetSchema and monitoring (issues #554-#560); 2.3.4 is the
          toolchain/test/CI release that carries those binaries; 2.3.5 rolls a session's storage
          transaction back on every removal path and schedules the 30-minute expiry sweep, so an
-         abandoned client can no longer block every later BeginTransaction (issue #563). -->
-    <SharpCoreDBVersion>2.3.5</SharpCoreDBVersion>
-    <!-- The network client follows the published 2.3.5 server image. The Aspire hosting
-         integration stays on 2.1.4 because SharpCoreDB.Aspire.Hosting 2.2.0+ requires
-         Aspire.Hosting 17.0.0, while SCDMS pins 13.6.5 for the security fixes. -->
-    <SharpCoreDBClientVersion>2.3.5</SharpCoreDBClientVersion>
-    <SharpCoreDBAspireVersion>2.1.4</SharpCoreDBAspireVersion>
+         abandoned client can no longer block every later BeginTransaction (issue #563); 2.3.6 makes
+         the .NET client end its server session on CloseAsync/DisposeAsync, so a graceful close
+         releases the storage transaction immediately instead of waiting for the reaper (issue #566),
+         and the engine assembly finally reports its declared version instead of 0.0.0.0. -->
+    <SharpCoreDBVersion>2.3.6</SharpCoreDBVersion>
+    <!-- The network client follows the published 2.3.6 server image. -->
+    <SharpCoreDBClientVersion>2.3.6</SharpCoreDBClientVersion>
+    <!-- The Aspire hosting integration moves with them to 2.3.6: 2.1.4 required Aspire.Hosting
+         13.6.5 exactly, while 2.2.0+ (2.3.6 included) requires 17.0.0, so SCDMS pins Aspire.Hosting
+         17.0.1 (see the ItemGroup below). -->
+    <SharpCoreDBAspireVersion>2.3.6</SharpCoreDBAspireVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageVersion Include="SharpCoreDB" Version="$(SharpCoreDBVersion)" />
     <PackageVersion Include="SharpCoreDB.Data.Provider" Version="$(SharpCoreDBVersion)" />
     <PackageVersion Include="SharpCoreDB.Client" Version="$(SharpCoreDBClientVersion)" />
-    <!-- Aspire hosting integration for the SharpCoreDB server container; kept on 2.1.4 (see above). -->
+    <!-- Aspire hosting integration for the SharpCoreDB server container; aligned with the engine and
+         client on 2.3.6 (see above). -->
     <PackageVersion Include="SharpCoreDB.Aspire.Hosting" Version="$(SharpCoreDBAspireVersion)" />
     <PackageVersion Include="SafeWebCore" Version="1.7.0" />
     <PackageVersion Include="SharpDispatch" Version="1.0.2" />
   </ItemGroup>
 
   <ItemGroup>
-    <!-- SharpCoreDB.Aspire.Hosting requires Aspire.Hosting 13.5.3+.
-         Pin 13.6.5 across SCDMS and the AppHost for the Aspire security fixes. -->
-    <PackageVersion Include="Aspire.Hosting" Version="13.6.5" />
+    <!-- SharpCoreDB.Aspire.Hosting 2.3.6 requires Aspire.Hosting 17.0.0+ (2.1.4 pinned 13.6.5).
+         Pin 17.0.1 across SCDMS and the AppHost: newest patch of the 17.0 line. -->
+    <PackageVersion Include="Aspire.Hosting" Version="17.0.1" />
     <!-- xUnit v3 on Microsoft.Testing.Platform (net11). -->
     <PackageVersion Include="xunit.v3.mtp-v2" Version="4.0.3" />
     <!-- Browser E2E library (xUnit v3 test assembly consumes the Playwright API directly). -->
