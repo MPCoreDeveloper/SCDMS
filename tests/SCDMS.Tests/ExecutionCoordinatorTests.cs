@@ -233,11 +233,13 @@ public sealed class ExecutionCoordinatorTests
         {
             Directory.Delete(path, recursive: true);
         }
-        catch (IOException)
+        catch (IOException exception)
         {
+            System.Diagnostics.Debug.WriteLine($"Cleanup failed: {exception.Message}");
         }
-        catch (UnauthorizedAccessException)
+        catch (UnauthorizedAccessException exception)
         {
+            System.Diagnostics.Debug.WriteLine($"Cleanup denied: {exception.Message}");
         }
     }
 

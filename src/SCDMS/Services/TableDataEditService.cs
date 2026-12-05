@@ -88,14 +88,41 @@ public sealed class TableDataEditService(
             ? _connectionService.BuildServerConnectionString(session)
             : _connectionService.BuildLocalConnectionString(session);
         var stopwatch = Stopwatch.StartNew();
-        int inserted = 0;
-        int updated = 0;
-        int deleted = 0;
-
         await using IChangesetSession changeset = isServer
             ? await ServerChangesetSession.OpenAsync(connectionString, cancellationToken).ConfigureAwait(false)
             : await LocalChangesetSession.OpenAsync(connectionString, cancellationToken).ConfigureAwait(false);
 
+        (int inserted, int updated, int deleted) = await ApplyChangesAsync(
+                changeset,
+                metadata,
+                columns,
+                identityColumns,
+                request,
+                cancellationToken)
+            .ConfigureAwait(false);
+
+        stopwatch.Stop();
+        return new TableChangesetResult
+        {
+            Table = metadata.Name,
+            Inserted = inserted,
+            Updated = updated,
+            Deleted = deleted,
+            DurationMs = stopwatch.ElapsedMilliseconds
+        };
+    }
+
+    private static async Task<(int Inserted, int Updated, int Deleted)> ApplyChangesAsync(
+        IChangesetSession changeset,
+        TableMetadata metadata,
+        IReadOnlyDictionary<string, TableColumnMetadata> columns,
+        IReadOnlyList<string> identityColumns,
+        TableChangesetRequest request,
+        CancellationToken cancellationToken)
+    {
+        int inserted = 0;
+        int updated = 0;
+        int deleted = 0;
         try
         {
             for (var index = 0; index < request.Changes.Count; index++)
@@ -143,27 +170,23 @@ public sealed class TableDataEditService(
         }
         catch
         {
-            try
-            {
-                await changeset.RollbackAsync(cancellationToken).ConfigureAwait(false);
-            }
-            catch
-            {
-                // Preserve the original failure; rollback is best-effort after a failed engine call.
-            }
-
+            await TryRollbackAsync(changeset, cancellationToken).ConfigureAwait(false);
             throw;
         }
 
-        stopwatch.Stop();
-        return new TableChangesetResult
+        return (inserted, updated, deleted);
+    }
+
+    private static async Task TryRollbackAsync(IChangesetSession changeset, CancellationToken cancellationToken)
+    {
+        try
         {
-            Table = metadata.Name,
-            Inserted = inserted,
-            Updated = updated,
-            Deleted = deleted,
-            DurationMs = stopwatch.ElapsedMilliseconds
-        };
+            await changeset.RollbackAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Preserve the original failure; rollback is best-effort after a failed engine call.
+        }
     }
 
     private static IReadOnlyList<string> ResolveIdentityColumns(TableMetadata metadata)
@@ -394,54 +417,112 @@ public sealed class TableDataEditService(
         }
 
         string normalized = dataType.Trim().ToUpperInvariant();
-        if (normalized.StartsWith("INT", StringComparison.Ordinal)
-            || normalized.StartsWith("BIGINT", StringComparison.Ordinal)
-            || normalized.StartsWith("SMALLINT", StringComparison.Ordinal))
+        if (IsIntegerType(normalized))
         {
-            return long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long integer)
-                ? integer
-                : throw InvalidValue(changeIndex, columnName, "an integer", value);
+            return ParseInteger(value, changeIndex, columnName);
         }
 
-        if (normalized.StartsWith("REAL", StringComparison.Ordinal)
-            || normalized.StartsWith("DOUBLE", StringComparison.Ordinal)
-            || normalized.StartsWith("FLOAT", StringComparison.Ordinal))
+        if (IsRealType(normalized))
         {
-            return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double number)
-                ? number
-                : throw InvalidValue(changeIndex, columnName, "a number", value);
+            return ParseReal(value, changeIndex, columnName);
         }
 
-        if (normalized.StartsWith("DECIMAL", StringComparison.Ordinal)
-            || normalized.StartsWith("NUMERIC", StringComparison.Ordinal))
+        if (IsDecimalType(normalized))
         {
-            return decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out decimal number)
-                ? number
-                : throw InvalidValue(changeIndex, columnName, "a decimal number", value);
+            return ParseDecimal(value, changeIndex, columnName);
         }
 
-        if (normalized.StartsWith("BOOL", StringComparison.Ordinal))
+        if (IsBooleanType(normalized))
         {
-            return bool.TryParse(value, out bool boolean)
-                ? boolean
-                : value is "1" or "0"
-                    ? value == "1"
-                    : throw InvalidValue(changeIndex, columnName, "true/false or 1/0", value);
+            return ParseBoolean(value, changeIndex, columnName);
         }
 
-        if (normalized.StartsWith("DATE", StringComparison.Ordinal)
-            || normalized.StartsWith("TIME", StringComparison.Ordinal))
+        if (IsDateTimeType(normalized))
         {
-            return DateTime.TryParse(
-                value,
-                CultureInfo.InvariantCulture,
-                DateTimeStyles.RoundtripKind,
-                out DateTime dateTime)
-                ? dateTime
-                : throw InvalidValue(changeIndex, columnName, "an ISO date/time", value);
+            return ParseDateTime(value, changeIndex, columnName);
         }
 
         return value;
+    }
+
+    private static bool IsIntegerType(string normalized) =>
+        normalized.StartsWith("INT", StringComparison.Ordinal)
+        || normalized.StartsWith("BIGINT", StringComparison.Ordinal)
+        || normalized.StartsWith("SMALLINT", StringComparison.Ordinal);
+
+    private static bool IsRealType(string normalized) =>
+        normalized.StartsWith("REAL", StringComparison.Ordinal)
+        || normalized.StartsWith("DOUBLE", StringComparison.Ordinal)
+        || normalized.StartsWith("FLOAT", StringComparison.Ordinal);
+
+    private static bool IsDecimalType(string normalized) =>
+        normalized.StartsWith("DECIMAL", StringComparison.Ordinal)
+        || normalized.StartsWith("NUMERIC", StringComparison.Ordinal);
+
+    private static bool IsBooleanType(string normalized) =>
+        normalized.StartsWith("BOOL", StringComparison.Ordinal);
+
+    private static bool IsDateTimeType(string normalized) =>
+        normalized.StartsWith("DATE", StringComparison.Ordinal)
+        || normalized.StartsWith("TIME", StringComparison.Ordinal);
+
+    private static object ParseInteger(string value, int changeIndex, string columnName)
+    {
+        if (long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long integer))
+        {
+            return integer;
+        }
+
+        throw InvalidValue(changeIndex, columnName, "an integer", value);
+    }
+
+    private static object ParseReal(string value, int changeIndex, string columnName)
+    {
+        if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double number))
+        {
+            return number;
+        }
+
+        throw InvalidValue(changeIndex, columnName, "a number", value);
+    }
+
+    private static object ParseDecimal(string value, int changeIndex, string columnName)
+    {
+        if (decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out decimal number))
+        {
+            return number;
+        }
+
+        throw InvalidValue(changeIndex, columnName, "a decimal number", value);
+    }
+
+    private static object ParseBoolean(string value, int changeIndex, string columnName)
+    {
+        if (bool.TryParse(value, out bool boolean))
+        {
+            return boolean;
+        }
+
+        if (value is "1" or "0")
+        {
+            return value == "1";
+        }
+
+        throw InvalidValue(changeIndex, columnName, "true/false or 1/0", value);
+    }
+
+    private static object ParseDateTime(string value, int changeIndex, string columnName)
+    {
+        if (DateTime.TryParse(
+                value,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.RoundtripKind,
+                out DateTime dateTime))
+        {
+            return dateTime;
+        }
+
+        throw InvalidValue(changeIndex, columnName, "an ISO date/time", value);
     }
 
     private static ArgumentException InvalidValue(

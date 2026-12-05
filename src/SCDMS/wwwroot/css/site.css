@@ -1819,7 +1819,7 @@ button.scdb-menubar__item {
     border: 1px solid var(--scdb-border, #3c3c3c);
     border-radius: 3px;
     white-space: pre-wrap;
-    word-break: break-word;
+    overflow-wrap: anywhere;
 }
 .scdb-shortcut-hint {
     font-size: 11px;
@@ -1896,6 +1896,12 @@ button.scdb-menubar__item {
 @keyframes scdbMenuFade {
     from { opacity: 0; transform: translateY(-2px); }
     to   { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .scdb-menu-dropdown.open {
+        animation: none;
+    }
 }
 
 .scdb-menu__group {

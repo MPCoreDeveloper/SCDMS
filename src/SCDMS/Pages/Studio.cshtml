@@ -117,7 +117,7 @@
 
             <form id="studio-execute-form" class="studio-editor-form">
                 <textarea id="scdb-sql-editor" class="scdb-editor-textarea studio-editor"
-                          aria-label="SQL query"
+                          aria-label="SQL"
                           spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off">SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;</textarea>
             </form>
 
@@ -132,9 +132,9 @@
         <section class="studio-results-panel" aria-label="Execution results">
             <header class="studio-results-header">
                 <span>Results</span>
-                <span id="studio-execution-status" class="studio-execution-status" role="status" aria-live="polite">
+                <output id="studio-execution-status" class="studio-execution-status" aria-live="polite">
                     Ready
-                </span>
+                </output>
             </header>
             <div id="studio-results" class="studio-results">
                 <div class="studio-empty">
@@ -172,9 +172,9 @@
             <button type="button" id="studio-data-discard" class="studio-button" disabled>
                 Discard
             </button>
-            <span id="studio-data-status" class="studio-data-status" role="status" aria-live="polite">
+            <output id="studio-data-status" class="studio-data-status" aria-live="polite">
                 Choose a table
-            </span>
+            </output>
         </div>
 
         <p id="studio-data-note" class="studio-data-note" hidden></p>

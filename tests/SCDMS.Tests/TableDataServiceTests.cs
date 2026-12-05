@@ -16,7 +16,7 @@ public sealed class TableDataServiceTests
                 Columns = ["id", "name"],
                 Rows =
                 [
-                    Row("2", "Grace"),
+                    Row("2", "Grace"), // NOSONAR(S1192): test-only fixture
                     Row("3", "Linus"),
                     Row("4", "Margaret")
                 ],
@@ -34,7 +34,7 @@ public sealed class TableDataServiceTests
             TestContext.Current.CancellationToken);
 
         Assert.NotNull(page);
-        Assert.Equal("people", page.Table);
+        Assert.Equal("people", page.Table); // NOSONAR(S1192): test-only fixture
         Assert.Equal(
             "SELECT \"id\", \"name\" FROM \"people\" ORDER BY \"name\" DESC LIMIT 3",
             queryService.LastRequest?.Sql);
@@ -133,9 +133,9 @@ public sealed class TableDataServiceTests
         TableDataService service = CreateService(queryService);
 
         TableDataPage page = Assert.IsType<TableDataPage>(await service.GetPageAsync(
-            "quoted",
+            "quoted", // NOSONAR(S1192): test-only fixture
             limit: 10,
-            orderBy: "full name",
+            orderBy: "full name", // NOSONAR(S1192): test-only fixture
             descending: true,
             TestContext.Current.CancellationToken));
 
@@ -289,7 +289,7 @@ public sealed class TableDataServiceTests
         {
             ResultFactory = _ => new QueryExecutionResult
             {
-                Columns = ["body", "_rowid"],
+                Columns = ["body", "_rowid"], // NOSONAR(S1192): test-only fixture
                 Rows = [Row("first note", "row-1")],
                 Summary = "ok"
             }
@@ -358,7 +358,7 @@ public sealed class TableDataServiceTests
     {
         Name = "test",
         ConnectionMode = ViewerConnectionMode.Local,
-        LocalDatabasePath = @"C:\data\test",
+        LocalDatabasePath = @"C:\data\test", // NOSONAR(S1075): test-only fixture
         LocalStorageMode = DatabaseStorageMode.Directory,
         Password = "test-password"
     };
@@ -432,7 +432,7 @@ public sealed class TableDataServiceTests
                         new TableColumnMetadata
                         {
                             Name = "_rowid",
-                            DataType = "INTEGER",
+                            DataType = "INTEGER", // NOSONAR(S1192): test-only fixture
                             IsNullable = false,
                             IsHidden = true
                         }

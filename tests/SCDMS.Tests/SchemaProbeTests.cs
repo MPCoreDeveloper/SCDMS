@@ -25,12 +25,11 @@ public sealed class SchemaProbeTests
                     "schema-probe-password",
                     DatabaseOptions.CreateDirectoryDefault()));
 
-            database.ExecuteSQL(
-                "CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT, note TEXT);");
-            database.ExecuteSQL("INSERT INTO people (id, name, note) VALUES (1, 'Ada', NULL);");
-            database.ExecuteSQL("INSERT INTO people (id, name, note) VALUES (2, 'Grace', 'navy');");
-            database.ExecuteSQL("INSERT INTO people (id, name, note) VALUES (3, 'Linus', 'kernel');");
-            database.ExecuteSQL("CREATE TABLE notes (body TEXT);");
+            await database.ExecuteSQLAsync("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT, note TEXT);", TestContext.Current.CancellationToken);
+            await database.ExecuteSQLAsync("INSERT INTO people (id, name, note) VALUES (1, 'Ada', NULL);", TestContext.Current.CancellationToken);
+            await database.ExecuteSQLAsync("INSERT INTO people (id, name, note) VALUES (2, 'Grace', 'navy');", TestContext.Current.CancellationToken);
+            await database.ExecuteSQLAsync("INSERT INTO people (id, name, note) VALUES (3, 'Linus', 'kernel');", TestContext.Current.CancellationToken);
+            await database.ExecuteSQLAsync("CREATE TABLE notes (body TEXT);", TestContext.Current.CancellationToken);
 
             var rows = database.ExecuteQuery(
                 "SELECT \"id\", \"name\", \"note\" FROM \"people\" ORDER BY \"id\" ASC LIMIT 2",
@@ -98,11 +97,13 @@ public sealed class SchemaProbeTests
                 Directory.Delete(path, recursive: true);
             }
         }
-        catch (IOException)
+        catch (IOException exception)
         {
+            System.Diagnostics.Debug.WriteLine($"Cleanup failed: {exception.Message}");
         }
-        catch (UnauthorizedAccessException)
+        catch (UnauthorizedAccessException exception)
         {
+            System.Diagnostics.Debug.WriteLine($"Cleanup denied: {exception.Message}");
         }
     }
 }

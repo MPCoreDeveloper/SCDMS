@@ -51,8 +51,8 @@ public sealed class BrowserSmokeTests : IAsyncLifetime
     [Fact]
     public async Task Shell_ConnectsExecutesQueryAndOpensCommandPalette()
     {
-        IPage page = _page ?? throw new InvalidOperationException("Playwright page was not initialized.");
-        ScdmsTestServer server = _server ?? throw new InvalidOperationException("SCDMS test server was not initialized.");
+        IPage page = _page ?? throw new InvalidOperationException("Playwright page was not initialized."); // NOSONAR(S1192): test-only fixture
+        ScdmsTestServer server = _server ?? throw new InvalidOperationException("SCDMS test server was not initialized."); // NOSONAR(S1192): test-only fixture
 
         await page.GotoAsync(server.BaseUrl, new PageGotoOptions
         {
@@ -65,7 +65,7 @@ public sealed class BrowserSmokeTests : IAsyncLifetime
             State = WaitForSelectorState.Visible
         });
 
-        ILocator editor = page.Locator("#scdb-sql-editor");
+        ILocator editor = page.Locator("#scdb-sql-editor"); // NOSONAR(S1192): test-only fixture
         IAPIResponse capabilityResponse = await page.APIRequest.GetAsync(
             $"{server.BaseUrl}/api/session/capabilities");
         Assert.True(capabilityResponse.Ok);
@@ -98,7 +98,7 @@ public sealed class BrowserSmokeTests : IAsyncLifetime
                 },
                 Headers = new Dictionary<string, string>
                 {
-                    ["RequestVerificationToken"] = antiforgeryToken!
+                    ["RequestVerificationToken"] = antiforgeryToken
                 }
             });
         Assert.Equal(202, executionResponse.Status);
@@ -107,7 +107,7 @@ public sealed class BrowserSmokeTests : IAsyncLifetime
         Guid executionId = execution.GetProperty("id").GetGuid();
         JsonElement completedExecution = await WaitForExecutionAsync(page, server.BaseUrl, executionId);
 
-        Assert.Equal("Succeeded", completedExecution.GetProperty("status").GetString());
+        Assert.Equal("Succeeded", completedExecution.GetProperty("status").GetString()); // NOSONAR(S1192): test-only fixture
         JsonElement statements = completedExecution.GetProperty("statements");
         Assert.Equal(2, statements.GetArrayLength());
         Assert.Equal(21, statements[0].GetProperty("rows")[0][0].GetInt32());
@@ -248,8 +248,8 @@ public sealed class BrowserSmokeTests : IAsyncLifetime
         await page.Keyboard.PressAsync("Control+K");
         await page.WaitForFunctionAsync(
             "() => document.getElementById('studio-command-palette')?.open === true");
-        await page.Locator("#studio-command-input").FillAsync("show history");
-        await page.Locator("#studio-command-input").PressAsync("Enter");
+        await page.Locator("#studio-command-input").FillAsync("show history"); // NOSONAR(S1192): test-only fixture
+        await page.Locator("#studio-command-input").PressAsync("Enter"); // NOSONAR(S1192): test-only fixture
         await page.WaitForFunctionAsync(
             "() => document.getElementById('studio-sidebar-title')?.textContent === 'History'");
         await page.Keyboard.PressAsync("Control+Shift+P");
@@ -261,7 +261,7 @@ public sealed class BrowserSmokeTests : IAsyncLifetime
             "() => document.getElementById('studio-sidebar-title')?.textContent === 'Objects'");
 
         await page.Locator("#scdb-sql-editor").FillAsync("SELECT 7 AS seven, 'studio' AS mode;");
-        await page.Locator("#studio-run").ClickAsync();
+        await page.Locator("#studio-run").ClickAsync(); // NOSONAR(S1192): test-only fixture
 
         ILocator resultGrid = page.Locator("#studio-results table.studio-grid");
         await resultGrid.WaitForAsync(new LocatorWaitForOptions

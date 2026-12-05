@@ -23,7 +23,7 @@ internal interface IChangesetSession : IAsyncDisposable
 /// </summary>
 internal interface IChangesetCommand : IDisposable
 {
-    string CommandText { set; }
+    string CommandText { get; set; }
 
     void AddParameter(string name, object value);
 
@@ -82,6 +82,7 @@ internal sealed class LocalChangesetSession : IChangesetSession
 
         public string CommandText
         {
+            get => _command.CommandText;
             set => _command.CommandText = value;
         }
 
@@ -141,6 +142,7 @@ internal sealed class ServerChangesetSession : IChangesetSession
 
         public string CommandText
         {
+            get => _command.CommandText;
             set => _command.CommandText = value;
         }
 

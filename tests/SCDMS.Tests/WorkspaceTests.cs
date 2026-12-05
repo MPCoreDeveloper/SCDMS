@@ -12,7 +12,7 @@ public sealed class WorkspaceTests
         {
             Name = "local",
             ConnectionMode = ViewerConnectionMode.Local,
-            LocalDatabasePath = @"C:\data\demo.db",
+            LocalDatabasePath = @"C:\data\demo.db", // NOSONAR(S1075): test-only fixture
             Password = "secret" // NOSONAR(S2068): test-only fixture value
         };
         ViewerSessionState server = new()

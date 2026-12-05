@@ -385,9 +385,6 @@ body.studio-shell {
     margin: 0;
     padding: 5px 0;
     overflow-y: auto;
-}
-
-.studio-tree {
     flex: 1;
     min-height: 0;
 }
@@ -519,7 +516,7 @@ body.studio-shell {
     font-family: var(--scdb-editor-font);
     font-size: 9px;
     white-space: pre-wrap;
-    word-break: break-word;
+    overflow-wrap: anywhere;
 }
 
 .studio-inspector__warning {

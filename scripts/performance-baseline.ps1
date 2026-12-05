@@ -79,8 +79,10 @@ try {
             $health.Dispose()
         }
         catch [System.Net.Http.HttpRequestException] {
+            Write-Verbose "Health endpoint is not ready yet: $($_.Exception.Message)"
         }
         catch [System.Threading.Tasks.TaskCanceledException] {
+            Write-Verbose 'Health probe timed out; retrying.'
         }
 
         if (-not $ready) {

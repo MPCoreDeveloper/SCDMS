@@ -313,10 +313,31 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
         IReadOnlyList<IReadOnlyList<string>> uniqueConstraints)
     {
         var builder = new StringBuilder();
+        AppendDdlPreamble(builder, tableName);
+        List<string> tableConstraints = BuildTableConstraints(primaryKeyColumns, uniqueConstraints);
+
+        for (var index = 0; index < columns.Count; index++)
+        {
+            bool isLastColumn = index == columns.Count - 1 && tableConstraints.Count == 0;
+            AppendColumnDefinition(builder, columns[index], primaryKeyColumns, isLastColumn);
+        }
+
+        AppendTableConstraints(builder, tableConstraints);
+        builder.Append(");");
+        return builder.ToString();
+    }
+
+    private static void AppendDdlPreamble(StringBuilder builder, string tableName)
+    {
         builder.AppendLine("-- DDL reconstructed from live table metadata.");
         builder.AppendLine("-- Foreign keys, checks and triggers may be incomplete; review before executing.");
         builder.Append("CREATE TABLE ").Append(QuoteIdentifier(tableName)).AppendLine(" (");
+    }
 
+    private static List<string> BuildTableConstraints(
+        IReadOnlyList<string> primaryKeyColumns,
+        IReadOnlyList<IReadOnlyList<string>> uniqueConstraints)
+    {
         var tableConstraints = new List<string>();
         if (primaryKeyColumns.Count > 1)
         {
@@ -331,51 +352,60 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
             }
         }
 
-        for (var index = 0; index < columns.Count; index++)
+        return tableConstraints;
+    }
+
+    private static void AppendColumnDefinition(
+        StringBuilder builder,
+        TableColumnMetadata column,
+        IReadOnlyList<string> primaryKeyColumns,
+        bool isLastColumn)
+    {
+        builder.Append("    ").Append(QuoteIdentifier(column.Name)).Append(' ').Append(column.DataType.ToUpperInvariant());
+
+        if (primaryKeyColumns.Count == 1 && column.IsPrimaryKey)
         {
-            TableColumnMetadata column = columns[index];
-            builder.Append("    ").Append(QuoteIdentifier(column.Name)).Append(' ').Append(column.DataType.ToUpperInvariant());
-
-            if (primaryKeyColumns.Count == 1 && column.IsPrimaryKey)
-            {
-                builder.Append(" PRIMARY KEY");
-            }
-
-            if (column.IsAutoIncrement)
-            {
-                builder.Append(column.IsPrimaryKey ? " AUTOINCREMENT" : " AUTO");
-            }
-
-            if (column.IsUnique && !column.IsPrimaryKey)
-            {
-                builder.Append(" UNIQUE");
-            }
-
-            if (!column.IsNullable)
-            {
-                builder.Append(" NOT NULL");
-            }
-
-            if (!string.IsNullOrWhiteSpace(column.DefaultExpression))
-            {
-                builder.Append(" DEFAULT ").Append(column.DefaultExpression);
-            }
-            else if (column.DefaultValue is not null)
-            {
-                builder.Append(" DEFAULT ").Append(FormatDefaultLiteral(column.DefaultValue, column.DataType));
-            }
-
-            builder.AppendLine(index < columns.Count - 1 || tableConstraints.Count > 0 ? "," : string.Empty);
+            builder.Append(" PRIMARY KEY");
         }
 
+        if (column.IsAutoIncrement)
+        {
+            builder.Append(column.IsPrimaryKey ? " AUTOINCREMENT" : " AUTO");
+        }
+
+        if (column.IsUnique && !column.IsPrimaryKey)
+        {
+            builder.Append(" UNIQUE");
+        }
+
+        if (!column.IsNullable)
+        {
+            builder.Append(" NOT NULL");
+        }
+
+        AppendDefaultClause(builder, column);
+        builder.AppendLine(isLastColumn ? string.Empty : ",");
+    }
+
+    private static void AppendDefaultClause(StringBuilder builder, TableColumnMetadata column)
+    {
+        if (!string.IsNullOrWhiteSpace(column.DefaultExpression))
+        {
+            builder.Append(" DEFAULT ").Append(column.DefaultExpression);
+        }
+        else if (column.DefaultValue is not null)
+        {
+            builder.Append(" DEFAULT ").Append(FormatDefaultLiteral(column.DefaultValue, column.DataType));
+        }
+    }
+
+    private static void AppendTableConstraints(StringBuilder builder, List<string> tableConstraints)
+    {
         for (var index = 0; index < tableConstraints.Count; index++)
         {
             builder.Append("    ").Append(tableConstraints[index]);
             builder.AppendLine(index < tableConstraints.Count - 1 ? "," : string.Empty);
         }
-
-        builder.Append(");");
-        return builder.ToString();
     }
 
     private static string FormatDefaultLiteral(string value, string dataType)

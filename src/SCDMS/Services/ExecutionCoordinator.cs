@@ -278,12 +278,11 @@ public sealed class ExecutionCoordinator(
         DateTimeOffset cutoff = DateTimeOffset.UtcNow - CompletedJobRetention;
         foreach ((Guid id, ExecutionJob job) in _jobs)
         {
-            if (job.IsTerminal && job.CompletedAtUtc is DateTimeOffset completedAt && completedAt < cutoff)
+            if (job.IsTerminal
+                && job.CompletedAtUtc is DateTimeOffset completedAt
+                && completedAt < cutoff)
             {
-                if (_jobs.TryRemove(id, out ExecutionJob? removed))
-                {
-                    removed.Dispose();
-                }
+                Evict(id);
             }
         }
 
@@ -292,15 +291,21 @@ public sealed class ExecutionCoordinator(
             return;
         }
 
-        foreach ((Guid id, ExecutionJob job) in _jobs
+        foreach (Guid id in _jobs
                      .Where(pair => pair.Value.IsTerminal)
                      .OrderBy(pair => pair.Value.CompletedAtUtc)
-                     .Take(_jobs.Count - MaxRetainedJobs + 1))
+                     .Take(_jobs.Count - MaxRetainedJobs + 1)
+                     .Select(pair => pair.Key))
         {
-            if (_jobs.TryRemove(id, out ExecutionJob? removed))
-            {
-                removed.Dispose();
-            }
+            Evict(id);
+        }
+    }
+
+    private void Evict(Guid id)
+    {
+        if (_jobs.TryRemove(id, out ExecutionJob? removed))
+        {
+            removed.Dispose();
         }
     }
 
@@ -415,7 +420,7 @@ public sealed class ExecutionCoordinator(
 
     private sealed class ExecutionJob : IDisposable
     {
-        private readonly object _gate = new();
+        private readonly Lock _gate = new();
         private readonly CancellationTokenSource _cancellation = new();
         private readonly StatementExecutionSnapshot[] _statementResults;
         private ExecutionStartContext _context;

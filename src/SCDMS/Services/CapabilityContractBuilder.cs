@@ -62,89 +62,94 @@ public sealed class CapabilityContractBuilder
                 SafeMode = session.SafeModeEnabled,
                 Protocol = isServer ? "gRPC" : "Embedded"
             },
-            Features =
-            [
-                Feature("sql.query", engineSqlState, CapabilityState.Available, engineSqlReason),
-                Feature("sql.parameters", engineSqlState, CapabilityState.Available, engineSqlReason),
-                Feature(
-                    "sql.transactions",
-                    CapabilityState.Available,
-                    !isServer && session.LocalReadOnly ? CapabilityState.Limited : CapabilityState.Available,
-                    isServer
-                        ? null
-                        : session.LocalReadOnly
-                            ? "This local connection is read-only, so a transaction cannot commit changes."
-                            : null),
-                Feature(
-                    "sql.safe-mode",
-                    CapabilityState.Available,
-                    session.SafeModeEnabled ? CapabilityState.Available : CapabilityState.Limited,
-                    session.SafeModeEnabled
-                        ? "Destructive statements require explicit confirmation."
-                        : "Safe Mode is disabled for this connection."),
-                Feature(
-                    "schema.metadata",
-                    CapabilityState.Available,
-                    CapabilityState.Available,
-                    isServer
-                        ? ServerMetadataReason
-                        : "Columns, primary/unique keys and row locators are available; generated DDL remains approximate for foreign keys and checks."),
-                Feature(
-                    "data.browse",
-                    engineSqlState,
-                    CapabilityState.Available,
-                    "The Data activity shows a bounded, sorted table preview."),
-                Feature(
-                    "data.edit",
-                    CapabilityState.Available,
-                    !isServer && session.LocalReadOnly
-                        ? CapabilityState.Unavailable
-                        : CapabilityState.Available,
-                    isServer
-                        ? ServerEditReason
-                        : session.LocalReadOnly
-                            ? "This local connection is read-only, so staged saves cannot be applied."
-                            : "Double-click a cell to stage an update, or use × to stage a row delete; Save applies the set atomically."),
-                Feature(
-                    "analytics.aggregations",
-                    engineSqlState,
-                    CapabilityState.Unavailable,
-                    "The Analytics Studio is not implemented yet."),
-                Feature(
-                    "search.fulltext",
-                    CapabilityState.Available,
-                    CapabilityState.Unavailable,
-                    "Full-text search exists in the engine, but the SCDMS Search Studio is not implemented yet."),
-                Feature(
-                    "vector.search",
-                    CapabilityState.Unknown,
-                    CapabilityState.Unavailable,
-                    "VectorSearch is an optional package and not yet wired into this SCDMS build."),
-                Feature(
-                    "graph.traversal",
-                    CapabilityState.Unknown,
-                    CapabilityState.Unavailable,
-                    "Graph is an optional package and not yet wired into this SCDMS build."),
-                Feature(
-                    "admin.vacuum",
-                    CapabilityState.Unknown,
-                    CapabilityState.Unavailable,
-                    "No safe SCDMS maintenance workflow is exposed yet."),
-                Feature(
-                    "admin.backup",
-                    CapabilityState.Unknown,
-                    CapabilityState.Unavailable,
-                    "No safe SCDMS backup/restore workflow is exposed yet."),
-                Feature(
-                    "server.metrics",
-                    isServer ? CapabilityState.Unknown : CapabilityState.Unavailable,
-                    CapabilityState.Unavailable,
-                    isServer
-                        ? "The server exposes GetMetrics and GetServerInfo, but SCDMS does not consume them yet."
-                        : "Server metrics are unavailable for an embedded database.")
-            ]
+            Features = BuildFeatures(session, isServer, engineSqlState, engineSqlReason)
         };
     }
+
+    private static IReadOnlyList<FeatureCapability> BuildFeatures(
+        ViewerSessionState session,
+        bool isServer,
+        CapabilityState engineSqlState,
+        string? engineSqlReason) =>
+    [
+        Feature("sql.query", engineSqlState, CapabilityState.Available, engineSqlReason),
+        Feature("sql.parameters", engineSqlState, CapabilityState.Available, engineSqlReason),
+        Feature(
+            "sql.transactions",
+            CapabilityState.Available,
+            TransactionStudioState(session, isServer),
+            TransactionStudioReason(isServer, session.LocalReadOnly)),
+        Feature(
+            "sql.safe-mode",
+            CapabilityState.Available,
+            SafeModeStudioState(session),
+            SafeModeStudioReason(session)),
+        Feature("schema.metadata", CapabilityState.Available, CapabilityState.Available, MetadataReason(isServer)),
+        Feature("data.browse", engineSqlState, CapabilityState.Available, "The Data activity shows a bounded, sorted table preview."),
+        Feature(
+            "data.edit",
+            CapabilityState.Available,
+            EditStudioState(session, isServer),
+            EditStudioReason(isServer, session.LocalReadOnly)),
+        Feature("analytics.aggregations", engineSqlState, CapabilityState.Unavailable, "The Analytics Studio is not implemented yet."),
+        Feature("search.fulltext", CapabilityState.Available, CapabilityState.Unavailable, "Full-text search exists in the engine, but the SCDMS Search Studio is not implemented yet."),
+        Feature("vector.search", CapabilityState.Unknown, CapabilityState.Unavailable, "VectorSearch is an optional package and not yet wired into this SCDMS build."),
+        Feature("graph.traversal", CapabilityState.Unknown, CapabilityState.Unavailable, "Graph is an optional package and not yet wired into this SCDMS build."),
+        Feature("admin.vacuum", CapabilityState.Unknown, CapabilityState.Unavailable, "No safe SCDMS maintenance workflow is exposed yet."),
+        Feature("admin.backup", CapabilityState.Unknown, CapabilityState.Unavailable, "No safe SCDMS backup/restore workflow is exposed yet."),
+        Feature("server.metrics", ServerMetricsEngineState(isServer), CapabilityState.Unavailable, ServerMetricsReason(isServer))
+    ];
+
+    private static CapabilityState TransactionStudioState(ViewerSessionState session, bool isServer) =>
+        !isServer && session.LocalReadOnly ? CapabilityState.Limited : CapabilityState.Available;
+
+    private static string? TransactionStudioReason(bool isServer, bool localReadOnly)
+    {
+        if (isServer)
+        {
+            return null;
+        }
+
+        return localReadOnly
+            ? "This local connection is read-only, so a transaction cannot commit changes."
+            : null;
+    }
+
+    private static CapabilityState SafeModeStudioState(ViewerSessionState session) =>
+        session.SafeModeEnabled ? CapabilityState.Available : CapabilityState.Limited;
+
+    private static string SafeModeStudioReason(ViewerSessionState session) =>
+        session.SafeModeEnabled
+            ? "Destructive statements require explicit confirmation."
+            : "Safe Mode is disabled for this connection.";
+
+    private static string MetadataReason(bool isServer) =>
+        isServer
+            ? ServerMetadataReason
+            : "Columns, primary/unique keys and row locators are available; generated DDL remains approximate for foreign keys and checks.";
+
+    private static CapabilityState EditStudioState(ViewerSessionState session, bool isServer) =>
+        !isServer && session.LocalReadOnly ? CapabilityState.Unavailable : CapabilityState.Available;
+
+    private static string EditStudioReason(bool isServer, bool localReadOnly)
+    {
+        if (isServer)
+        {
+            return ServerEditReason;
+        }
+
+        return localReadOnly
+            ? "This local connection is read-only, so staged saves cannot be applied."
+            : "Double-click a cell to stage an update, or use × to stage a row delete; Save applies the set atomically.";
+    }
+
+    private static CapabilityState ServerMetricsEngineState(bool isServer) =>
+        isServer ? CapabilityState.Unknown : CapabilityState.Unavailable;
+
+    private static string ServerMetricsReason(bool isServer) =>
+        isServer
+            ? "The server exposes GetMetrics and GetServerInfo, but SCDMS does not consume them yet."
+            : "Server metrics are unavailable for an embedded database.";
 
     private static FeatureCapability Feature(
         string id,
