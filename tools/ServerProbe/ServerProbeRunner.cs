@@ -131,73 +131,21 @@ public static class ServerProbeRunner
             return (remaining == "0", $"rows with id 90 after rollback: {remaining}");
         }).ConfigureAwait(false);
 
-        await RunAsync("transaction: a gracefully closed client releases its transaction (#566)", async () =>
-        {
-            // 2.3.6 makes the .NET client end its server session on CloseAsync/DisposeAsync (a
-            // best-effort Disconnect), so a client that closes cleanly must release the shared storage
-            // transaction immediately instead of holding it until the 30-minute expiry sweep runs.
-            var holder = new SharpCoreDBConnection(settings.ConnectionString);
-            try
+        await RunAsync("transaction: a gracefully closed client releases its transaction (#566)", () =>
+            // 2.3.6 makes the .NET client end its server session on CloseAsync/DisposeAsync (a best-effort
+            // Disconnect), so a client that closes cleanly must release the shared storage transaction
+            // immediately instead of holding it until the 30-minute expiry sweep runs.
+            VerifyTransactionReleaseAsync(settings, 91, "closed", static _ => Task.CompletedTask)).ConfigureAwait(false);
+
+        await RunAsync("transaction: a removed session releases its abandoned transaction (#563)", () =>
+            // Every session-removal path (Disconnect, the 30-minute expiry sweep, quota cleanup, REST) must
+            // roll an open storage transaction back, so a session that disappears — killed client, dropped
+            // network — cannot block later BeginTransaction calls with "Batch update already active."
+            VerifyTransactionReleaseAsync(settings, 92, "abandoned", async holder =>
             {
-                await holder.OpenAsync().ConfigureAwait(false);
-                _ = await holder.BeginTransactionAsync().ConfigureAwait(false); // deliberately left open
-                await NonQueryAsync(
-                    holder,
-                    $"INSERT INTO {ProbeTable} (id, note, score) VALUES (91, 'closed', 9.1)").ConfigureAwait(false);
-            }
-            finally
-            {
-                await holder.DisposeAsync().ConfigureAwait(false); // 2.3.6: best-effort Disconnect
-            }
-
-            await using var contender = new SharpCoreDBConnection(settings.ConnectionString);
-            await contender.OpenAsync().ConfigureAwait(false);
-            var recovered = await contender.BeginTransactionAsync().ConfigureAwait(false);
-            await recovered.RollbackAsync().ConfigureAwait(false);
-
-            var result = await ExecAsync(contender, $"SELECT COUNT(*) FROM {ProbeTable} WHERE id = 91")
-                .ConfigureAwait(false);
-            var remaining = result.Rows.Count == 1 ? result.Rows[0][0] : "<none>";
-            return (remaining == "0", $"next BeginTransaction succeeded, rows with id 91: {remaining}");
-        }).ConfigureAwait(false);
-
-        await RunAsync("transaction: a removed session releases its abandoned transaction (#563)", async () =>
-        {
-            // Every session-removal path (Disconnect, the 30-minute expiry sweep, quota cleanup, REST)
-            // must roll an open storage transaction back, so a session that disappears — killed client,
-            // dropped network — cannot block later BeginTransaction calls with "Batch update already
-            // active." Remove the session while its transaction is still open to prove exactly that.
-            string sessionId;
-            string? accessToken;
-            var holder = new SharpCoreDBConnection(settings.ConnectionString);
-            try
-            {
-                await holder.OpenAsync().ConfigureAwait(false);
-                sessionId = holder.SessionId ?? throw new InvalidOperationException("holder session id missing");
-                accessToken = holder.AccessToken;
-                _ = await holder.BeginTransactionAsync().ConfigureAwait(false); // deliberately left open
-                await NonQueryAsync(
-                    holder,
-                    $"INSERT INTO {ProbeTable} (id, note, score) VALUES (92, 'abandoned', 9.2)").ConfigureAwait(false);
-
-                await DisconnectSessionAsync(settings, sessionId, accessToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                // The session is already gone, so the client's best-effort Disconnect must not throw.
-                await holder.DisposeAsync().ConfigureAwait(false);
-            }
-
-            await using var contender = new SharpCoreDBConnection(settings.ConnectionString);
-            await contender.OpenAsync().ConfigureAwait(false);
-            var recovered = await contender.BeginTransactionAsync().ConfigureAwait(false);
-            await recovered.RollbackAsync().ConfigureAwait(false);
-
-            var result = await ExecAsync(contender, $"SELECT COUNT(*) FROM {ProbeTable} WHERE id = 92")
-                .ConfigureAwait(false);
-            var remaining = result.Rows.Count == 1 ? result.Rows[0][0] : "<none>";
-            return (remaining == "0", $"next BeginTransaction succeeded, rows with id 92: {remaining}");
-        }).ConfigureAwait(false);
+                string sessionId = holder.SessionId ?? throw new InvalidOperationException("holder session id missing");
+                await DisconnectSessionAsync(settings, sessionId, holder.AccessToken).ConfigureAwait(false);
+            })).ConfigureAwait(false);
 
         await RunAsync("GetSchema: columns, primary key and indexes", async () =>
         {
@@ -235,6 +183,55 @@ public static class ServerProbeRunner
         {
             Record(check, false, $"{ex.GetType().Name}: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// Opens a transaction on a holder connection, leaves it uncommitted and verifies that a contender can
+    /// begin a new transaction and that the uncommitted row was rolled back. <paramref name="abandon"/>
+    /// runs while the transaction is open, so a check can remove the session through a server-side removal
+    /// path instead of letting the client close it gracefully.
+    /// </summary>
+    /// <param name="settings">The probe's connection settings.</param>
+    /// <param name="rowId">The probe row the holder inserts and the contender must no longer see.</param>
+    /// <param name="note">The note value stored with that row.</param>
+    /// <param name="abandon">The removal action, or a no-op for a graceful client close.</param>
+    /// <returns>Whether the transaction was released, with a detail line for the report.</returns>
+    private static async Task<(bool Passed, string Detail)> VerifyTransactionReleaseAsync(
+        ServerProbeSettings settings,
+        int rowId,
+        string note,
+        Func<SharpCoreDBConnection, Task> abandon)
+    {
+        var holder = new SharpCoreDBConnection(settings.ConnectionString);
+        try
+        {
+            await holder.OpenAsync().ConfigureAwait(false);
+            _ = await holder.BeginTransactionAsync().ConfigureAwait(false); // deliberately left open
+
+            var insert = holder.CreateCommand();
+            insert.CommandText = $"INSERT INTO {ProbeTable} (id, note, score) VALUES (@id, @note, 9.0)";
+            insert.AddParameter("@id", rowId);
+            insert.AddParameter("@note", note);
+            await insert.ExecuteNonQueryAsync().ConfigureAwait(false);
+
+            await abandon(holder).ConfigureAwait(false);
+        }
+        finally
+        {
+            await holder.DisposeAsync().ConfigureAwait(false); // 2.3.6: best-effort Disconnect
+        }
+
+        await using var contender = new SharpCoreDBConnection(settings.ConnectionString);
+        await contender.OpenAsync().ConfigureAwait(false);
+        var recovered = await contender.BeginTransactionAsync().ConfigureAwait(false);
+        await recovered.RollbackAsync().ConfigureAwait(false);
+
+        var result = await ExecAsync(
+            contender,
+            $"SELECT COUNT(*) FROM {ProbeTable} WHERE id = @id",
+            ("@id", rowId)).ConfigureAwait(false);
+        string remaining = result.Rows.Count == 1 ? result.Rows[0][0] ?? "<null>" : "<none>";
+        return (remaining == "0", $"next BeginTransaction succeeded, rows with id {rowId}: {remaining}");
     }
 
     private static async Task<(int Fields, string[] Names, Proto.DataType[] Types, List<string?[]> Rows)> ExecAsync(

@@ -34,10 +34,13 @@ dotnet dev-certs https -ep certs/server.pfx -p devonly
 dotnet run
 ```
 
-The AppHost passes the documented dev password (`devonly`) to the server container together with the
-certificate path; override it with `SCDB_SERVER_CERT_PASSWORD` when your PFX uses another password.
-Without a password the container exits with
+The AppHost never defaults a credential: pass the certificate password out of band, exactly like the
+server login. Without it the container exits with
 `The certificate data cannot be read with the provided password`.
+
+```bash
+SCDB_SERVER_CERT_PASSWORD="devonly" dotnet run
+```
 
 `dotnet run` uses the `https` launch profile from `Properties/launchSettings.json` (Aspire requires an
 https `applicationUrl`). Pass `--launch-profile http` when no dev certificate is trusted on the host;
@@ -86,8 +89,8 @@ listed there. Open the SCDMS **http** endpoint to reach the web studio.
   [`samples/docker/`](../../../samples/docker/README.md) compose sample does.
 - The SharpCoreDB server always enforces TLS 1.2+ and refuses to start without a certificate
   and a JWT secret (`WithJwtSecret`). For local development you can mount a `dotnet dev-certs`
-  PFX as shown above — the AppHost also forwards its password (`SCDB_SERVER_CERT_PASSWORD`,
-  default `devonly`), because a password-protected PFX cannot be loaded without one. See the
+  PFX as shown above — the AppHost also forwards the password you pass with
+  `SCDB_SERVER_CERT_PASSWORD`, because a password-protected PFX cannot be loaded without one. See the
   SharpCoreDB
   [`ASPIRE_INTEGRATION.md`](https://github.com/MPCoreDeveloper/SharpCoreDB/blob/master/docs/server/ASPIRE_INTEGRATION.md)
   for the full server-side development-certificate story.
