@@ -3,7 +3,7 @@
 This Aspire host runs SharpCoreDB server and SCDMS as one application, the same topology as the
 production Docker Compose sample in [`samples/docker/`](../../../samples/docker/README.md):
 
-- **SharpCoreDB server** container (`ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.5`) — HTTPS gRPC
+- **SharpCoreDB server** container (`ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.6`) — HTTPS gRPC
   on container port 5001, HTTPS REST API on container port 8443.
 - **SCDMS** web studio container (`ghcr.io/mpcoredeveloper/scdms`) — plain HTTP on container
   port 8080, auto-wired to the server over **gRPC**.
@@ -34,6 +34,18 @@ dotnet dev-certs https -ep certs/server.pfx -p devonly
 dotnet run
 ```
 
+The AppHost never defaults a credential: pass the certificate password out of band, exactly like the
+server login. Without it the container exits with
+`The certificate data cannot be read with the provided password`.
+
+```bash
+SCDB_SERVER_CERT_PASSWORD="devonly" dotnet run
+```
+
+`dotnet run` uses the `https` launch profile from `Properties/launchSettings.json` (Aspire requires an
+https `applicationUrl`). Pass `--launch-profile http` when no dev certificate is trusted on the host;
+that profile sets `ASPIRE_ALLOW_UNSECURED_TRANSPORT=true`.
+
 Optional overrides:
 
 ```bash
@@ -45,8 +57,8 @@ SCDMS_SERVER_JWT_SECRET="some-random-32-char-secret!" dotnet run
 # InvalidCredentials.
 SCDMS_SERVER_PASSWORD="admin123" dotnet run
 
-# pin a different SharpCoreDB server image tag instead of the tested 2.3.5 default
-SCDB_IMAGE_TAG="2.3.5" dotnet run
+# pin a different SharpCoreDB server image tag instead of the tested 2.3.6 default
+SCDB_IMAGE_TAG="2.3.6" dotnet run
 ```
 
 The Aspire dashboard opens automatically; the resources (`db`, `admin`) and their endpoints are
@@ -58,10 +70,11 @@ listed there. Open the SCDMS **http** endpoint to reach the web studio.
 > trust store of *its own* container, so a full auto-connect in this container-only dev setup needs a
 > certificate that the SCDMS container trusts — see the TLS section below.
 >
-> The AppHost pins `2.3.5` (issue #550 made `Connect` hand the client a JWT; 2.3.3 added real server
+> The AppHost pins `2.3.6` (issue #550 made `Connect` hand the client a JWT; 2.3.3 added real server
 > transactions, client `GetSchema` and typed/zero-row result metadata; 2.3.5 rolls a session's storage
 > transaction back on every removal path, so a vanished client no longer blocks later transactions for
-> the life of the process — SharpCoreDB #563) and passes
+> the life of the process — SharpCoreDB #563 — and 2.3.6 ends the session when the client closes it, so
+> a graceful close releases the transaction immediately — SharpCoreDB #566) and passes
 > `SCDMS__DefaultServerUsername` plus, when you set `SCDMS_SERVER_PASSWORD`, the password. Without a
 > trusted certificate the connection reports a TLS error instead of `Unauthenticated`; use the
 > trusted-certificate recipe in
@@ -76,7 +89,9 @@ listed there. Open the SCDMS **http** endpoint to reach the web studio.
   [`samples/docker/`](../../../samples/docker/README.md) compose sample does.
 - The SharpCoreDB server always enforces TLS 1.2+ and refuses to start without a certificate
   and a JWT secret (`WithJwtSecret`). For local development you can mount a `dotnet dev-certs`
-  PFX as shown above; see the SharpCoreDB
+  PFX as shown above — the AppHost also forwards the password you pass with
+  `SCDB_SERVER_CERT_PASSWORD`, because a password-protected PFX cannot be loaded without one. See the
+  SharpCoreDB
   [`ASPIRE_INTEGRATION.md`](https://github.com/MPCoreDeveloper/SharpCoreDB/blob/master/docs/server/ASPIRE_INTEGRATION.md)
   for the full server-side development-certificate story.
 - Persist SCDMS state by mounting a volume on `/app/data`

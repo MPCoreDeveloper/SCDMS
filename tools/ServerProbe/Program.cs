@@ -2,8 +2,8 @@ using ServerProbe;
 
 // ServerProbe: repeats the SCDMS ⇄ sharpcoredb-server gRPC calls (Connect + bearer token, the
 // sqlite_master projection, zero-row and typed result metadata, rowsAffected, the bounded table
-// preview, parameter binding, a committed-rollback transaction, the release of an abandoned
-// session's transaction and GetSchema) against a running
+// preview, parameter binding, a committed-rollback transaction, the release of a closed session's
+// transaction (#566), the release of an abandoned session's transaction (#563) and GetSchema) against a running
 // server container, so the container recipe in docs/container-and-aspire-guide.md can be verified
 // without a browser.
 //

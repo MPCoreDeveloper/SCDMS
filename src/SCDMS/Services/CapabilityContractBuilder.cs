@@ -17,7 +17,7 @@ public sealed class CapabilityContractBuilder
 
     private const string ServerEditReason =
         "Double-click a cell to stage an update, or use × to stage a row delete; Save applies the set in one " +
-        "server transaction, and SharpCoreDB 2.3.5 rolls it back when a session ends without saving.";
+        "server transaction, and SharpCoreDB 2.3.6 rolls it back as soon as the session closes or expires.";
 
     public CapabilityContract Build(ViewerSessionState? session)
     {

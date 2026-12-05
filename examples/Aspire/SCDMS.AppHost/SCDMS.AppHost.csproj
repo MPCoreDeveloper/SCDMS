@@ -1,14 +1,9 @@
-<Project>
-  <!-- Aspire SDK requires special handling: disable repo-wide CPM for this project only
-       (Aspire implicit packages carry inline versions). See src/SharpCoreDB.AppHost in the
-       SharpCoreDB repository for the same pattern. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Aspire 17 marks the Aspire.AppHost.Sdk as obsolete (ASPIRE012) and prescribes the plain SDK
+       plus explicit Aspire.Hosting.AppHost / Aspire.Hosting.Dotnet references. Central package
+       management stays disabled for this project only (the Aspire packages carry inline versions). -->
   <PropertyGroup>
     <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
-  </PropertyGroup>
-
-  <Sdk Name="Aspire.AppHost.Sdk" Version="13.6.5" />
-
-  <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
     <LangVersion>preview</LangVersion>
@@ -22,8 +17,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Inline version: central package management is disabled for this project. -->
-    <PackageReference Include="Aspire.Hosting.AppHost" Version="13.6.5" />
+    <!-- Inline versions: central package management is disabled for this project. -->
+    <PackageReference Include="Aspire.Hosting.AppHost" Version="17.0.1" />
+    <PackageReference Include="Aspire.Hosting.Dotnet" Version="17.0.1" />
     <!-- IsAspireProjectResource=false: the hosting package is a plain compile-time library
          reference, not an Aspire project resource (only executables are project resources). -->
     <ProjectReference Include="..\..\..\src\SCDMS.Aspire.Hosting\SCDMS.Aspire.Hosting.csproj"
@@ -31,8 +27,8 @@
   </ItemGroup>
 
   <PropertyGroup>
-    <!-- The example runs with the classic integrated dashboard (DCP), not the separate Aspire
-         CLI bundle; suppress the informational ASPIRE010 warning. -->
+    <!-- Suppress the informational ASPIRE010 warning: the example runs with the classic integrated
+         dashboard (DCP) rather than the separate Aspire CLI bundle. -->
     <NoWarn>$(NoWarn);ASPIRE010</NoWarn>
   </PropertyGroup>
 

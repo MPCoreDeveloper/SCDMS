@@ -120,7 +120,7 @@ Use this when connecting to SharpCoreDB server:
 - `ServerPreferHttp3`
 - `Password`
 
-Server mode against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.5` is complete: connecting, running
+Server mode against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.6` is complete: connecting, running
 queries, binding parameters, result metadata (names and types, also for zero-row results), schema
 metadata via the server's `GetSchema`, the bounded table preview, staged editing and transactions all
 work. The server rejects an empty password (`InvalidCredentials`); the image ships the development
@@ -134,11 +134,12 @@ accounts `admin`, `writer` and `reader`.
   one unit, with the server's `rowsAffected` driving the concurrency check.
 
 [`tools/ServerProbe`](../tools/ServerProbe/Program.cs) asserts all of this against a running image
-(14 checks, including a rollback that must leave no row and an abandoned session whose transaction
-must be released before the next one may begin).
+(15 checks, including a rollback that must leave no row, a gracefully closed client that must release its
+transaction immediately, and an abandoned session whose transaction must be released before the next one
+may begin).
 
-Upstream work this depends on — closed by SharpCoreDB 2.3.3 (#553–#560) and 2.3.5 (#563), both carried
-by the 2.3.5 packages and image:
+Upstream work this depends on — closed by SharpCoreDB 2.3.3 (#553–#560), 2.3.5 (#563) and 2.3.6 (#566),
+all carried by the 2.3.6 packages and image:
 
 | Issue | What it fixed for server mode | Status |
 |---|---|---|
@@ -151,10 +152,17 @@ by the 2.3.5 packages and image:
 | [#555](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/555) | Declared RPCs answered `UNIMPLEMENTED` without a reason; `GetServerInfo`/`GetMetrics` were missing | ✅ 2.3.3 |
 | [#553](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/553) | No client-shaped release gate | ✅ 2.3.3 (`tools/SharpCoreDB.ServerProbe`) |
 | [#563](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/563) | A client that vanished without disconnecting kept the storage transaction open, blocking every later `BeginTransaction` | ✅ 2.3.5 (rolled back on every session-removal path; the 30-minute sweep now runs) |
+| [#566](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/566) | A gracefully closed client never sent `Disconnect`, so its transaction stayed open until the 30-minute sweep | ✅ 2.3.6 (the client ends its session on `CloseAsync`/`DisposeAsync`) |
 
-`tools/ServerProbe` pins the removal-path guarantee against the running image; the 30-minute expiry
-sweep itself is pinned upstream in `SessionAbandonmentTests`, because waiting out a session timeout
-does not belong in a release gate.
+`tools/ServerProbe` pins both guarantees against the running image: a gracefully closed client releases
+its transaction immediately (2.3.6) and a removed session releases an open one (2.3.5). The 30-minute
+expiry sweep itself is pinned upstream in `SessionAbandonmentTests`, because waiting out a session
+timeout does not belong in a release gate.
+
+Two sessions still share one storage transaction: concurrently held per-session transactions require an
+engine redesign and remain open upstream
+([#564](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/564)), so SCDMS keeps one transaction per
+connection.
 
 ## SQL editor and parameters
 

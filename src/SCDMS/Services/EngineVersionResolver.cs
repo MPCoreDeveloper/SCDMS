@@ -4,10 +4,14 @@ using SharpCoreDB;
 namespace Scdms.Services;
 
 /// <summary>
-/// Resolves the SharpCoreDB engine version shown in the capability contract. The engine assembly ships
-/// without version metadata (its <c>FileVersion</c> is <c>0.0.0.0</c> in 2.3.4 and 2.3.5), so
-/// <c>SCDMS.csproj</c> embeds the centrally pinned package version as assembly metadata, and placeholder
-/// versions are ignored instead of displayed.
+/// Resolves the SharpCoreDB engine version shown in the capability contract. SharpCoreDB 2.3.4 and
+/// 2.3.5 shipped without version metadata (their <c>FileVersion</c> was <c>0.0.0.0</c>), so
+/// <c>SCDMS.csproj</c> still embeds the centrally pinned package version as assembly metadata and
+/// placeholder versions are ignored instead of displayed. Since 2.3.6 the engine assembly reports its
+/// declared version, so that real metadata wins and the embedded value remains the fallback. Keep the
+/// informational version ahead of the assembly version: the 2.3.6 engine still announces
+/// <c>AssemblyVersion</c> 2.2.0.0 while its informational version correctly reads
+/// <c>2.3.6+&lt;sha&gt;</c>.
 /// </summary>
 public static class EngineVersionResolver
 {
@@ -72,7 +76,7 @@ public static class EngineVersionResolver
     /// Drops build metadata and rejects the placeholder versions an assembly reports when it has no
     /// version metadata.
     /// </summary>
-    /// <param name="version">Raw version text, for example <c>2.3.5+7d1c2b9</c>.</param>
+    /// <param name="version">Raw version text, for example <c>2.3.6+7d1c2b9</c>.</param>
     /// <returns>The normalized version, or <see langword="null"/> when it is missing or a placeholder.</returns>
     public static string? Normalize(string? version)
     {
