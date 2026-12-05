@@ -9,6 +9,7 @@
       "Services/CatalogService.cs",
       "Services/ConnectionRegistry.cs",
       "Services/ConnectionTargetKey.cs",
+      "Services/EngineVersionResolver.cs",
       "Services/ExportValueFormatter.cs",
       "Services/SqlParameterParser.cs",
       "Services/SqlStatementParser.cs",

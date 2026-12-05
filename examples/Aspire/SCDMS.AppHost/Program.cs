@@ -15,9 +15,9 @@ if (string.IsNullOrWhiteSpace(jwtSecret))
 }
 
 // SharpCoreDB network server container (HTTPS gRPC on container port 5001, HTTPS REST API on
-// container port 8443) from ghcr.io/mpcoredeveloper/sharpcoredb-server. Pin the tested 2.3.4
+// container port 8443) from ghcr.io/mpcoredeveloper/sharpcoredb-server. Pin the tested 2.3.5
 // image; override with SCDB_IMAGE_TAG when testing another release.
-const string DefaultServerImageTag = "2.3.4";
+const string DefaultServerImageTag = "2.3.5";
 const string DefaultServerUsername = "admin";
 var sharpCoreDb = builder.AddSharpCoreDB("db")
     .WithServerContainer()

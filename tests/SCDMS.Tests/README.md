@@ -10,6 +10,8 @@ dotnet test tests/SCDMS.Tests/SCDMS.Tests.csproj
 
 - `CsvImportBuilderTests`: CSV parsing, type inference, SQL literal/identifier escaping.
 - `CapabilityContractBuilderTests`: capability states, target metadata and transaction gating reasons.
+- `EngineVersionResolverTests`: engine-version precedence, build-metadata stripping and the `0.0.0`
+  placeholder rejection that keeps the contract from reporting a versionless SharpCoreDB assembly.
 - `CatalogServiceTests`: table search and inspector mapping for columns, indexes, triggers and DDL.
 - `SqlParsingTests`: batch splitting, comments/literals and parameter parsing.
 - `SqlSafetyClassifierTests`: Safe Mode top-level keyword/WHERE classification, quoted text/comment
@@ -24,11 +26,11 @@ dotnet test tests/SCDMS.Tests/SCDMS.Tests.csproj
   row limits and cleanup.
 - `TableDataServiceTests`: bounded read-only previews, identifier validation/quoting, sort directions,
   limit clamping, `hasMore` semantics and explicit editing-unavailable metadata.
-- `SchemaProbeTests`: SharpCoreDB 2.3.4 SQL contract for quoted identifiers, `LIMIT`/`OFFSET` and descending sorts.
+- `SchemaProbeTests`: SharpCoreDB 2.3.5 SQL contract for quoted identifiers, `LIMIT`/`OFFSET` and descending sorts.
 - `ViewerSessionStateTests`: connection display semantics and password non-disclosure.
-- `SharpCoreDbIntegrationTests`: real SharpCoreDB 2.3.4 directory database write/read/reopen cycle.
+- `SharpCoreDbIntegrationTests`: real SharpCoreDB 2.3.5 directory database write/read/reopen cycle.
 
-Server mode is verified against a running `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.4` container with
+Server mode is verified against a running `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.5` container with
 [`tools/ServerProbe`](../../tools/ServerProbe/Program.cs) and the recipe in
 [`docs/container-and-aspire-guide.md`](../../docs/container-and-aspire-guide.md) — it needs Docker, so it is
 not part of this suite.

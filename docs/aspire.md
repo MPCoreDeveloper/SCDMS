@@ -29,25 +29,28 @@ Al het SCDMS ⇄ SharpCoreDB-dataverkeer loopt over **gRPC**. Browser-URL in de 
 
 1. ✅ **Server-image gepubliceerd** → `ghcr.io/mpcoredeveloper/sharpcoredb-server`
    (`linux/amd64` + `linux/arm64`, getagd op elke `v*`-tag én via `workflow_dispatch` met een
-   `version`-input). Sinds 2026-12-04 staan `2.3.4` en `latest` in het register; vóór die datum was
+   `version`-input). Sinds 2026-12-05 staan `2.3.5` en `latest` in het register; vóór 2026-12-04 was
    `latest` nog `2.1.4`, omdat geen enkele release sinds 2.1.4 een `v*`-tag had gemaakt en de
    Docker-workflow dus nooit draaide.
 2. ✅ **`SharpCoreDB.Aspire.Hosting`-pakket gepubliceerd** → versie `2.1.4`
    (dependency: `Aspire.Hosting` 13.6.5+, net11.0; SCDMS pint de securitypatch 13.6.5).
 
 > **Versies:** de lokale embedded engine, de ADO.NET-provider én de netwerkclient gebruiken SharpCoreDB
-> **2.3.4** (de #546-fixes, de serverfixes uit #550 en de serveruitbreidingen uit 2.3.3: echte transacties,
+> **2.3.5** (de #546-fixes, de serverfixes uit #550, de serveruitbreidingen uit 2.3.3: echte transacties,
 > `sqlite_master`-projectie, `rowsAffected`, getypeerde/lege resultaatmetadata, client-`GetSchema` en
-> monitoring). De **`SharpCoreDB.Aspire.Hosting`-integratie blijft op 2.1.4**: elke versie vanaf 2.2.0 hangt
-> aan `Aspire.Hosting` 17.0.0 (nuspec) en dat past niet bij de 13.6.5-pin. De **serverimage is 2.3.4** en
-> wordt expliciet gepind; de image-tag is geen pakketafhankelijkheid.
+> monitoring, plus de #563-fix uit 2.3.5: een sessie geeft haar opslagtransactie vrij op elk
+> verwijderpad en de 30-minuten-expiry draait nu echt). De **`SharpCoreDB.Aspire.Hosting`-integratie blijft
+> op 2.1.4**: elke versie vanaf 2.2.0 hangt aan `Aspire.Hosting` 17.0.0 (nuspec) en dat past niet bij de
+> 13.6.5-pin. De **serverimage is 2.3.5** en wordt expliciet gepind; de image-tag is geen
+> pakketafhankelijkheid.
 >
 > **Servermode is compleet:** `Connect` levert een JWT dat de client als `Bearer` meestuurt; queries,
 > parameters, resultaatmetadata (ook kolomnamen/types bij een lege resultset), `GetSchema`-metadata en
 > **echte transacties** (commit/rollback) lopen over gRPC. Server-side staged editing werkt daardoor ook.
-> Eén upstream-caveat: een client die verdwijnt zonder `Disconnect` laat zijn opslagtransactie open, waarna
-> elke volgende `BeginTransaction` `Batch update already active` geeft tot de sessie is opgeruimd
-> ([#563](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/563)).
+> Een client die verdwijnt zonder `Disconnect` kan de gedeelde opslagtransactie niet meer permanent
+> blokkeren: SharpCoreDB 2.3.5 rolt haar terug op elk sessie-verwijderpad (Disconnect, expiry, quota,
+> REST), dus uiterlijk wanneer de sessie na 30 minuten verloopt
+> ([#563](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/563) is opgelost).
 
 Publieke API die dit repo gebruikt:
 

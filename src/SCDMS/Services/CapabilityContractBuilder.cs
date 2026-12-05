@@ -1,6 +1,4 @@
-using System.Reflection;
 using Scdms.Models;
-using SharpCoreDB;
 
 namespace Scdms.Services;
 
@@ -19,11 +17,11 @@ public sealed class CapabilityContractBuilder
 
     private const string ServerEditReason =
         "Double-click a cell to stage an update, or use × to stage a row delete; Save applies the set in one " +
-        "server transaction (SharpCoreDB 2.3.3).";
+        "server transaction, and SharpCoreDB 2.3.5 rolls it back when a session ends without saving.";
 
     public CapabilityContract Build(ViewerSessionState? session)
     {
-        string engineVersion = ResolveEngineVersion();
+        string engineVersion = EngineVersionResolver.Resolve();
 
         if (session is null)
         {
@@ -159,14 +157,4 @@ public sealed class CapabilityContractBuilder
         Studio = studio,
         Reason = reason
     };
-
-    private static string ResolveEngineVersion()
-    {
-        Assembly? engineAssembly = typeof(DatabaseFactory).Assembly;
-        return engineAssembly
-            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
-            .Split('+')[0]
-            ?? engineAssembly.GetName().Version?.ToString(3)
-            ?? "unknown";
-    }
 }

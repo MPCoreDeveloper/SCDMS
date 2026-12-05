@@ -120,7 +120,7 @@ Use this when connecting to SharpCoreDB server:
 - `ServerPreferHttp3`
 - `Password`
 
-Server mode against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.4` is complete: connecting, running
+Server mode against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.5` is complete: connecting, running
 queries, binding parameters, result metadata (names and types, also for zero-row results), schema
 metadata via the server's `GetSchema`, the bounded table preview, staged editing and transactions all
 work. The server rejects an empty password (`InvalidCredentials`); the image ships the development
@@ -134,9 +134,11 @@ accounts `admin`, `writer` and `reader`.
   one unit, with the server's `rowsAffected` driving the concurrency check.
 
 [`tools/ServerProbe`](../tools/ServerProbe/Program.cs) asserts all of this against a running image
-(13 checks, including a rollback that must leave no row).
+(14 checks, including a rollback that must leave no row and an abandoned session whose transaction
+must be released before the next one may begin).
 
-Upstream work this depends on — closed by SharpCoreDB 2.3.3 (which 2.3.4 carries):
+Upstream work this depends on — closed by SharpCoreDB 2.3.3 (#553–#560) and 2.3.5 (#563), both carried
+by the 2.3.5 packages and image:
 
 | Issue | What it fixed for server mode | Status |
 |---|---|---|
@@ -148,10 +150,11 @@ Upstream work this depends on — closed by SharpCoreDB 2.3.3 (which 2.3.4 carri
 | [#554](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/554) | A zero-row result carried no column metadata | ✅ 2.3.3 |
 | [#555](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/555) | Declared RPCs answered `UNIMPLEMENTED` without a reason; `GetServerInfo`/`GetMetrics` were missing | ✅ 2.3.3 |
 | [#553](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/553) | No client-shaped release gate | ✅ 2.3.3 (`tools/SharpCoreDB.ServerProbe`) |
-| [#563](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/563) | A client that vanishes without disconnecting keeps the storage transaction open, blocking every later `BeginTransaction` | ⏳ open — restart the container to clear it |
+| [#563](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/563) | A client that vanished without disconnecting kept the storage transaction open, blocking every later `BeginTransaction` | ✅ 2.3.5 (rolled back on every session-removal path; the 30-minute sweep now runs) |
 
-When #563 lands, re-run `tools/ServerProbe` against the new image and update the capability reasons
-(`CapabilityContractBuilder`) plus this table.
+`tools/ServerProbe` pins the removal-path guarantee against the running image; the 30-minute expiry
+sweep itself is pinned upstream in `SessionAbandonmentTests`, because waiting out a session timeout
+does not belong in a release gate.
 
 ## SQL editor and parameters
 

@@ -1,4 +1,6 @@
 using System.Globalization;
+using Grpc.Core;
+using Grpc.Net.Client;
 using SharpCoreDB.Client;
 using Proto = SharpCoreDB.Server.Protocol;
 
@@ -129,6 +131,44 @@ public static class ServerProbeRunner
             return (remaining == "0", $"rows with id 90 after rollback: {remaining}");
         }).ConfigureAwait(false);
 
+        await RunAsync("transaction: a removed session releases its abandoned transaction (#563)", async () =>
+        {
+            // The SharpCoreDB .NET client drops its channel on close and never sends Disconnect, so a
+            // browser session that vanishes can leave a storage transaction open. 2.3.5 rolls that
+            // transaction back on every session-removal path (Disconnect, 30-minute expiry, quota
+            // cleanup, REST), so the next BeginTransaction keeps working instead of failing with
+            // "Batch update already active." End the holder's session through the same removal path.
+            string sessionId;
+            string? accessToken;
+            var holder = new SharpCoreDBConnection(settings.ConnectionString);
+            try
+            {
+                await holder.OpenAsync().ConfigureAwait(false);
+                sessionId = holder.SessionId ?? throw new InvalidOperationException("holder session id missing");
+                accessToken = holder.AccessToken;
+                _ = await holder.BeginTransactionAsync().ConfigureAwait(false); // deliberately left open
+                await NonQueryAsync(
+                    holder,
+                    $"INSERT INTO {ProbeTable} (id, note, score) VALUES (91, 'abandoned', 9.1)").ConfigureAwait(false);
+            }
+            finally
+            {
+                await holder.DisposeAsync().ConfigureAwait(false); // channel dropped; session now abandoned
+            }
+
+            await DisconnectSessionAsync(settings, sessionId, accessToken).ConfigureAwait(false);
+
+            await using var contender = new SharpCoreDBConnection(settings.ConnectionString);
+            await contender.OpenAsync().ConfigureAwait(false);
+            var recovered = await contender.BeginTransactionAsync().ConfigureAwait(false);
+            await recovered.RollbackAsync().ConfigureAwait(false);
+
+            var result = await ExecAsync(contender, $"SELECT COUNT(*) FROM {ProbeTable} WHERE id = 91")
+                .ConfigureAwait(false);
+            var remaining = result.Rows.Count == 1 ? result.Rows[0][0] : "<none>";
+            return (remaining == "0", $"next BeginTransaction succeeded, rows with id 91: {remaining}");
+        }).ConfigureAwait(false);
+
         await RunAsync("GetSchema: columns, primary key and indexes", async () =>
         {
             Proto.SchemaResponse schema = await connection
@@ -206,6 +246,38 @@ public static class ServerProbeRunner
         var command = connection.CreateCommand();
         command.CommandText = sql;
         return await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Ends a server session through the raw <c>Disconnect</c> RPC — the removal path the 30-minute
+    /// expiry sweep, quota cleanup and REST use as well. The ADO.NET client does not wrap it, so the
+    /// probe opens its own channel and replays the bearer token the holder got on <c>Connect</c>.
+    /// </summary>
+    /// <param name="settings">The probe's connection settings, used for the address.</param>
+    /// <param name="sessionId">The abandoned session to remove.</param>
+    /// <param name="accessToken">That session's token, or <see langword="null"/> when none was issued.</param>
+    private static async Task DisconnectSessionAsync(
+        ServerProbeSettings settings,
+        string sessionId,
+        string? accessToken)
+    {
+        var address = $"{(settings.UseSsl ? "https" : "http")}://{settings.Host}:{settings.Port}";
+        using var channel = GrpcChannel.ForAddress(address);
+        var raw = new Proto.DatabaseService.DatabaseServiceClient(channel);
+
+        var headers = new Metadata();
+        if (!string.IsNullOrWhiteSpace(accessToken))
+        {
+            headers.Add("authorization", $"Bearer {accessToken}");
+        }
+
+        Proto.DisconnectResponse response = await raw
+            .DisconnectAsync(new Proto.DisconnectRequest { SessionId = sessionId }, headers)
+            .ConfigureAwait(false);
+        if (!response.Success)
+        {
+            throw new InvalidOperationException($"Disconnect for session {sessionId} was rejected.");
+        }
     }
 
     private static void Record(string check, bool passed, string detail)

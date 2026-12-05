@@ -7,12 +7,14 @@
          2.3.2 adds the server fixes for issue #550 (duplicate "master", gRPC Connect, JWT);
          2.3.3 adds real server transactions, sqlite_master projection, rowsAffected, typed and
          zero-row result metadata, client GetSchema and monitoring (issues #554-#560); 2.3.4 is the
-         toolchain/test/CI release that carries those binaries. -->
-    <SharpCoreDBVersion>2.3.4</SharpCoreDBVersion>
-    <!-- The network client follows the published 2.3.4 server image. The Aspire hosting
+         toolchain/test/CI release that carries those binaries; 2.3.5 rolls a session's storage
+         transaction back on every removal path and schedules the 30-minute expiry sweep, so an
+         abandoned client can no longer block every later BeginTransaction (issue #563). -->
+    <SharpCoreDBVersion>2.3.5</SharpCoreDBVersion>
+    <!-- The network client follows the published 2.3.5 server image. The Aspire hosting
          integration stays on 2.1.4 because SharpCoreDB.Aspire.Hosting 2.2.0+ requires
          Aspire.Hosting 17.0.0, while SCDMS pins 13.6.5 for the security fixes. -->
-    <SharpCoreDBClientVersion>2.3.4</SharpCoreDBClientVersion>
+    <SharpCoreDBClientVersion>2.3.5</SharpCoreDBClientVersion>
     <SharpCoreDBAspireVersion>2.1.4</SharpCoreDBAspireVersion>
   </PropertyGroup>
   <ItemGroup>

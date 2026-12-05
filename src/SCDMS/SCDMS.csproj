@@ -18,4 +18,14 @@
     <PackageReference Include="SharpCoreDB.Client" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The SharpCoreDB engine assembly ships without version metadata (FileVersion 0.0.0.0 in
+         2.3.4 and 2.3.5), so the capability contract cannot read the engine version from the
+         assembly. Embed the centrally pinned package version instead; CapabilityContractBuilder
+         prefers real assembly metadata and falls back to this value. -->
+    <AssemblyMetadata Include="SharpCoreDBVersion"
+                      Value="$(SharpCoreDBVersion)"
+                      Condition="'$(SharpCoreDBVersion)' != ''" />
+  </ItemGroup>
+
 </Project>

@@ -17,7 +17,11 @@ public sealed class CapabilityContractBuilderTests
         Assert.Empty(contract.Features);
         Assert.Null(contract.Connection);
         Assert.Equal("SharpCoreDB", contract.Engine?.Name);
+        // The engine assembly carries no version metadata, so the build embeds the pinned package
+        // version. A 0.0.0 placeholder here means that metadata stopped flowing into the contract.
         Assert.False(string.IsNullOrWhiteSpace(contract.Engine?.Version));
+        Assert.NotEqual("0.0.0", contract.Engine?.Version);
+        Assert.NotEqual("unknown", contract.Engine?.Version);
         Assert.False(string.IsNullOrWhiteSpace(contract.Engine?.StudioVersion));
     }
 
