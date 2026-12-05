@@ -20,7 +20,14 @@ public sealed class McpSurfaceTests
             .OrderBy(uri => uri, StringComparer.Ordinal)];
 
         Assert.Equal(
-            ["scdms://connection", "scdms://history", "scdms://queries/saved", "scdms://schema", "scdms://table/{name}"],
+            [
+                "scdms://connection",
+                "scdms://history",
+                "scdms://queries/saved",
+                "scdms://queries/saved/{id}",
+                "scdms://schema",
+                "scdms://table/{name}"
+            ],
             uris);
     }
 
@@ -63,6 +70,7 @@ public sealed class McpSurfaceTests
                 "get_active_database",
                 "list_connections",
                 "list_tables",
+                "run_saved_query",
                 "save_query",
                 "validate_sql"
             ],
@@ -70,15 +78,15 @@ public sealed class McpSurfaceTests
     }
 
     [Fact]
-    public void TableTemplate_IsAdvertisedAsAResourceTemplate()
+    public void Templates_AreAdvertisedAsResourceTemplates()
     {
-        McpServerResourceAttribute? template = typeof(McpResources)
+        string[] templates = [.. typeof(McpResources)
             .GetMethods(BindingFlags.Public | BindingFlags.Instance)
-            .Select(method => method.GetCustomAttribute<McpServerResourceAttribute>())
-            .OfType<McpServerResourceAttribute>()
-            .SingleOrDefault(attribute => attribute.UriTemplate?.Contains('{', StringComparison.Ordinal) == true);
+            .Select(method => method.GetCustomAttribute<McpServerResourceAttribute>()?.UriTemplate)
+            .OfType<string>()
+            .Where(uri => uri.Contains('{', StringComparison.Ordinal))
+            .OrderBy(uri => uri, StringComparer.Ordinal)];
 
-        Assert.NotNull(template);
-        Assert.Contains("scdms://table/{name}", template!.UriTemplate, StringComparison.Ordinal);
+        Assert.Equal(["scdms://queries/saved/{id}", "scdms://table/{name}"], templates);
     }
 }

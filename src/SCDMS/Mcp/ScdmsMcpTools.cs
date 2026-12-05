@@ -201,11 +201,7 @@ public sealed class ScdmsMcpTools
             .Append(saved)
             .ToList();
 
-        await store.SaveAsync(new QueryWorkspaceState
-        {
-            SavedQueries = savedQueries,
-            History = workspace.History
-        }).ConfigureAwait(false);
+        await SaveSavedQueriesAsync(store, workspace, savedQueries).ConfigureAwait(false);
 
         if (server is not null)
         {
@@ -227,21 +223,15 @@ public sealed class ScdmsMcpTools
         }
 
         using IServiceScope scope = _services.CreateScope();
-        IViewerConnectionService connections = scope.ServiceProvider.GetRequiredService<IViewerConnectionService>();
-        IQueryWorkspaceStore store = scope.ServiceProvider.GetRequiredService<IQueryWorkspaceStore>();
-        string? targetKey = ConnectionTargetKey.Build(connections.GetCurrentSession());
-        QueryWorkspaceState workspace = await store.LoadAsync().ConfigureAwait(false);
-        SavedQueryItem? saved = workspace.SavedQueries.FirstOrDefault(item => item.Id == queryId);
-        if (saved is null || !WorkspaceVisibility.IsVisibleForTarget(saved.TargetKey, targetKey))
+        (SavedQueryItem? saved, QueryWorkspaceState workspace, IQueryWorkspaceStore store) =
+            await LoadSavedQueryAsync(scope, queryId).ConfigureAwait(false);
+        if (saved is null)
         {
             return Serialize(new { error = $"Saved query '{id}' was not found for the active target." });
         }
 
-        await store.SaveAsync(new QueryWorkspaceState
-        {
-            SavedQueries = workspace.SavedQueries.Where(item => item.Id != queryId).ToArray(),
-            History = workspace.History
-        }).ConfigureAwait(false);
+        await SaveSavedQueriesAsync(store, workspace, [.. workspace.SavedQueries.Where(item => item.Id != queryId)])
+            .ConfigureAwait(false);
 
         if (server is not null)
         {
@@ -249,6 +239,42 @@ public sealed class ScdmsMcpTools
         }
 
         return Serialize(new { deleted = queryId });
+    }
+
+    [McpServerTool(Name = "run_saved_query"), Description("Executes a saved query by id. Read-only mode blocks write statements; destructive statements need confirmDestructive.")]
+    public async Task<string> RunSavedQueryAsync(
+        [Description("The saved-query id (Guid) returned by save_query or scdms://queries/saved.")] string id,
+        McpServer server,
+        [Description("Set true to confirm destructive statements contained in the saved query.")] bool confirmDestructive = false)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        if (!Guid.TryParse(id, out Guid queryId))
+        {
+            return Serialize(new { error = $"'{id}' is not a valid saved-query id." });
+        }
+
+        using IServiceScope scope = _services.CreateScope();
+        (SavedQueryItem? saved, _, _) = await LoadSavedQueryAsync(scope, queryId).ConfigureAwait(false);
+        if (saved is null)
+        {
+            return Serialize(new { error = $"Saved query '{id}' was not found for the active target." });
+        }
+        IReadOnlyList<SqlStatement> statements = SqlStatementParser.ParseBatch(saved.Sql);
+        if (statements.Count == 0)
+        {
+            return Serialize(new { error = "The saved query contains no executable SQL statements." });
+        }
+
+        bool readOnlySql = statements.All(statement => IsReadOnly(statement.ExecutableSql));
+        if (!readOnlySql && _mcp.ReadOnly)
+        {
+            return Serialize(new
+            {
+                error = "The saved query contains write statements and the MCP server is read-only (SCDMS:Mcp:ReadOnly=true)."
+            });
+        }
+
+        return await RunAsync(saved.Sql, parametersJson: null, confirmDestructive, server, mayChangeSchema: !readOnlySql).ConfigureAwait(false);
     }
 
     private async Task<string> RunAsync(
@@ -366,6 +392,28 @@ public sealed class ScdmsMcpTools
             _logger.LogDebug(exception, "Failed to send a resource-updated notification for {Uri}.", uri);
         }
     }
+
+    private static async Task<(SavedQueryItem? Saved, QueryWorkspaceState Workspace, IQueryWorkspaceStore Store)> LoadSavedQueryAsync(
+        IServiceScope scope,
+        Guid queryId)
+    {
+        IServiceProvider services = scope.ServiceProvider;
+        IViewerConnectionService connections = services.GetRequiredService<IViewerConnectionService>();
+        IQueryWorkspaceStore store = services.GetRequiredService<IQueryWorkspaceStore>();
+        string? targetKey = ConnectionTargetKey.Build(connections.GetCurrentSession());
+        QueryWorkspaceState workspace = await store.LoadAsync().ConfigureAwait(false);
+        return (WorkspaceVisibility.FindVisibleSavedQuery(workspace, queryId, targetKey), workspace, store);
+    }
+
+    private static Task SaveSavedQueriesAsync(
+        IQueryWorkspaceStore store,
+        QueryWorkspaceState workspace,
+        IReadOnlyList<SavedQueryItem> savedQueries) =>
+        store.SaveAsync(new QueryWorkspaceState
+        {
+            SavedQueries = savedQueries,
+            History = workspace.History
+        });
 
     private static bool IsReadOnly(string sql)
     {

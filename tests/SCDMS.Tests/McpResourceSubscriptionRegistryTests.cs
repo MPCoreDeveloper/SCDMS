@@ -8,6 +8,7 @@ public sealed class McpResourceSubscriptionRegistryTests
 {
     private const string TablePrefix = McpResourceUris.TablePrefix;
     private const string TableUri = TablePrefix + "welcome";
+    private const string SavedQueryUri = McpResourceUris.SavedQueryPrefix + "6f1c0b7e-0000-0000-0000-000000000000";
     private const string UnknownUri = "not-a-resource";
 
     [Fact]
@@ -119,5 +120,25 @@ public sealed class McpResourceSubscriptionRegistryTests
         registry.PublishToListeners([McpResourceUris.History]);
 
         Assert.False(updates.TryRead(out _));
+    }
+
+    [Fact]
+    public void SavedQueryTemplateInstance_IsKnownAndMatchesSavedQueryChanges()
+    {
+        Assert.True(McpResourceSubscriptionRegistry.IsKnown(SavedQueryUri));
+        Assert.True(McpResourceSubscriptionRegistry.Matches(McpResourceUris.SavedQueries, SavedQueryUri));
+        Assert.False(McpResourceSubscriptionRegistry.Matches(McpResourceUris.History, SavedQueryUri));
+    }
+
+    [Fact]
+    public void PublishToListeners_SavedQueryChange_ReachesSavedQuerySubscribers()
+    {
+        McpResourceSubscriptionRegistry registry = new();
+        using IDisposable registration = registry.RegisterListener([SavedQueryUri], out ChannelReader<string> updates);
+
+        registry.PublishToListeners([McpResourceUris.SavedQueries]);
+
+        Assert.True(updates.TryRead(out string? received));
+        Assert.Equal(McpResourceUris.SavedQueries, received);
     }
 }
