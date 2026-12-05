@@ -16,6 +16,8 @@
     <PackageReference Include="SharpCoreDB" />
     <PackageReference Include="SharpCoreDB.Data.Provider" />
     <PackageReference Include="SharpCoreDB.Client" />
+    <!-- Built-in MCP server: stdio and optional HTTP (/mcp) transports. -->
+    <PackageReference Include="ModelContextProtocol.AspNetCore" />
   </ItemGroup>
 
   <ItemGroup>

@@ -227,7 +227,7 @@ public sealed class ConnectionRegistryTests
             Session = session
         };
         HttpContextAccessor accessor = new() { HttpContext = context };
-        return new ConnectionRegistry(accessor);
+        return new ConnectionRegistry(new HttpConnectionSessionStore(accessor));
     }
 
     private static ViewerSessionState CreateSession(string name, string path) => new()

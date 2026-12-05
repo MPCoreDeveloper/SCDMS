@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "scdms": {
+      "command": "scdms",
+      "args": ["--mcp", "--mcp-database", "C:/data/mydb"]
+    }
+  }
+}

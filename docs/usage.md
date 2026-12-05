@@ -69,6 +69,8 @@ All settings are configured through environment variables using the `SCDMS__` pr
 | `SCDMS__DefaultServerUseSsl` | `true` | TLS for the gRPC channel. Keep `true`; disable only on trusted plaintext networks. |
 | `SCDMS__DefaultServerPreferHttp3` | `false` | Prefer HTTP/3 (QUIC). Off by default because the container samples publish only TCP ports; enable it only when UDP/QUIC is reachable end-to-end. |
 | `SCDMS__DefaultServerAutoConnect` | `false` | Auto-connect to the default server when the UI opens. |
+| `SCDMS__Mcp__ReadOnly` | `true` | Built-in MCP server: refuse write tools (see [mcp.md](mcp.md)). |
+| `SCDMS__Mcp__EnableHttp` | `false` | Expose the Streamable HTTP MCP endpoint at `/mcp` alongside the studio. |
 
 ### Reverse proxy & gRPC TLS
 

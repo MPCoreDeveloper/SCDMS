@@ -1,0 +1,221 @@
+using System.ComponentModel;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using ModelContextProtocol.Server;
+using Scdms.Models;
+using Scdms.Services;
+
+namespace Scdms.Mcp;
+
+/// <summary>
+/// MCP tools that expose the active SCDMS database connection to AI agents. Each tool resolves its
+/// services from a dedicated DI scope, so it works for both the stdio server and the HTTP endpoint
+/// independently of the browser session. Safety: read-only by default, capability-honest, no secrets.
+/// </summary>
+[McpServerToolType]
+public sealed class ScdmsMcpTools
+{
+    private const string OwnerKey = "scdms-mcp";
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+
+    private readonly IServiceProvider _services;
+    private readonly McpOptions _mcp;
+
+    public ScdmsMcpTools(IServiceProvider services, IOptions<McpOptions> mcpOptions)
+    {
+        ArgumentNullException.ThrowIfNull(mcpOptions);
+        _services = services;
+        _mcp = mcpOptions.Value;
+    }
+
+    [McpServerTool(Name = "list_connections"), Description("Lists the open database connections with credential-free target information.")]
+    public string ListConnections()
+    {
+        using IServiceScope scope = _services.CreateScope();
+        IStudioConnectionService studio = scope.ServiceProvider.GetRequiredService<IStudioConnectionService>();
+        return Serialize(studio.List());
+    }
+
+    [McpServerTool(Name = "get_active_database"), Description("Returns the active MCP database target, connection mode and safety flags.")]
+    public string GetActiveDatabase()
+    {
+        using IServiceScope scope = _services.CreateScope();
+        IViewerConnectionService connections = scope.ServiceProvider.GetRequiredService<IViewerConnectionService>();
+        ViewerSessionState? session = connections.GetCurrentSession();
+        return session is null
+            ? Serialize(new { connected = false, error = "No active MCP database connection." })
+            : Serialize(new
+            {
+                connected = true,
+                mode = session.ConnectionMode.ToString(),
+                target = session.DisplayTarget,
+                storageMode = session.LocalStorageMode.ToString(),
+                readOnly = _mcp.ReadOnly,
+                safeMode = session.SafeModeEnabled
+            });
+    }
+
+    [McpServerTool(Name = "list_tables"), Description("Lists tables in the active database, optionally filtered by name.")]
+    public async Task<string> ListTablesAsync([Description("Optional case-insensitive table-name filter.")] string? filter = null)
+    {
+        using IServiceScope scope = _services.CreateScope();
+        ICatalogService catalog = scope.ServiceProvider.GetRequiredService<ICatalogService>();
+        IReadOnlyList<CatalogObjectInfo> objects = await catalog.SearchAsync(filter).ConfigureAwait(false);
+        return Serialize(new { count = objects.Count, tables = objects });
+    }
+
+    [McpServerTool(Name = "describe_schema"), Description("Returns columns, keys, indexes and approximate DDL for one table.")]
+    public async Task<string> DescribeSchemaAsync([Description("The table name.")] string table)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(table);
+        using IServiceScope scope = _services.CreateScope();
+        ICatalogService catalog = scope.ServiceProvider.GetRequiredService<ICatalogService>();
+        CatalogTableDetails? details = await catalog.InspectAsync(table).ConfigureAwait(false);
+        return details is null
+            ? Serialize(new { error = $"Table '{table}' was not found." })
+            : Serialize(details);
+    }
+
+    [McpServerTool(Name = "validate_sql"), Description("Parses SQL and reports destructive/read-only classification WITHOUT executing it.")]
+    public string ValidateSql([Description("One or more SQL statements separated by semicolons.")] string sql)
+    {
+        ArgumentNullException.ThrowIfNull(sql);
+        IReadOnlyList<SqlStatement> statements = SqlStatementParser.ParseBatch(sql);
+        if (statements.Count == 0)
+        {
+            return Serialize(new { valid = false, error = "No executable SQL statements." });
+        }
+
+        return Serialize(new
+        {
+            valid = true,
+            statements = statements.Select((statement, index) => new
+            {
+                index = index + 1,
+                sql = statement.ExecutableSql,
+                readOnly = IsReadOnly(statement.ExecutableSql),
+                destructiveReason = SqlSafetyClassifier.GetDestructiveReason(statement.ExecutableSql)
+            })
+        });
+    }
+
+    [McpServerTool(Name = "execute_readonly_query"), Description("Executes read-only SQL (SELECT/VALUES/EXPLAIN/PRAGMA) and returns typed result rows (bounded by SCDMS:ResultRowLimit).")]
+    public Task<string> ExecuteReadonlyQueryAsync([Description("Read-only SQL statements.")] string sql)
+    {
+        ArgumentNullException.ThrowIfNull(sql);
+        IReadOnlyList<SqlStatement> statements = SqlStatementParser.ParseBatch(sql);
+        if (statements.Count == 0)
+        {
+            return Task.FromResult(Serialize(new { error = "No executable SQL statements." }));
+        }
+
+        if (!statements.All(statement => IsReadOnly(statement.ExecutableSql)))
+        {
+            return Task.FromResult(Serialize(new
+            {
+                error = "execute_readonly_query only accepts read-only statements (SELECT/VALUES/EXPLAIN/PRAGMA). Use execute_write_query for data or schema changes."
+            }));
+        }
+
+        return RunAsync(sql, parametersJson: null, confirmDestructive: false);
+    }
+
+    [McpServerTool(Name = "execute_write_query"), Description("Executes INSERT/UPDATE/DELETE/DDL. Disabled when the MCP server runs in read-only mode (default).")]
+    public Task<string> ExecuteWriteQueryAsync(
+        [Description("SQL statements to execute.")] string sql,
+        [Description("Set true to confirm destructive statements (DROP/TRUNCATE/ALTER or UPDATE/DELETE without WHERE).")] bool confirmDestructive = false)
+    {
+        ArgumentNullException.ThrowIfNull(sql);
+        if (_mcp.ReadOnly)
+        {
+            return Task.FromResult(Serialize(new
+            {
+                error = "The MCP server is read-only (SCDMS:Mcp:ReadOnly=true). Start it with read-write enabled to allow writes."
+            }));
+        }
+
+        return RunAsync(sql, parametersJson: null, confirmDestructive);
+    }
+
+    private async Task<string> RunAsync(string sql, string? parametersJson, bool confirmDestructive)
+    {
+        using IServiceScope scope = _services.CreateScope();
+        IViewerConnectionService connections = scope.ServiceProvider.GetRequiredService<IViewerConnectionService>();
+        IExecutionCoordinator coordinator = scope.ServiceProvider.GetRequiredService<IExecutionCoordinator>();
+        ScdmsOptions options = scope.ServiceProvider.GetRequiredService<IOptions<ScdmsOptions>>().Value;
+
+        ViewerSessionState? session = connections.GetCurrentSession();
+        if (session is null)
+        {
+            return Serialize(new
+            {
+                error = "No active MCP database connection. Configure SCDMS:DefaultServerHost (server mode) or SCDMS:DefaultDatabasePath (local mode)."
+            });
+        }
+
+        string connectionString = session.ConnectionMode == ViewerConnectionMode.Server
+            ? connections.BuildServerConnectionString(session)
+            : connections.BuildLocalConnectionString(session);
+
+        ExecutionStartContext context = new(
+            session.ConnectionMode,
+            connectionString,
+            session.DisplayTarget,
+            OwnerKey,
+            Transaction: null,
+            TargetKey: ConnectionTargetKey.Build(session),
+            SafeModeEnabled: session.SafeModeEnabled);
+        StartExecutionRequest request = new()
+        {
+            Sql = sql,
+            ParametersJson = parametersJson,
+            ConfirmDestructive = confirmDestructive
+        };
+
+        ExecutionSnapshot snapshot;
+        try
+        {
+            snapshot = coordinator.Start(request, context);
+        }
+        catch (Exception exception) when (exception is SafeModeViolationException or ArgumentException or InvalidOperationException)
+        {
+            return Serialize(new { error = exception.Message });
+        }
+
+        DateTimeOffset deadline = DateTimeOffset.UtcNow.AddSeconds(Math.Max(1, options.QueryTimeoutSeconds) + 10);
+        while (snapshot.Status is ExecutionLifecycle.Queued or ExecutionLifecycle.Running or ExecutionLifecycle.Cancelling
+               && DateTimeOffset.UtcNow < deadline)
+        {
+            await Task.Delay(50).ConfigureAwait(false);
+            snapshot = coordinator.Get(snapshot.Id, OwnerKey) ?? snapshot;
+        }
+
+        return Serialize(snapshot);
+    }
+
+    private static bool IsReadOnly(string sql)
+    {
+        if (SqlSafetyClassifier.GetDestructiveReason(sql) is not null)
+        {
+            return false;
+        }
+
+        string keyword = FirstKeyword(sql);
+        return keyword is "SELECT" or "VALUES" or "EXPLAIN" or "PRAGMA";
+    }
+
+    private static string FirstKeyword(string sql)
+    {
+        ReadOnlySpan<char> trimmed = sql.AsSpan().TrimStart();
+        int length = 0;
+        while (length < trimmed.Length && char.IsLetter(trimmed[length]))
+        {
+            length++;
+        }
+
+        return trimmed[..length].ToString().ToUpperInvariant();
+    }
+
+    private static string Serialize<T>(T value) => JsonSerializer.Serialize(value, JsonOptions);
+}
