@@ -64,6 +64,7 @@ CLI overrides for the stdio server:
 | `save_query` | Saves SQL to the workspace (visible in `scdms://queries/saved`); does not execute it. |
 | `delete_saved_query` | Deletes a saved query by id from the workspace. |
 | `run_saved_query` | Executes a saved query by id (read-only mode blocks writes; destructive statements need `confirmDestructive`). |
+| `export_result` | Executes one read-only statement and spools CSV/JSON to a file (bounded by the export row/size limits); returns the path. |
 
 ## Resources
 
@@ -78,11 +79,13 @@ credential-free JSON resolved from the live connection on each read (never cache
 | Saved queries | `scdms://queries/saved` | Saved queries visible for the active target (name + SQL, without bound values). |
 | Query history | `scdms://history` | The 25 most recent executions (SQL, success, target, timestamp). |
 | Saved query | `scdms://queries/saved/{id}` *(template)* | One saved query by id: name, SQL, target and timestamps. |
+| Table indexes | `scdms://schema/{table}/indexes` *(template)* | Indexes, unique constraints, triggers, DDL and the approximate flag for one table. |
 
-The four static resources appear in `resources/list`; the templates `scdms://table/{name}` and
-`scdms://queries/saved/{id}` appear in `resources/templates/list` and are instantiated per table or
-saved-query id (e.g. `scdms://table/welcome`, `scdms://queries/saved/6f1c0b7e-…`). A missing table or id
-returns a JSON `{ "error": … }` payload rather than failing the request.
+The four static resources appear in `resources/list`; the templates `scdms://table/{name}`,
+`scdms://schema/{table}/indexes` and `scdms://queries/saved/{id}` appear in `resources/templates/list` and
+are instantiated per table or saved-query id (e.g. `scdms://table/welcome`,
+`scdms://schema/welcome/indexes`, `scdms://queries/saved/6f1c0b7e-…`). A missing table or id returns a JSON
+`{ "error": … }` payload rather than failing the request.
 
 ### Live updates (subscriptions)
 
@@ -92,7 +95,7 @@ In **stdio** mode the server advertises `resources.subscribe` and honours `resou
 
 | Event | Notified resources |
 |---|---|
-| `execute_write_query` succeeds | `scdms://schema` and every subscribed `scdms://table/{name}` |
+| `execute_write_query` succeeds | `scdms://schema`, every subscribed `scdms://table/{name}` and `scdms://schema/{table}/indexes` |
 | Any executed statement finishes (success or failure) | `scdms://history` |
 | `save_query` / `delete_saved_query` | `scdms://queries/saved` |
 
@@ -167,6 +170,10 @@ server directly over JSON-RPC on stdin/stdout:
 // 6. Read and run a saved query
 {"jsonrpc":"2.0","id":12,"method":"resources/read","params":{"uri":"scdms://queries/saved/6f1c0b7e-…"}}
 {"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"run_saved_query","arguments":{"id":"6f1c0b7e-…"}}}
+
+// 7. Inspect indexes and export a result set to CSV/JSON
+{"jsonrpc":"2.0","id":14,"method":"resources/read","params":{"uri":"scdms://schema/welcome/indexes"}}
+{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"export_result","arguments":{"sql":"SELECT * FROM welcome","format":"csv"}}}
 ```
 
 Typical agent workflows:

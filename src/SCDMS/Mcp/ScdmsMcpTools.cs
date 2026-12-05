@@ -277,6 +277,67 @@ public sealed class ScdmsMcpTools
         return await RunAsync(saved.Sql, parametersJson: null, confirmDestructive, server, mayChangeSchema: !readOnlySql).ConfigureAwait(false);
     }
 
+    [McpServerTool(Name = "export_result"), Description("Executes one read-only statement and spools the result to a CSV or JSON file (bounded by the export row/size limits). Returns the file path.")]
+    public async Task<string> ExportResultAsync(
+        [Description("A single read-only SQL statement (SELECT/VALUES/EXPLAIN/PRAGMA).")] string sql,
+        [Description("Export format: 'csv' or 'json' (default csv).")] string format = "csv")
+    {
+        ArgumentNullException.ThrowIfNull(sql);
+        IReadOnlyList<SqlStatement> statements = SqlStatementParser.ParseBatch(sql);
+        if (statements.Count != 1)
+        {
+            return Serialize(new { error = "export_result requires exactly one read-only statement." });
+        }
+
+        string statementSql = statements[0].ExecutableSql;
+        if (!IsReadOnly(statementSql))
+        {
+            return Serialize(new { error = "export_result only accepts a read-only statement (SELECT/VALUES/EXPLAIN/PRAGMA)." });
+        }
+
+        ExportFormat exportFormat = string.Equals(format, "json", StringComparison.OrdinalIgnoreCase)
+            ? ExportFormat.Json
+            : ExportFormat.Csv;
+
+        using IServiceScope scope = _services.CreateScope();
+        IViewerConnectionService connections = scope.ServiceProvider.GetRequiredService<IViewerConnectionService>();
+        IQueryExportService exporter = scope.ServiceProvider.GetRequiredService<IQueryExportService>();
+        ScdmsOptions options = scope.ServiceProvider.GetRequiredService<IOptions<ScdmsOptions>>().Value;
+        ViewerSessionState? session = connections.GetCurrentSession();
+        if (session is null)
+        {
+            return Serialize(new { error = "No active MCP database connection." });
+        }
+
+        ExportSource source = new()
+        {
+            Sql = statementSql,
+            Parameters = new Dictionary<string, object?>(StringComparer.Ordinal),
+            ConnectionMode = session.ConnectionMode,
+            ConnectionString = session.ConnectionMode == ViewerConnectionMode.Server
+                ? connections.BuildServerConnectionString(session)
+                : connections.BuildLocalConnectionString(session),
+            TimeoutSeconds = options.QueryTimeoutSeconds
+        };
+
+        try
+        {
+            SpooledExport export = await exporter.CreateAsync(source, exportFormat).ConfigureAwait(false);
+            return Serialize(new
+            {
+                format = exportFormat.ToString().ToLowerInvariant(),
+                file = export.FilePath,
+                fileName = export.FileName,
+                rows = export.Rows,
+                bytes = export.Bytes
+            });
+        }
+        catch (ExportLimitExceededException exception)
+        {
+            return Serialize(new { error = exception.Message });
+        }
+    }
+
     private async Task<string> RunAsync(
         string sql,
         string? parametersJson,
