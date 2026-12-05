@@ -1588,27 +1588,12 @@
         const columns = Array.isArray(page.columns) ? page.columns : [];
         const rows = Array.isArray(page.rows) ? page.rows : [];
         const editing = page.editingSupported === true;
-        if (dataMode) {
-            dataMode.textContent = editing ? 'Staged editing' : 'Read-only';
-            dataMode.dataset.tone = editing ? 'editing' : '';
-        }
-        if (dataCaption) {
-            dataCaption.textContent = `${page.table} · sorted by ${page.orderBy} ${page.descending ? 'desc' : 'asc'}`;
-        }
-        if (dataMeta) {
-            const staged = stagedChanges.length > 0 ? ` · ${stagedChanges.length} staged change(s)` : '';
-            dataMeta.textContent = `${rows.length} row(s) · ${Number(page.durationMs) || 0} ms`
-                + (page.hasMore ? ' · more rows available' : '')
-                + staged;
-        }
+        updateDataBanners(page, rows, editing);
         renderDataNotes(page, editing);
 
         dataGrid.replaceChildren();
         if (columns.length === 0) {
-            const empty = element('div', 'studio-empty');
-            empty.appendChild(element('strong', '', 'No columns'));
-            empty.appendChild(element('span', '', 'The selected table returned no visible columns.'));
-            dataGrid.appendChild(empty);
+            renderDataEmpty('No columns', 'The selected table returned no visible columns.');
             return;
         }
 
@@ -1625,11 +1610,31 @@
         dataGrid.appendChild(scroller);
 
         if (rows.length === 0) {
-            const empty = element('div', 'studio-empty');
-            empty.appendChild(element('strong', '', 'No rows'));
-            empty.appendChild(element('span', '', 'The selected table is empty.'));
-            dataGrid.appendChild(empty);
+            renderDataEmpty('No rows', 'The selected table is empty.');
         }
+    }
+
+    function updateDataBanners(page, rows, editing) {
+        if (dataMode) {
+            dataMode.textContent = editing ? 'Staged editing' : 'Read-only';
+            dataMode.dataset.tone = editing ? 'editing' : '';
+        }
+        if (dataCaption) {
+            dataCaption.textContent = `${page.table} · sorted by ${page.orderBy} ${page.descending ? 'desc' : 'asc'}`;
+        }
+        if (dataMeta) {
+            const staged = stagedChanges.length > 0 ? ` · ${stagedChanges.length} staged change(s)` : '';
+            dataMeta.textContent = `${rows.length} row(s) · ${Number(page.durationMs) || 0} ms`
+                + (page.hasMore ? ' · more rows available' : '')
+                + staged;
+        }
+    }
+
+    function renderDataEmpty(title, detail) {
+        const empty = element('div', 'studio-empty');
+        empty.appendChild(element('strong', '', title));
+        empty.appendChild(element('span', '', detail));
+        dataGrid.appendChild(empty);
     }
 
     function buildGridHead(columns, page, editing) {
