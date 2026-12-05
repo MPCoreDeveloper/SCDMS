@@ -1,7 +1,9 @@
 using System.ComponentModel;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Scdms.Models;
 using Scdms.Services;
@@ -21,12 +23,20 @@ public sealed class ScdmsMcpTools
 
     private readonly IServiceProvider _services;
     private readonly McpOptions _mcp;
+    private readonly McpResourceSubscriptionRegistry _subscriptions;
+    private readonly ILogger<ScdmsMcpTools> _logger;
 
-    public ScdmsMcpTools(IServiceProvider services, IOptions<McpOptions> mcpOptions)
+    public ScdmsMcpTools(
+        IServiceProvider services,
+        IOptions<McpOptions> mcpOptions,
+        McpResourceSubscriptionRegistry subscriptions,
+        ILogger<ScdmsMcpTools> logger)
     {
         ArgumentNullException.ThrowIfNull(mcpOptions);
         _services = services;
         _mcp = mcpOptions.Value;
+        _subscriptions = subscriptions;
+        _logger = logger;
     }
 
     [McpServerTool(Name = "list_connections"), Description("Lists the open database connections with credential-free target information.")]
@@ -101,7 +111,9 @@ public sealed class ScdmsMcpTools
     }
 
     [McpServerTool(Name = "execute_readonly_query"), Description("Executes read-only SQL (SELECT/VALUES/EXPLAIN/PRAGMA) and returns typed result rows (bounded by SCDMS:ResultRowLimit).")]
-    public Task<string> ExecuteReadonlyQueryAsync([Description("Read-only SQL statements.")] string sql)
+    public Task<string> ExecuteReadonlyQueryAsync(
+        [Description("Read-only SQL statements.")] string sql,
+        McpServer server)
     {
         ArgumentNullException.ThrowIfNull(sql);
         IReadOnlyList<SqlStatement> statements = SqlStatementParser.ParseBatch(sql);
@@ -118,12 +130,13 @@ public sealed class ScdmsMcpTools
             }));
         }
 
-        return RunAsync(sql, parametersJson: null, confirmDestructive: false);
+        return RunAsync(sql, parametersJson: null, confirmDestructive: false, server, mayChangeSchema: false);
     }
 
     [McpServerTool(Name = "execute_write_query"), Description("Executes INSERT/UPDATE/DELETE/DDL. Disabled when the MCP server runs in read-only mode (default).")]
     public Task<string> ExecuteWriteQueryAsync(
         [Description("SQL statements to execute.")] string sql,
+        McpServer server,
         [Description("Set true to confirm destructive statements (DROP/TRUNCATE/ALTER or UPDATE/DELETE without WHERE).")] bool confirmDestructive = false)
     {
         ArgumentNullException.ThrowIfNull(sql);
@@ -135,10 +148,15 @@ public sealed class ScdmsMcpTools
             }));
         }
 
-        return RunAsync(sql, parametersJson: null, confirmDestructive);
+        return RunAsync(sql, parametersJson: null, confirmDestructive, server, mayChangeSchema: true);
     }
 
-    private async Task<string> RunAsync(string sql, string? parametersJson, bool confirmDestructive)
+    private async Task<string> RunAsync(
+        string sql,
+        string? parametersJson,
+        bool confirmDestructive,
+        McpServer server,
+        bool mayChangeSchema)
     {
         using IServiceScope scope = _services.CreateScope();
         IViewerConnectionService connections = scope.ServiceProvider.GetRequiredService<IViewerConnectionService>();
@@ -191,7 +209,52 @@ public sealed class ScdmsMcpTools
             snapshot = coordinator.Get(snapshot.Id, OwnerKey) ?? snapshot;
         }
 
+        await NotifyAfterExecutionAsync(server, snapshot, mayChangeSchema).ConfigureAwait(false);
         return Serialize(snapshot);
+    }
+
+    /// <summary>
+    /// Pushes <c>notifications/resources/updated</c> for the resources that changed, but only for URIs
+    /// the client actually subscribed to (MCP requires servers not to send unsolicited resource updates).
+    /// </summary>
+    private async Task NotifyAfterExecutionAsync(McpServer server, ExecutionSnapshot snapshot, bool mayChangeSchema)
+    {
+        if (snapshot.Status is not (ExecutionLifecycle.Succeeded
+            or ExecutionLifecycle.Failed
+            or ExecutionLifecycle.Cancelled))
+        {
+            return;
+        }
+
+        if (mayChangeSchema && snapshot.Status is ExecutionLifecycle.Succeeded)
+        {
+            foreach (string uri in _subscriptions.Snapshot().Where(uri =>
+                string.Equals(uri, McpResourceUris.Schema, StringComparison.Ordinal) ||
+                uri.StartsWith(McpResourceUris.TablePrefix, StringComparison.Ordinal)))
+            {
+                await SendResourceUpdatedAsync(server, uri).ConfigureAwait(false);
+            }
+        }
+
+        if (_subscriptions.IsSubscribed(McpResourceUris.History))
+        {
+            await SendResourceUpdatedAsync(server, McpResourceUris.History).ConfigureAwait(false);
+        }
+    }
+
+    private async Task SendResourceUpdatedAsync(McpServer server, string uri)
+    {
+        try
+        {
+            await server.SendNotificationAsync(
+                NotificationMethods.ResourceUpdatedNotification,
+                new ResourceUpdatedNotificationParams { Uri = uri }).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // Delivery is best-effort: a disconnected client must never fail the query that triggered it.
+            _logger.LogDebug(exception, "Failed to send a resource-updated notification for {Uri}.", uri);
+        }
     }
 
     private static bool IsReadOnly(string sql)

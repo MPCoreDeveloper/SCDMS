@@ -79,6 +79,21 @@ The four static resources appear in `resources/list`; the `scdms://table/{name}`
 `resources/templates/list` and is instantiated per table name (e.g. `scdms://table/welcome`). A missing
 table returns a JSON `{ "error": … }` payload rather than failing the request.
 
+### Live updates (subscriptions)
+
+In **stdio** mode the server advertises `resources.subscribe` and honours `resources/subscribe` /
+`resources/unsubscribe`. After a tool call that changes state it pushes
+`notifications/resources/updated` for the URIs you subscribed to:
+
+| Event | Notified resources |
+|---|---|
+| `execute_write_query` succeeds | `scdms://schema` and every subscribed `scdms://table/{name}` |
+| Any executed statement finishes (success or failure) | `scdms://history` |
+
+Notifications are only sent for URIs the client actually subscribed to, so a client never receives
+unsolicited updates. The stateless HTTP endpoint (`/mcp`) cannot push and therefore does **not** advertise
+subscription support.
+
 ## Prompts
 
 Reusable prompt templates that steer the model to use the SCDMS tools correctly.
@@ -87,6 +102,10 @@ Reusable prompt templates that steer the model to use the SCDMS tools correctly.
 |---|---|---|
 | `diagnose_slow_query` | `sql` *(optional)* | Read the schema, run `EXPLAIN`, then propose an optimised query and index. Defaults to the most recent `scdms://history` entry. |
 | `generate_entity` | `table` *(required)* | Map a live table schema to a compileable C# `record`, including SharpCoreDB→CLR type and nullability mapping. |
+| `explain_query` | `sql` *(optional)* | Explain in plain language what a statement does, its result shape and side effects. |
+| `review_query_safety` | `sql` *(optional)* | Classify a statement as read-only/destructive via `validate_sql` and propose a safer rewrite. |
+| `explore_database` | *(none)* | Guided tour: list tables, then summarise the first 10 from their schema resources. |
+| `draft_migration` | `table` *(required)* | Draft a reviewable ALTER/migration script from the current DDL. |
 
 ## Using it from an agent
 
@@ -111,6 +130,12 @@ server directly over JSON-RPC on stdin/stdout:
 
 // 4. Expand a prompt template
 {"jsonrpc":"2.0","id":9,"method":"prompts/get","params":{"name":"generate_entity","arguments":{"table":"welcome"}}}
+
+// 5. Subscribe to live updates (stdio only)
+{"jsonrpc":"2.0","id":10,"method":"resources/subscribe","params":{"uri":"scdms://history"}}
+// … later, after a tool call, the server pushes:
+// {"jsonrpc":"2.0","method":"notifications/resources/updated","params":{"uri":"scdms://history"}}
+{"jsonrpc":"2.0","id":11,"method":"resources/unsubscribe","params":{"uri":"scdms://history"}}
 ```
 
 Typical agent workflows:
@@ -153,6 +178,8 @@ studio with `SCDMS__Mcp__EnableHttp=true`.
 
 ## Limitations / roadmap
 
+- **Live updates are stdio-only.** Resource subscriptions need a stateful session; the stateless HTTP
+  endpoint (`/mcp`) does not advertise `resources.subscribe`.
 - The HTTP `/mcp` endpoint uses its **own** MCP connection (seeded from config), not the browser
   session's ad-hoc connection. For shared single-handle access prefer stdio or server mode.
 - Richer `describe_schema` (foreign keys / checks) and `list_tables` (views) improve automatically

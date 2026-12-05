@@ -33,7 +33,16 @@ public sealed class McpSurfaceTests
             .OfType<string>()
             .OrderBy(name => name, StringComparer.Ordinal)];
 
-        Assert.Equal(["diagnose_slow_query", "generate_entity"], names);
+        Assert.Equal(
+            [
+                "diagnose_slow_query",
+                "draft_migration",
+                "explain_query",
+                "explore_database",
+                "generate_entity",
+                "review_query_safety"
+            ],
+            names);
     }
 
     [Fact]

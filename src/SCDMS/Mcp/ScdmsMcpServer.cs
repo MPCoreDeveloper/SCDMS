@@ -4,6 +4,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using ModelContextProtocol.AspNetCore;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Scdms.Models;
 using Scdms.Services;
@@ -100,11 +101,28 @@ public static class ScdmsMcpServer
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddScdmsCore();
         builder.Services.AddSingleton<IConnectionSessionStore, InMemoryConnectionSessionStore>();
-        builder.Services.AddMcpServer()
+        builder.Services.AddMcpServer(options =>
+            {
+                // Stdio is a single stateful session, so the server can push resource-updated
+                // notifications. The stateless HTTP endpoint cannot and does not advertise this.
+                options.Capabilities ??= new ServerCapabilities();
+                options.Capabilities.Resources ??= new ResourcesCapability();
+                options.Capabilities.Resources.Subscribe = true;
+            })
             .WithStdioServerTransport()
             .WithTools<ScdmsMcpTools>()
             .WithResources<McpResources>()
-            .WithPrompts<McpPrompts>();
+            .WithPrompts<McpPrompts>()
+            .WithSubscribeToResourcesHandler(static (request, _) =>
+            {
+                request.Services!.GetRequiredService<McpResourceSubscriptionRegistry>().Subscribe(request.Params.Uri);
+                return ValueTask.FromResult(new EmptyResult());
+            })
+            .WithUnsubscribeFromResourcesHandler(static (request, _) =>
+            {
+                request.Services!.GetRequiredService<McpResourceSubscriptionRegistry>().Unsubscribe(request.Params.Uri);
+                return ValueTask.FromResult(new EmptyResult());
+            });
 
         IHost host = builder.Build();
         try
