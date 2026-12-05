@@ -1,7 +1,15 @@
 using System.Net;
 using Scdms;
+using Scdms.Mcp;
 using Scdms.Models;
 using Scdms.Services;
+
+// ── Built-in MCP server (stdio) ───────────────────────────────────────────
+// scdms --mcp [--mcp-readwrite] [--mcp-readonly] [--mcp-database <path>] [--mcp-server <host>]
+if (await ScdmsMcpServer.TryRunStdioAsync(args).ConfigureAwait(false))
+{
+    return;
+}
 
 // ── CLI entry points (exit without starting the web host) ─────────────────
 if (args.Contains("--version", StringComparer.OrdinalIgnoreCase))
@@ -22,6 +30,7 @@ if (args.Contains("--check-update", StringComparer.OrdinalIgnoreCase) ||
 var builder = WebApplication.CreateBuilder(args);
 
 var scdmsOptions = builder.Configuration.GetSection(ScdmsOptions.SectionName).Get<ScdmsOptions>() ?? new ScdmsOptions();
+var mcpOptions = builder.Configuration.GetSection(McpOptions.SectionName).Get<McpOptions>() ?? new McpOptions();
 
 // Container support: apply an optional data-root override (SCDMS__DataDirectory) before any
 // store touches disk, then run the one-time migration of legacy SharpCoreDB.WebViewer data.
@@ -43,6 +52,9 @@ ScdmsStartup.ConfigurePipeline(app, scdmsOptions);
 
 // Minimal API endpoints and antiforgery middleware (see ScdmsEndpoints).
 ScdmsEndpoints.Map(app);
+
+// Optional HTTP MCP endpoint (/mcp) alongside the web studio (SCDMS:Mcp:EnableHttp=true).
+await ScdmsMcpServer.MapHttpAsync(app, scdmsOptions, mcpOptions).ConfigureAwait(false);
 // IMPORTANT: create the default "scdb" database on first launch — but only when no default
 // SharpCoreDB server is configured (container/server mode talks to that server over gRPC and
 // has no need for the local scratch database).

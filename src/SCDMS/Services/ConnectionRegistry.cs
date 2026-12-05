@@ -1,20 +1,20 @@
 using System.Text.Json;
-using Microsoft.AspNetCore.Http;
 using Scdms.Models;
 
 namespace Scdms.Services;
 
 /// <summary>
-/// Stores open connections in the ASP.NET session. The registry migrates the legacy
+/// Stores open connections in a transport-agnostic session store (the ASP.NET session for the web
+/// studio, or an in-memory store for the built-in MCP server). The registry migrates the legacy
 /// single-connection session key on first use so existing browser sessions survive deployment.
 /// </summary>
-public sealed class ConnectionRegistry(IHttpContextAccessor httpContextAccessor) : IConnectionRegistry
+public sealed class ConnectionRegistry(IConnectionSessionStore sessionStore) : IConnectionRegistry
 {
     private const string RegistrySessionKey = "Scdms.ConnectionRegistry";
     private const string LegacySessionKey = "Scdms.ActiveConnection";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    private readonly IHttpContextAccessor _httpContextAccessor = httpContextAccessor;
+    private readonly IConnectionSessionStore _sessionStore = sessionStore;
 
     public Guid? ActiveConnectionId => Load().ActiveConnectionId;
 
@@ -109,15 +109,13 @@ public sealed class ConnectionRegistry(IHttpContextAccessor httpContextAccessor)
 
     public void Clear()
     {
-        ISession session = GetSession();
-        session.Remove(RegistrySessionKey);
-        session.Remove(LegacySessionKey);
+        _sessionStore.Remove(RegistrySessionKey);
+        _sessionStore.Remove(LegacySessionKey);
     }
 
     private RegistryState Load()
     {
-        ISession session = GetSession();
-        string? serialized = session.GetString(RegistrySessionKey);
+        string? serialized = _sessionStore.Get(RegistrySessionKey);
         if (!string.IsNullOrWhiteSpace(serialized))
         {
             try
@@ -130,11 +128,11 @@ public sealed class ConnectionRegistry(IHttpContextAccessor httpContextAccessor)
             }
             catch (JsonException)
             {
-                session.Remove(RegistrySessionKey);
+                _sessionStore.Remove(RegistrySessionKey);
             }
         }
 
-        RegistryState migrated = MigrateLegacySession(session);
+        RegistryState migrated = MigrateLegacySession();
         if (migrated.Connections.Count > 0)
         {
             Save(migrated);
@@ -143,9 +141,9 @@ public sealed class ConnectionRegistry(IHttpContextAccessor httpContextAccessor)
         return migrated;
     }
 
-    private static RegistryState MigrateLegacySession(ISession session)
+    private RegistryState MigrateLegacySession()
     {
-        string? legacy = session.GetString(LegacySessionKey);
+        string? legacy = _sessionStore.Get(LegacySessionKey);
         if (string.IsNullOrWhiteSpace(legacy))
         {
             return new RegistryState();
@@ -165,7 +163,7 @@ public sealed class ConnectionRegistry(IHttpContextAccessor httpContextAccessor)
                 Session = state,
                 LastUsedUtc = state.ConnectedAtUtc
             };
-            session.Remove(LegacySessionKey);
+            _sessionStore.Remove(LegacySessionKey);
             return new RegistryState
             {
                 ActiveConnectionId = connection.Id,
@@ -174,7 +172,7 @@ public sealed class ConnectionRegistry(IHttpContextAccessor httpContextAccessor)
         }
         catch (JsonException)
         {
-            session.Remove(LegacySessionKey);
+            _sessionStore.Remove(LegacySessionKey);
             return new RegistryState();
         }
     }
@@ -203,10 +201,7 @@ public sealed class ConnectionRegistry(IHttpContextAccessor httpContextAccessor)
     }
 
     private void Save(RegistryState state) =>
-        GetSession().SetString(RegistrySessionKey, JsonSerializer.Serialize(state, JsonOptions));
-
-    private ISession GetSession() => _httpContextAccessor.HttpContext?.Session
-        ?? throw new InvalidOperationException("The current HTTP session is not available.");
+        _sessionStore.Set(RegistrySessionKey, JsonSerializer.Serialize(state, JsonOptions));
 
     private sealed class RegistryState
     {

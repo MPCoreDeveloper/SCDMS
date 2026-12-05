@@ -41,6 +41,14 @@ shortcuts are listed in [docs/studio-shortcuts.md](docs/studio-shortcuts.md). Ob
 Open Anything are described in [docs/object-explorer.md](docs/object-explorer.md). The staged Data activity and its
 engine limits are documented in [docs/data-preview.md](docs/data-preview.md).
 
+## Model Context Protocol (MCP) server
+
+SCDMS includes a built-in MCP server so AI coding agents (Claude Code, Cursor, JetBrains AI, …) can
+inspect schemas, validate SQL and query databases through SCDMS instead of opening the database file
+again. Launch it with `scdms --mcp` (stdio) for IDE/CLI agents, or expose the optional HTTP endpoint
+with `SCDMS__Mcp__EnableHttp=true` (`/mcp`). It is **read-only by default** and needs **no SharpCoreDB
+engine changes**. See [docs/mcp.md](docs/mcp.md) and [samples/mcp/mcp.json](samples/mcp/mcp.json).
+
 > **First launch:** SCDMS serves HTTPS with a locally generated, self-signed `localhost` certificate (there is no .NET SDK to piggyback on). Accept the one-time browser warning, or trust the certificate via your OS certificate store. See [docs/usage.md](docs/usage.md).
 
 ## Update
@@ -152,6 +160,7 @@ Requires the published images `ghcr.io/mpcoredeveloper/sharpcoredb-server` (publ
 
 - [Run & test guide — Docker Compose + .NET Aspire](docs/container-and-aspire-guide.md)
 - [Asynchronous execution API](docs/execution-api.md)
+- [Model Context Protocol (MCP) server](docs/mcp.md)
 - [Performance baseline](docs/performance-baseline.md)
 - [Architecture decision records](docs/adr/README.md)
 

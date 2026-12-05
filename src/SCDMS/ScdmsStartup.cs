@@ -3,6 +3,9 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using SafeWebCore.Extensions;
 using SharpCoreDB;
+using ModelContextProtocol.AspNetCore;
+using ModelContextProtocol.Server;
+using Scdms.Mcp;
 using Scdms.Models;
 using Scdms.Services;
 
@@ -116,7 +119,11 @@ internal static class ScdmsStartup
 builder.Services.AddSingleton<IExecutionHistoryRecorder, ExecutionHistoryRecorder>();
         builder.Services.AddSingleton<ISampleDatabaseCatalog, SampleDatabaseCatalog>();
         builder.Services.AddScoped<IViewerConnectionService, ViewerConnectionService>();
-builder.Services.AddScoped<IConnectionRegistry, ConnectionRegistry>();
+        builder.Services.AddSingleton<HttpConnectionSessionStore>();
+        builder.Services.AddSingleton<InMemoryConnectionSessionStore>();
+        builder.Services.AddSingleton<IConnectionSessionStore, AmbientConnectionSessionStore>();
+        builder.Services.Configure<McpOptions>(builder.Configuration.GetSection(McpOptions.SectionName));
+        builder.Services.AddScoped<IConnectionRegistry, ConnectionRegistry>();
         builder.Services.AddScoped<IViewerTransactionService, ViewerTransactionService>();
         builder.Services.AddScoped<ViewerSessionServices>();
         builder.Services.AddScoped<IMetadataService, MetadataService>();
@@ -135,6 +142,10 @@ builder.Services.AddSingleton<IQueryExportService, QueryExportService>();
                 services.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(GitHubUpdateCheckService)),
                 services.GetRequiredService<Microsoft.Extensions.Options.IOptions<ScdmsOptions>>().Value));
         builder.Services.AddRazorPages();
+        // Built-in MCP server (tools). The HTTP endpoint is only mapped when SCDMS:Mcp:EnableHttp=true.
+        builder.Services.AddMcpServer()
+            .WithHttpTransport(options => options.SessionMode = HttpServerSessionMode.Stateless)
+            .WithTools<ScdmsMcpTools>();
     }
 
     /// <summary>

@@ -20,6 +20,10 @@
          13.6.5 exactly, while 2.2.0+ (2.3.6 included) requires 17.0.0, so SCDMS pins Aspire.Hosting
          17.0.1 (see the ItemGroup below). -->
     <SharpCoreDBAspireVersion>2.3.6</SharpCoreDBAspireVersion>
+    <!-- Official Model Context Protocol C# SDK (stable 2.4.1). ModelContextProtocol carries the
+         server/client + hosting/DI extensions; ModelContextProtocol.AspNetCore adds the HTTP
+         (Streamable HTTP) transport used by the optional /mcp endpoint. -->
+    <McpSdkVersion>2.4.1</McpSdkVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageVersion Include="SharpCoreDB" Version="$(SharpCoreDBVersion)" />
@@ -30,6 +34,9 @@
     <PackageVersion Include="SharpCoreDB.Aspire.Hosting" Version="$(SharpCoreDBAspireVersion)" />
     <PackageVersion Include="SafeWebCore" Version="1.7.0" />
     <PackageVersion Include="SharpDispatch" Version="1.0.2" />
+    <!-- Model Context Protocol C# SDK (server-side; see McpSdkVersion). -->
+    <PackageVersion Include="ModelContextProtocol" Version="$(McpSdkVersion)" />
+    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="$(McpSdkVersion)" />
   </ItemGroup>
 
   <ItemGroup>
