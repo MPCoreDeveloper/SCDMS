@@ -123,6 +123,36 @@ public sealed class McpResources
         return JsonSerializer.Serialize(new { count = items.Length, savedQueries = items }, JsonOptions);
     }
 
+    [McpServerResource(UriTemplate = McpResourceUris.SavedQueryTemplate, Name = "Saved query", MimeType = "application/json")]
+    [Description("A single saved query by id (e.g. scdms://queries/saved/6f1c0b7e-…), including its SQL and target.")]
+    public async Task<ResourceContents> SavedQuery(RequestContext<ReadResourceRequestParams> requestContext, string id)
+    {
+        using IServiceScope scope = _services.CreateScope();
+        (string? target, QueryWorkspaceState workspace) = await LoadWorkspaceAsync(scope).ConfigureAwait(false);
+        SavedQueryItem? saved = Guid.TryParse(id, out Guid queryId)
+            ? WorkspaceVisibility.FindVisibleSavedQuery(workspace, queryId, target)
+            : null;
+
+        string json = saved is null
+            ? JsonSerializer.Serialize(new { error = $"Saved query '{id}' was not found for the active target." }, JsonOptions)
+            : JsonSerializer.Serialize(new
+            {
+                id = saved.Id,
+                name = saved.Name,
+                sql = saved.Sql,
+                target = saved.TargetKey,
+                createdAtUtc = saved.CreatedAtUtc,
+                lastUsedUtc = saved.LastUsedUtc
+            }, JsonOptions);
+
+        return new TextResourceContents
+        {
+            Text = json,
+            MimeType = "application/json",
+            Uri = requestContext.Params.Uri
+        };
+    }
+
     [McpServerResource(UriTemplate = McpResourceUris.History, Name = "Query history", MimeType = "application/json")]
     [Description("The 25 most recent query executions (SQL, status, target and duration; no bound parameter values).")]
     public async Task<string> History()

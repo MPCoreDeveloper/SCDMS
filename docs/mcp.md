@@ -63,6 +63,7 @@ CLI overrides for the stdio server:
 | `execute_write_query` | Runs INSERT/UPDATE/DELETE/DDL — read-only mode or Safe Mode confirm required. |
 | `save_query` | Saves SQL to the workspace (visible in `scdms://queries/saved`); does not execute it. |
 | `delete_saved_query` | Deletes a saved query by id from the workspace. |
+| `run_saved_query` | Executes a saved query by id (read-only mode blocks writes; destructive statements need `confirmDestructive`). |
 
 ## Resources
 
@@ -76,10 +77,12 @@ credential-free JSON resolved from the live connection on each read (never cache
 | Table schema | `scdms://table/{name}` *(template)* | Columns, keys, indexes, triggers and approximate DDL for one table. |
 | Saved queries | `scdms://queries/saved` | Saved queries visible for the active target (name + SQL, without bound values). |
 | Query history | `scdms://history` | The 25 most recent executions (SQL, success, target, timestamp). |
+| Saved query | `scdms://queries/saved/{id}` *(template)* | One saved query by id: name, SQL, target and timestamps. |
 
-The four static resources appear in `resources/list`; the `scdms://table/{name}` template appears in
-`resources/templates/list` and is instantiated per table name (e.g. `scdms://table/welcome`). A missing
-table returns a JSON `{ "error": … }` payload rather than failing the request.
+The four static resources appear in `resources/list`; the templates `scdms://table/{name}` and
+`scdms://queries/saved/{id}` appear in `resources/templates/list` and are instantiated per table or
+saved-query id (e.g. `scdms://table/welcome`, `scdms://queries/saved/6f1c0b7e-…`). A missing table or id
+returns a JSON `{ "error": … }` payload rather than failing the request.
 
 ### Live updates (subscriptions)
 
@@ -92,6 +95,9 @@ In **stdio** mode the server advertises `resources.subscribe` and honours `resou
 | `execute_write_query` succeeds | `scdms://schema` and every subscribed `scdms://table/{name}` |
 | Any executed statement finishes (success or failure) | `scdms://history` |
 | `save_query` / `delete_saved_query` | `scdms://queries/saved` |
+
+A subscriber of one specific `scdms://queries/saved/{id}` is also notified whenever the saved-query list
+changes, so it can re-read or detect that the query was updated/deleted.
 
 Clients on the **2026-07-28** revision (SEP-2575) use `subscriptions/listen` instead of
 `resources/subscribe`. The server acknowledges the granted URIs and streams the same
@@ -157,6 +163,10 @@ server directly over JSON-RPC on stdin/stdout:
 // … later, after a tool call, the server pushes:
 // {"jsonrpc":"2.0","method":"notifications/resources/updated","params":{"uri":"scdms://history"}}
 {"jsonrpc":"2.0","id":11,"method":"resources/unsubscribe","params":{"uri":"scdms://history"}}
+
+// 6. Read and run a saved query
+{"jsonrpc":"2.0","id":12,"method":"resources/read","params":{"uri":"scdms://queries/saved/6f1c0b7e-…"}}
+{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"run_saved_query","arguments":{"id":"6f1c0b7e-…"}}}
 ```
 
 Typical agent workflows:
