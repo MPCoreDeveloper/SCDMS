@@ -13,7 +13,7 @@ public sealed class WorkspaceTests
             Name = "local",
             ConnectionMode = ViewerConnectionMode.Local,
             LocalDatabasePath = @"C:\data\demo.db",
-            Password = "secret"
+            Password = "secret" // NOSONAR(S2068): test-only fixture value
         };
         ViewerSessionState server = new()
         {
@@ -22,7 +22,7 @@ public sealed class WorkspaceTests
             ServerHost = "DB.Example",
             ServerPort = 5001,
             ServerDatabase = "Sales",
-            Password = "secret"
+            Password = "secret" // NOSONAR(S2068): test-only fixture value
         };
 
         Assert.Equal(@"local:C:\data\demo.db", ConnectionTargetKey.Build(local));

@@ -107,10 +107,19 @@
         cancelButton.disabled = !running;
     }
 
+    let tabIdSequence = 0;
+
     function createTabId() {
-        return typeof crypto?.randomUUID === 'function'
-            ? crypto.randomUUID()
-            : `tab-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+        if (typeof crypto?.randomUUID === 'function') {
+            return crypto.randomUUID();
+        }
+        if (typeof crypto?.getRandomValues === 'function') {
+            const bytes = new Uint8Array(16);
+            crypto.getRandomValues(bytes);
+            return `tab-${Date.now()}-${Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('')}`;
+        }
+        tabIdSequence += 1;
+        return `tab-${Date.now()}-${tabIdSequence}`;
     }
 
     function createTabData(sql, title, parameters) {
@@ -1382,7 +1391,7 @@
         eventSource = new EventSource(`/api/executions/${executionId}/events`);
         eventSource.addEventListener('snapshot', event => {
             try {
-                handleSnapshot(JSON.parse(event.data));
+                void handleSnapshot(JSON.parse(event.data));
             } catch {
                 setStatus('Received an invalid execution event.', 'error');
             }
@@ -1687,7 +1696,7 @@
 
     function keyFingerprint(key) {
         return Object.keys(key || {})
-            .sort()
+            .sort((left, right) => left.localeCompare(right))
             .map(name => `${name}\u0001${key[name] === null ? '\u0000' : key[name]}`)
             .join('\u0002');
     }
@@ -1878,7 +1887,7 @@
         dataDirty = false;
         updateDataDirtyState();
         if (dataPage) {
-            loadDataPage(dataPage.table, dataPage.orderBy, dataPage.descending === true);
+            void loadDataPage(dataPage.table, dataPage.orderBy, dataPage.descending === true);
         } else {
             setDataStatus('Preview ready', 'neutral');
         }
@@ -2037,7 +2046,7 @@
             if (dataTableSelect) {
                 dataTableSelect.value = table;
             }
-            loadDataPage(table, null, false);
+            void loadDataPage(table, null, false);
         } else {
             editor.focus();
         }
@@ -2063,7 +2072,7 @@
         }
         const column = button.dataset.dataSort || '';
         const descending = dataPage.orderBy === column ? !dataPage.descending : false;
-        loadDataPage(dataPage.table, column, descending);
+        void loadDataPage(dataPage.table, column, descending);
     });
 
     dataGrid?.addEventListener('dblclick', event => {
@@ -2079,7 +2088,7 @@
     dataRefreshButton?.addEventListener('click', () => {
         const table = dataPage?.table || dataTableSelect?.value || selectedTableName;
         if (table && confirmDataNavigation()) {
-            loadDataPage(table, dataPage?.orderBy, dataPage?.descending === true);
+            void loadDataPage(table, dataPage?.orderBy, dataPage?.descending === true);
         }
     });
 
@@ -2091,13 +2100,13 @@
             return;
         }
         selectedTableName = dataTableSelect.value;
-        loadDataPage(selectedTableName, null, false);
+        void loadDataPage(selectedTableName, null, false);
     });
 
     dataLimitSelect?.addEventListener('change', () => {
         const table = dataPage?.table || dataTableSelect?.value || selectedTableName;
         if (table && confirmDataNavigation()) {
-            loadDataPage(table, dataPage?.orderBy, dataPage?.descending === true);
+            void loadDataPage(table, dataPage?.orderBy, dataPage?.descending === true);
         }
     });
 
@@ -2109,10 +2118,10 @@
 
     initializeTabs();
     initializePalette();
-    loadWorkspace();
-    loadCatalog();
-    loadConnections();
-    loadTransaction();
+    void loadWorkspace();
+    void loadCatalog();
+    void loadConnections();
+    void loadTransaction();
 
     connectionSelect?.addEventListener('change', () => activateConnection(connectionSelect.value));
     connectionClose?.addEventListener('click', closeActiveConnection);
@@ -2157,7 +2166,7 @@
     savedList?.addEventListener('click', event => {
         const remove = event.target.closest('button[data-delete-saved-id]');
         if (remove) {
-            deleteSavedQuery(remove.dataset.deleteSavedId);
+            void deleteSavedQuery(remove.dataset.deleteSavedId);
             return;
         }
         const load = event.target.closest('button[data-saved-id]');
@@ -2212,7 +2221,7 @@
         }
         if (modifier && key === 's') {
             event.preventDefault();
-            saveCurrentQuery();
+            void saveCurrentQuery();
             return;
         }
         if (modifier && event.key === 'PageDown') {
@@ -2230,7 +2239,7 @@
             || document.activeElement === parametersInput;
         if (inEditor && (event.key === 'F5' || (event.ctrlKey && event.key === 'Enter'))) {
             event.preventDefault();
-            run();
+            void run();
         }
     });
 
@@ -2250,10 +2259,10 @@
                 if (dataTableSelect) {
                     dataTableSelect.value = tableName;
                 }
-                loadDataPage(tableName, null, false);
+                void loadDataPage(tableName, null, false);
                 return;
             }
-            inspectTable(tableName);
+            void inspectTable(tableName);
         });
         tableList.addEventListener('dblclick', event => {
             const button = event.target.closest('button[data-studio-table]');

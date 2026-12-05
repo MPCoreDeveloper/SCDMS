@@ -280,7 +280,10 @@ public sealed class ExecutionCoordinator(
         {
             if (job.IsTerminal && job.CompletedAtUtc is DateTimeOffset completedAt && completedAt < cutoff)
             {
-                _jobs.TryRemove(id, out _);
+                if (_jobs.TryRemove(id, out ExecutionJob? removed))
+                {
+                    removed.Dispose();
+                }
             }
         }
 
@@ -294,7 +297,10 @@ public sealed class ExecutionCoordinator(
                      .OrderBy(pair => pair.Value.CompletedAtUtc)
                      .Take(_jobs.Count - MaxRetainedJobs + 1))
         {
-            _jobs.TryRemove(id, out _);
+            if (_jobs.TryRemove(id, out ExecutionJob? removed))
+            {
+                removed.Dispose();
+            }
         }
     }
 
@@ -407,7 +413,7 @@ public sealed class ExecutionCoordinator(
         return normalized.Length <= 180 ? normalized : normalized[..180] + "...";
     }
 
-    private sealed class ExecutionJob
+    private sealed class ExecutionJob : IDisposable
     {
         private readonly object _gate = new();
         private readonly CancellationTokenSource _cancellation = new();
@@ -444,6 +450,9 @@ public sealed class ExecutionCoordinator(
                 })
                 .ToArray();
         }
+
+        /// <summary>Releases the per-job cancellation source once the job is evicted.</summary>
+        public void Dispose() => _cancellation.Dispose();
 
         public Guid Id { get; }
 

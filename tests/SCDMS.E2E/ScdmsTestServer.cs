@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 
 namespace SCDMS.E2E;
 
@@ -59,7 +61,7 @@ internal sealed class ScdmsTestServer : IAsyncDisposable
             Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dataDirectory);
 
-        ProcessStartInfo startInfo = new("dotnet")
+        ProcessStartInfo startInfo = new(ResolveDotnetHost())
         {
             WorkingDirectory = Path.GetDirectoryName(applicationDll)!,
             UseShellExecute = false,
@@ -81,9 +83,13 @@ internal sealed class ScdmsTestServer : IAsyncDisposable
         Task<string> standardOutput = process.StandardOutput.ReadToEndAsync();
         Task<string> standardError = process.StandardError.ReadToEndAsync();
         string baseUrl = $"https://127.0.0.1:{port}";
+        string certificateDirectory = Path.Combine(dataDirectory, "certs");
         HttpClientHandler handler = new()
         {
-            ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
+            // The app generates a self-signed localhost certificate under the test data root. Pin the
+            // handshake to that exact certificate instead of disabling TLS validation.
+            ServerCertificateCustomValidationCallback = (_, serverCertificate, _, _) =>
+                ScdmsTestCertificate.Matches(certificateDirectory, serverCertificate)
         };
         HttpClient client = new(handler)
         {
@@ -181,6 +187,33 @@ internal sealed class ScdmsTestServer : IAsyncDisposable
         throw new InvalidOperationException("Could not locate the SCDMS repository root.");
     }
 
+    /// <summary>
+    /// Resolves the dotnet host to an absolute path so launching the built app does not depend on
+    /// PATH resolution (and does not trip static analysis for a bare command name).
+    /// </summary>
+    private static string ResolveDotnetHost()
+    {
+        string? hostPath = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH");
+        if (!string.IsNullOrWhiteSpace(hostPath) && File.Exists(hostPath))
+        {
+            return hostPath;
+        }
+
+        string? processDirectory = Path.GetDirectoryName(Environment.ProcessPath);
+        if (!string.IsNullOrWhiteSpace(processDirectory))
+        {
+            string candidate = Path.Combine(
+                processDirectory,
+                OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return "dotnet";
+    }
+
     private static int FindFreePort()
     {
         TcpListener listener = new(IPAddress.Loopback, 0);
@@ -208,6 +241,64 @@ internal sealed class ScdmsTestServer : IAsyncDisposable
         catch (UnauthorizedAccessException)
         {
             // Best-effort cleanup; the directory is unique to this test run.
+        }
+    }
+}
+
+/// <summary>
+/// Pins TLS validation for the E2E helper to the exact self-signed certificate the SCDMS process
+/// generated under the temporary data root, so the tests never accept an arbitrary certificate.
+/// </summary>
+internal static class ScdmsTestCertificate
+{
+    private static readonly object Gate = new();
+    private static string? _expectedThumbprint;
+    private static string? _loadedFrom;
+
+    public static bool Matches(string certificateDirectory, X509Certificate2? serverCertificate)
+    {
+        if (serverCertificate is null)
+        {
+            return false;
+        }
+
+        string? expectedThumbprint = TryGetThumbprint(certificateDirectory);
+        return expectedThumbprint is not null
+            && string.Equals(expectedThumbprint, serverCertificate.Thumbprint, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string? TryGetThumbprint(string certificateDirectory)
+    {
+        lock (Gate)
+        {
+            if (_expectedThumbprint is not null && string.Equals(_loadedFrom, certificateDirectory, StringComparison.Ordinal))
+            {
+                return _expectedThumbprint;
+            }
+
+            string pfxPath = Path.Combine(certificateDirectory, "localhost.pfx");
+            string passwordPath = Path.Combine(certificateDirectory, "localhost.pfx.key");
+            if (!File.Exists(pfxPath) || !File.Exists(passwordPath))
+            {
+                return null;
+            }
+
+            try
+            {
+                string certificatePassword = File.ReadAllText(passwordPath).Trim();
+                using X509Certificate2 expected = X509CertificateLoader.LoadPkcs12FromFile(pfxPath, certificatePassword);
+                _expectedThumbprint = expected.Thumbprint;
+                _loadedFrom = certificateDirectory;
+                return _expectedThumbprint;
+            }
+            catch (CryptographicException)
+            {
+                return null;
+            }
+            catch (IOException)
+            {
+                return null;
+            }
         }
     }
 }
