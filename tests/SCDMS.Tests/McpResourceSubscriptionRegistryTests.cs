@@ -9,6 +9,7 @@ public sealed class McpResourceSubscriptionRegistryTests
     private const string TablePrefix = McpResourceUris.TablePrefix;
     private const string TableUri = TablePrefix + "welcome";
     private const string SavedQueryUri = McpResourceUris.SavedQueryPrefix + "6f1c0b7e-0000-0000-0000-000000000000";
+    private const string IndexesUri = McpResourceUris.SchemaPrefix + "welcome/indexes";
     private const string UnknownUri = "not-a-resource";
 
     [Fact]
@@ -140,5 +141,13 @@ public sealed class McpResourceSubscriptionRegistryTests
 
         Assert.True(updates.TryRead(out string? received));
         Assert.Equal(McpResourceUris.SavedQueries, received);
+    }
+
+    [Fact]
+    public void TableIndexesTemplate_IsKnownAndMatchesSchemaChanges()
+    {
+        Assert.True(McpResourceSubscriptionRegistry.IsKnown(IndexesUri));
+        Assert.True(McpResourceSubscriptionRegistry.Matches(McpResourceUris.Schema, IndexesUri));
+        Assert.False(McpResourceSubscriptionRegistry.Matches(McpResourceUris.History, IndexesUri));
     }
 }

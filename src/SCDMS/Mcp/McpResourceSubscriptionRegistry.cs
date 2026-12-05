@@ -70,12 +70,15 @@ public sealed class McpResourceSubscriptionRegistry
 
     /// <summary>
     /// True for any advertised resource: one of <see cref="StaticResources"/>, an instantiated
-    /// <c>scdms://table/{name}</c> template, or an instantiated <c>scdms://queries/saved/{id}</c> template.
+    /// <c>scdms://table/{name}</c> template, a <c>scdms://schema/{table}/indexes</c> template, or an
+    /// instantiated <c>scdms://queries/saved/{id}</c> template.
     /// </summary>
     public static bool IsKnown(string uri) =>
         StaticResources.Contains(uri, StringComparer.Ordinal) ||
         (uri.StartsWith(McpResourceUris.TablePrefix, StringComparison.Ordinal) &&
          uri.Length > McpResourceUris.TablePrefix.Length) ||
+        (uri.StartsWith(McpResourceUris.SchemaPrefix, StringComparison.Ordinal) &&
+         uri.Length > McpResourceUris.SchemaPrefix.Length) ||
         (uri.StartsWith(McpResourceUris.SavedQueryPrefix, StringComparison.Ordinal) &&
          uri.Length > McpResourceUris.SavedQueryPrefix.Length);
 
@@ -135,13 +138,15 @@ public sealed class McpResourceSubscriptionRegistry
 
     /// <summary>
     /// True when a change to <paramref name="changedUri"/> affects <paramref name="subscribedUri"/>.
-    /// A schema change also affects every subscribed <c>scdms://table/{name}</c>, and a saved-query change
-    /// also affects every subscribed <c>scdms://queries/saved/{id}</c> instance.
+    /// A schema change also affects every subscribed <c>scdms://table/{name}</c> and
+    /// <c>scdms://schema/{table}/indexes</c>, and a saved-query change also affects every subscribed
+    /// <c>scdms://queries/saved/{id}</c> instance.
     /// </summary>
     public static bool Matches(string changedUri, string subscribedUri) =>
         string.Equals(changedUri, subscribedUri, StringComparison.Ordinal) ||
         (string.Equals(changedUri, McpResourceUris.Schema, StringComparison.Ordinal) &&
-         subscribedUri.StartsWith(McpResourceUris.TablePrefix, StringComparison.Ordinal)) ||
+         (subscribedUri.StartsWith(McpResourceUris.TablePrefix, StringComparison.Ordinal) ||
+          subscribedUri.StartsWith(McpResourceUris.SchemaPrefix, StringComparison.Ordinal))) ||
         (string.Equals(changedUri, McpResourceUris.SavedQueries, StringComparison.Ordinal) &&
          subscribedUri.StartsWith(McpResourceUris.SavedQueryPrefix, StringComparison.Ordinal));
 

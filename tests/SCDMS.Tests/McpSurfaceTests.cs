@@ -26,6 +26,7 @@ public sealed class McpSurfaceTests
                 "scdms://queries/saved",
                 "scdms://queries/saved/{id}",
                 "scdms://schema",
+                "scdms://schema/{table}/indexes",
                 "scdms://table/{name}"
             ],
             uris);
@@ -67,6 +68,7 @@ public sealed class McpSurfaceTests
                 "describe_schema",
                 "execute_readonly_query",
                 "execute_write_query",
+                "export_result",
                 "get_active_database",
                 "list_connections",
                 "list_tables",
@@ -87,6 +89,6 @@ public sealed class McpSurfaceTests
             .Where(uri => uri.Contains('{', StringComparison.Ordinal))
             .OrderBy(uri => uri, StringComparer.Ordinal)];
 
-        Assert.Equal(["scdms://queries/saved/{id}", "scdms://table/{name}"], templates);
+        Assert.Equal(["scdms://queries/saved/{id}", "scdms://schema/{table}/indexes", "scdms://table/{name}"], templates);
     }
 }

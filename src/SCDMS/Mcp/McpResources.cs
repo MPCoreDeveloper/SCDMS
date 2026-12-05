@@ -89,15 +89,9 @@ public sealed class McpResources
         using IServiceScope scope = _services.CreateScope();
         ICatalogService catalog = scope.ServiceProvider.GetRequiredService<ICatalogService>();
         CatalogTableDetails? details = await catalog.InspectAsync(name).ConfigureAwait(false);
-        string json = details is null
-            ? JsonSerializer.Serialize(new { error = $"Table '{name}' was not found." }, JsonOptions)
-            : JsonSerializer.Serialize(details, JsonOptions);
-        return new TextResourceContents
-        {
-            Text = json,
-            MimeType = "application/json",
-            Uri = requestContext.Params.Uri
-        };
+        return TextResource(
+            details is null ? ErrorPayload($"Table '{name}' was not found.") : JsonSerializer.Serialize(details, JsonOptions),
+            requestContext);
     }
 
     private static async Task<(string? Target, QueryWorkspaceState Workspace)> LoadWorkspaceAsync(IServiceScope scope)
@@ -134,7 +128,7 @@ public sealed class McpResources
             : null;
 
         string json = saved is null
-            ? JsonSerializer.Serialize(new { error = $"Saved query '{id}' was not found for the active target." }, JsonOptions)
+            ? ErrorPayload($"Saved query '{id}' was not found for the active target.")
             : JsonSerializer.Serialize(new
             {
                 id = saved.Id,
@@ -145,12 +139,31 @@ public sealed class McpResources
                 lastUsedUtc = saved.LastUsedUtc
             }, JsonOptions);
 
-        return new TextResourceContents
-        {
-            Text = json,
-            MimeType = "application/json",
-            Uri = requestContext.Params.Uri
-        };
+        return TextResource(json, requestContext);
+    }
+
+    [McpServerResource(UriTemplate = McpResourceUris.TableIndexesTemplate, Name = "Table indexes", MimeType = "application/json")]
+    [Description("Indexes, unique constraints, triggers, DDL and the approximate flag for one table (e.g. scdms://schema/welcome/indexes).")]
+    public async Task<ResourceContents> TableIndexes(RequestContext<ReadResourceRequestParams> requestContext, string table)
+    {
+        using IServiceScope scope = _services.CreateScope();
+        ICatalogService catalog = scope.ServiceProvider.GetRequiredService<ICatalogService>();
+        CatalogTableDetails? details = await catalog.InspectAsync(table).ConfigureAwait(false);
+        string json = details is null
+            ? ErrorPayload($"Table '{table}' was not found.")
+            : JsonSerializer.Serialize(new
+            {
+                table = details.Name,
+                primaryKey = details.PrimaryKeyColumns,
+                rowId = details.RowIdColumn,
+                uniqueConstraints = details.UniqueConstraints,
+                indexes = details.Indexes,
+                triggers = details.Triggers,
+                ddl = details.Ddl,
+                ddlApproximate = details.DdlIsApproximate
+            }, JsonOptions);
+
+        return TextResource(json, requestContext);
     }
 
     [McpServerResource(UriTemplate = McpResourceUris.History, Name = "Query history", MimeType = "application/json")]
@@ -173,4 +186,15 @@ public sealed class McpResources
             .ToArray();
         return JsonSerializer.Serialize(new { count = items.Length, history = items }, JsonOptions);
     }
+
+    private static string ErrorPayload(string message) =>
+        JsonSerializer.Serialize(new { error = message }, JsonOptions);
+
+    private static ResourceContents TextResource(string json, RequestContext<ReadResourceRequestParams> requestContext) =>
+        new TextResourceContents
+        {
+            Text = json,
+            MimeType = "application/json",
+            Uri = requestContext.Params.Uri
+        };
 }
