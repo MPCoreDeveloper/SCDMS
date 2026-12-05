@@ -102,7 +102,7 @@
 
         <div class="studio-editor-area">
             <div class="studio-editor-toolbar">
-                <span class="studio-editor-toolbar__label">SQL</span>
+                <label for="scdb-sql-editor" class="studio-editor-toolbar__label">SQL</label>
                 <input id="studio-parameters" class="studio-parameters" type="text"
                        placeholder='Parameters JSON, e.g. {"@@id": 1}' aria-label="Parameters JSON"
                        autocomplete="off" spellcheck="false" />
@@ -117,7 +117,6 @@
 
             <form id="studio-execute-form" class="studio-editor-form">
                 <textarea id="scdb-sql-editor" class="scdb-editor-textarea studio-editor"
-                          aria-label="SQL"
                           spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off">SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;</textarea>
             </form>
 
