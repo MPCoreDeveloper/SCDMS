@@ -1,0 +1,51 @@
+using System.Reflection;
+using ModelContextProtocol.Server;
+using Scdms.Mcp;
+
+namespace Scdms.Tests;
+
+/// <summary>
+/// Guards the public MCP surface advertised to agents: the resource URIs (including the table template)
+/// and the prompt names. Renaming or removing one is a breaking change for connected clients.
+/// </summary>
+public sealed class McpSurfaceTests
+{
+    [Fact]
+    public void Resources_ExposeExpectedUris()
+    {
+        string[] uris = [.. typeof(McpResources)
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static)
+            .Select(method => method.GetCustomAttribute<McpServerResourceAttribute>()?.UriTemplate)
+            .OfType<string>()
+            .OrderBy(uri => uri, StringComparer.Ordinal)];
+
+        Assert.Equal(
+            ["scdms://connection", "scdms://history", "scdms://queries/saved", "scdms://schema", "scdms://table/{name}"],
+            uris);
+    }
+
+    [Fact]
+    public void Prompts_ExposeExpectedNames()
+    {
+        string[] names = [.. typeof(McpPrompts)
+            .GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .Select(method => method.GetCustomAttribute<McpServerPromptAttribute>()?.Name)
+            .OfType<string>()
+            .OrderBy(name => name, StringComparer.Ordinal)];
+
+        Assert.Equal(["diagnose_slow_query", "generate_entity"], names);
+    }
+
+    [Fact]
+    public void TableTemplate_IsAdvertisedAsAResourceTemplate()
+    {
+        McpServerResourceAttribute? template = typeof(McpResources)
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance)
+            .Select(method => method.GetCustomAttribute<McpServerResourceAttribute>())
+            .OfType<McpServerResourceAttribute>()
+            .SingleOrDefault(attribute => attribute.UriTemplate?.Contains('{', StringComparison.Ordinal) == true);
+
+        Assert.NotNull(template);
+        Assert.Contains("scdms://table/{name}", template!.UriTemplate, StringComparison.Ordinal);
+    }
+}

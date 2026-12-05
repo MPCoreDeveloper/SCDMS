@@ -45,9 +45,11 @@ engine limits are documented in [docs/data-preview.md](docs/data-preview.md).
 
 SCDMS includes a built-in MCP server so AI coding agents (Claude Code, Cursor, JetBrains AI, …) can
 inspect schemas, validate SQL and query databases through SCDMS instead of opening the database file
-again. Launch it with `scdms --mcp` (stdio) for IDE/CLI agents, or expose the optional HTTP endpoint
-with `SCDMS__Mcp__EnableHttp=true` (`/mcp`). It is **read-only by default** and needs **no SharpCoreDB
-engine changes**. See [docs/mcp.md](docs/mcp.md) and [samples/mcp/mcp.json](samples/mcp/mcp.json).
+again. It exposes **7 tools**, **5 resources** (live schema, saved queries, history) and **2 prompts**
+(query diagnostics, entity scaffolding). Launch it with `scdms --mcp` (stdio) for IDE/CLI agents, or
+expose the optional HTTP endpoint with `SCDMS__Mcp__EnableHttp=true` (`/mcp`). It is **read-only by
+default** and needs **no SharpCoreDB engine changes**. See [docs/mcp.md](docs/mcp.md) and
+[samples/mcp/mcp.json](samples/mcp/mcp.json).
 
 > **First launch:** SCDMS serves HTTPS with a locally generated, self-signed `localhost` certificate (there is no .NET SDK to piggyback on). Accept the one-time browser warning, or trust the certificate via your OS certificate store. See [docs/usage.md](docs/usage.md).
 

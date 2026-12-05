@@ -145,7 +145,9 @@ builder.Services.AddSingleton<IQueryExportService, QueryExportService>();
         // Built-in MCP server (tools). The HTTP endpoint is only mapped when SCDMS:Mcp:EnableHttp=true.
         builder.Services.AddMcpServer()
             .WithHttpTransport(options => options.SessionMode = HttpServerSessionMode.Stateless)
-            .WithTools<ScdmsMcpTools>();
+            .WithTools<ScdmsMcpTools>()
+            .WithResources<McpResources>()
+            .WithPrompts<McpPrompts>();
     }
 
     /// <summary>

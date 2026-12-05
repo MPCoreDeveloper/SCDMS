@@ -6,6 +6,10 @@ database **through SCDMS** — reusing its existing local `.scdb` and gRPC conne
 opening the database a second time and fighting over file locks. It is built on the official C#
 SDK (`ModelContextProtocol` 2.4.1) and needs **no SharpCoreDB engine changes**.
 
+The server exposes **tools** (actions), **resources** (read-only context such as the live schema, saved
+queries and recent history) and **prompts** (reusable templates for query diagnostics and code
+scaffolding).
+
 ## Transports
 
 | Transport | How | When |
@@ -58,6 +62,72 @@ CLI overrides for the stdio server:
 | `execute_readonly_query` | Runs SELECT/VALUES/EXPLAIN/PRAGMA and returns typed rows. |
 | `execute_write_query` | Runs INSERT/UPDATE/DELETE/DDL — read-only mode or Safe Mode confirm required. |
 
+## Resources
+
+Read-only, browsable context an agent can pull instead of calling tools. Every resource is
+credential-free JSON resolved from the live connection on each read (never cached, never secret).
+
+| Resource | URI | Contents |
+|---|---|---|
+| Active connection | `scdms://connection` | Active target, mode, storage mode, read-only and Safe-Mode flags. |
+| Database schema | `scdms://schema` | Every table with its columns (type, nullability, primary key, unique). |
+| Table schema | `scdms://table/{name}` *(template)* | Columns, keys, indexes, triggers and approximate DDL for one table. |
+| Saved queries | `scdms://queries/saved` | Saved queries visible for the active target (name + SQL, without bound values). |
+| Query history | `scdms://history` | The 25 most recent executions (SQL, success, target, timestamp). |
+
+The four static resources appear in `resources/list`; the `scdms://table/{name}` template appears in
+`resources/templates/list` and is instantiated per table name (e.g. `scdms://table/welcome`). A missing
+table returns a JSON `{ "error": … }` payload rather than failing the request.
+
+## Prompts
+
+Reusable prompt templates that steer the model to use the SCDMS tools correctly.
+
+| Prompt | Arguments | Purpose |
+|---|---|---|
+| `diagnose_slow_query` | `sql` *(optional)* | Read the schema, run `EXPLAIN`, then propose an optimised query and index. Defaults to the most recent `scdms://history` entry. |
+| `generate_entity` | `table` *(required)* | Map a live table schema to a compileable C# `record`, including SharpCoreDB→CLR type and nullability mapping. |
+
+## Using it from an agent
+
+Once connected (see below) most agents surface tools, resources and prompts automatically — you just
+ask in natural language ("describe the `welcome` table and give me a C# record"). You can also drive the
+server directly over JSON-RPC on stdin/stdout:
+
+```jsonc
+// 1. Discover what the server offers
+{"jsonrpc":"2.0","id":1,"method":"tools/list"}
+{"jsonrpc":"2.0","id":2,"method":"resources/list"}
+{"jsonrpc":"2.0","id":3,"method":"resources/templates/list"}
+{"jsonrpc":"2.0","id":4,"method":"prompts/list"}
+
+// 2. Pull read-only context
+{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"scdms://schema"}}
+{"jsonrpc":"2.0","id":6,"method":"resources/read","params":{"uri":"scdms://table/welcome"}}
+
+// 3. Validate, then run a read-only query
+{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"validate_sql","arguments":{"sql":"DELETE FROM welcome"}}}
+{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"execute_readonly_query","arguments":{"sql":"SELECT * FROM welcome LIMIT 5"}}}
+
+// 4. Expand a prompt template
+{"jsonrpc":"2.0","id":9,"method":"prompts/get","params":{"name":"generate_entity","arguments":{"table":"welcome"}}}
+```
+
+Typical agent workflows:
+
+- **Explore** — read `scdms://schema`, then `scdms://table/{name}` for detail before writing SQL.
+- **Validate before running** — `validate_sql` classifies a statement as destructive/read-only without
+  executing it; only then call `execute_readonly_query` (SELECT/VALUES/EXPLAIN/PRAGMA).
+- **Tune a query** — expand `diagnose_slow_query` (optionally seeded from `scdms://history`) and follow
+  its steps using `execute_readonly_query` (`EXPLAIN …`).
+- **Generate code** — expand `generate_entity` with a table name to get a ready C# `record`.
+- **Reuse work** — list `scdms://queries/saved` to pull an existing query by name before rewriting it.
+
+Writes go through `execute_write_query`, which is refused in read-only mode and requires
+`confirmDestructive=true` for destructive statements — resources and prompts never mutate data.
+
+The same surface is available over HTTP at `POST /mcp` when `SCDMS__Mcp__EnableHttp=true`.
+
 ## Client configuration
 
 Add SCDMS to your agent's `mcp.json` (see [`samples/mcp/mcp.json`](../samples/mcp/mcp.json)):
@@ -83,8 +153,6 @@ studio with `SCDMS__Mcp__EnableHttp=true`.
 
 ## Limitations / roadmap
 
-- **Resources & prompts** (saved queries, schema snapshots, diagnostic templates) are the next slice;
-  this release focuses on the core tools.
 - The HTTP `/mcp` endpoint uses its **own** MCP connection (seeded from config), not the browser
   session's ad-hoc connection. For shared single-handle access prefer stdio or server mode.
 - Richer `describe_schema` (foreign keys / checks) and `list_tables` (views) improve automatically

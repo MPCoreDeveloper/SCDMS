@@ -102,7 +102,9 @@ public static class ScdmsMcpServer
         builder.Services.AddSingleton<IConnectionSessionStore, InMemoryConnectionSessionStore>();
         builder.Services.AddMcpServer()
             .WithStdioServerTransport()
-            .WithTools<ScdmsMcpTools>();
+            .WithTools<ScdmsMcpTools>()
+            .WithResources<McpResources>()
+            .WithPrompts<McpPrompts>();
 
         IHost host = builder.Build();
         try
