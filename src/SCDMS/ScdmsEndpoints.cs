@@ -10,10 +10,31 @@ namespace Scdms;
 /// <summary>Registers the SCDMS minimal API endpoints and antiforgery middleware.</summary>
 internal static class ScdmsEndpoints
 {
+    private const string NoStore = "no-store";
+    private const string TransactionsPath = "/api/transactions";
+    private static readonly JsonSerializerOptions ExecutionJsonOptions = new(JsonSerializerDefaults.Web);
+
     public static void Map(WebApplication app)
     {
-        const string NoStore = "no-store";
-        const string TransactionsPath = "/api/transactions";
+        MapHealthAndCatalog(app);
+        MapDataPreview(app);
+        MapDataChanges(app);
+        MapAntiforgery(app);
+        MapExecutionStart(app);
+        MapExecutionRead(app);
+        MapExecutionEvents(app);
+        MapExecutionCancel(app);
+        MapExports(app);
+        MapConnections(app);
+        MapWorkspaceRead(app);
+        MapWorkspaceSave(app);
+        MapWorkspaceDelete(app);
+        MapTransactionsRead(app);
+        MapTransactionsWrite(app);
+    }
+
+    private static void MapHealthAndCatalog(WebApplication app)
+    {
 
         // Lightweight update-check endpoint consumed by the layout banner (CSP: connect-src 'self').
         app.MapGet("/api/update-check", async (IUpdateCheckService updateCheckService, CancellationToken cancellationToken) =>
@@ -60,6 +81,10 @@ internal static class ScdmsEndpoints
             return details is null ? Results.NotFound() : Results.Json(details);
         });
 
+    }
+
+    private static void MapDataPreview(WebApplication app)
+    {
         // Bounded, read-only table preview for the Studio Data activity. Table and sort identifiers are
         // validated against live metadata before they are quoted into SQL; this endpoint never mutates data.
         app.MapGet("/api/data/table", async (
@@ -102,6 +127,10 @@ internal static class ScdmsEndpoints
             }
         });
 
+    }
+
+    private static void MapDataChanges(WebApplication app)
+    {
         // Apply a staged insert/update/delete set atomically on the active local connection. The request
         // carries row identity and original values so a concurrent writer produces a conflict, not a
         // silent overwrite. Safe Mode requires ConfirmDestructive=true.
@@ -135,8 +164,10 @@ internal static class ScdmsEndpoints
         });
 
 
-        JsonSerializerOptions executionJsonOptions = new(JsonSerializerDefaults.Web);
+    }
 
+    private static void MapAntiforgery(WebApplication app)
+    {
         // Minimal API antiforgery validation for mutating execution endpoints. The browser sends the token
         // from the page meta tag in the RequestVerificationToken header.
         app.Use(async (context, next) =>
@@ -162,6 +193,10 @@ internal static class ScdmsEndpoints
             await next(context);
         });
 
+    }
+
+    private static void MapExecutionStart(WebApplication app)
+    {
         // Start an asynchronous execution against the browser session's active connection.
         app.MapPost("/api/executions", (
             StartExecutionRequest request,
@@ -208,6 +243,10 @@ internal static class ScdmsEndpoints
             }
         });
 
+    }
+
+    private static void MapExecutionRead(WebApplication app)
+    {
         app.MapGet("/api/executions/{id:guid}", (
             Guid id,
             HttpContext context,
@@ -223,6 +262,10 @@ internal static class ScdmsEndpoints
             return Results.Json(snapshot);
         });
 
+    }
+
+    private static void MapExecutionEvents(WebApplication app)
+    {
         app.MapGet("/api/executions/{id:guid}/events", async (
             Guid id,
             HttpContext context,
@@ -249,7 +292,7 @@ internal static class ScdmsEndpoints
                         break;
                     }
 
-                    string payload = JsonSerializer.Serialize(snapshot, executionJsonOptions);
+                    string payload = JsonSerializer.Serialize(snapshot, ExecutionJsonOptions);
                     await context.Response.WriteAsync($"event: snapshot\ndata: {payload}\n\n", context.RequestAborted)
                         .ConfigureAwait(false);
                     await context.Response.Body.FlushAsync(context.RequestAborted).ConfigureAwait(false);
@@ -268,6 +311,10 @@ internal static class ScdmsEndpoints
             }
         });
 
+    }
+
+    private static void MapExecutionCancel(WebApplication app)
+    {
         app.MapDelete("/api/executions/{id:guid}", (
             Guid id,
             HttpContext context,
@@ -283,106 +330,16 @@ internal static class ScdmsEndpoints
             return Results.Json(snapshot);
         });
 
-        static bool IsTerminalExecution(ExecutionLifecycle status) =>
-            status is ExecutionLifecycle.Succeeded or ExecutionLifecycle.Failed or ExecutionLifecycle.Cancelled;
+    }
 
-        app.MapGet("/api/exports/{executionId:guid}/{statementIndex:int}", async (
-            Guid executionId,
-            int statementIndex,
-            string? format,
-            HttpContext context) =>
-        {
-            if (!Enum.TryParse(format, ignoreCase: true, out ExportFormat exportFormat)
-                || !Enum.IsDefined(exportFormat))
-            {
-                return Results.BadRequest(new { error = "Use format=csv or format=json." });
-            }
+    private static void MapExports(WebApplication app)
+    {
+        app.MapGet("/api/exports/{executionId:guid}/{statementIndex:int}", HandleExportAsync);
 
-            IExecutionCoordinator coordinator = context.RequestServices.GetRequiredService<IExecutionCoordinator>();
-            IViewerConnectionService connectionService = context.RequestServices.GetRequiredService<IViewerConnectionService>();
-            IViewerTransactionService transactionService = context.RequestServices.GetRequiredService<IViewerTransactionService>();
-            IQueryExportService exportService = context.RequestServices.GetRequiredService<IQueryExportService>();
-            IOptions<ScdmsOptions> options = context.RequestServices.GetRequiredService<IOptions<ScdmsOptions>>();
+    }
 
-            ViewerSessionState? session = connectionService.GetCurrentSession();
-            if (session is null)
-            {
-                return Results.Conflict(new { error = "Connect to a database before exporting." });
-            }
-
-            ExecutionExportDescriptor? descriptor = coordinator.GetExport(executionId, context.Session.Id, statementIndex);
-            if (descriptor is null)
-            {
-                return Results.NotFound();
-            }
-
-            if (!string.Equals(descriptor.TargetKey, ConnectionTargetKey.Build(session), StringComparison.Ordinal))
-            {
-                return Results.Conflict(new { error = "Switch back to the execution's connection before exporting." });
-            }
-
-            if (transactionService.GetActiveTransaction() is not null)
-            {
-                return Results.Conflict(new { error = "Commit or roll back the transaction before exporting." });
-            }
-
-            string connectionString = descriptor.ConnectionMode == ViewerConnectionMode.Server
-                ? connectionService.BuildServerConnectionString(session)
-                : connectionService.BuildLocalConnectionString(session);
-
-            try
-            {
-                SpooledExport export = await exportService.CreateAsync(
-                    new ExportSource
-                    {
-                        Sql = descriptor.Sql,
-                        Parameters = descriptor.Parameters,
-                        ConnectionMode = descriptor.ConnectionMode,
-                        ConnectionString = connectionString,
-                        TimeoutSeconds = Math.Max(1, options.Value.QueryTimeoutSeconds)
-                    },
-                    exportFormat,
-                    context.RequestAborted).ConfigureAwait(false);
-
-                context.Response.Headers.CacheControl = NoStore;
-                context.Response.Headers["X-SCDMS-Export-Rows"] = export.Rows.ToString(CultureInfo.InvariantCulture);
-                context.Response.Headers["X-SCDMS-Export-Bytes"] = export.Bytes.ToString(CultureInfo.InvariantCulture);
-                return Results.Stream(
-                    async output =>
-                    {
-                        try
-                        {
-                            await using FileStream file = new(
-                                export.FilePath,
-                                FileMode.Open,
-                                FileAccess.Read,
-                                FileShare.Read,
-                                bufferSize: 64 * 1024,
-                                FileOptions.Asynchronous | FileOptions.SequentialScan);
-                            await file.CopyToAsync(output, context.RequestAborted).ConfigureAwait(false);
-                        }
-                        finally
-                        {
-                            exportService.Delete(export);
-                        }
-                    },
-                    export.ContentType,
-                    export.FileName);
-            }
-            catch (ExportLimitExceededException exception)
-            {
-                return Results.Json(new { error = exception.Message }, statusCode: StatusCodes.Status413PayloadTooLarge);
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception exception)
-            {
-                return Results.BadRequest(new { error = exception.Message });
-            }
-        });
-
+    private static void MapConnections(WebApplication app)
+    {
         app.MapGet("/api/connections", (IStudioConnectionService connectionService) =>
         {
             IReadOnlyList<ConnectionDescriptor> connections = connectionService.List();
@@ -443,6 +400,10 @@ internal static class ScdmsEndpoints
             return removed ? Results.NoContent() : Results.NotFound();
         });
 
+    }
+
+    private static void MapWorkspaceRead(WebApplication app)
+    {
         app.MapGet("/api/workspace", async (
             IViewerConnectionService connectionService,
             IQueryWorkspaceStore workspaceStore,
@@ -465,6 +426,10 @@ internal static class ScdmsEndpoints
             });
         });
 
+    }
+
+    private static void MapWorkspaceSave(WebApplication app)
+    {
         app.MapPost("/api/workspace/queries", async (
             SaveWorkspaceQueryRequest request,
             IViewerConnectionService connectionService,
@@ -527,6 +492,10 @@ internal static class ScdmsEndpoints
             return Results.Created($"/api/workspace/queries/{saved.Id}", saved);
         });
 
+    }
+
+    private static void MapWorkspaceDelete(WebApplication app)
+    {
         app.MapDelete("/api/workspace/queries/{id:guid}", async (
             Guid id,
             IViewerConnectionService connectionService,
@@ -550,6 +519,10 @@ internal static class ScdmsEndpoints
             return Results.NoContent();
         });
 
+    }
+
+    private static void MapTransactionsRead(WebApplication app)
+    {
         app.MapGet(TransactionsPath, (
             IViewerTransactionService transactionService,
             IStudioCapabilityService capabilityService) =>
@@ -566,6 +539,10 @@ internal static class ScdmsEndpoints
             });
         });
 
+    }
+
+    private static void MapTransactionsWrite(WebApplication app)
+    {
         app.MapPost(TransactionsPath, async (
             HttpContext context,
             IViewerTransactionService transactionService,
@@ -621,4 +598,145 @@ internal static class ScdmsEndpoints
             }
         });
     }
+
+    private sealed record ExportRequest(
+        ExecutionExportDescriptor Descriptor,
+        ViewerConnectionMode Mode,
+        string ConnectionString,
+        ExportFormat Format,
+        IQueryExportService ExportService,
+        int TimeoutSeconds);
+
+    private static async Task<IResult> HandleExportAsync(
+        Guid executionId,
+        int statementIndex,
+        string? format,
+        HttpContext context)
+    {
+        if (!Enum.TryParse(format, ignoreCase: true, out ExportFormat exportFormat)
+            || !Enum.IsDefined(exportFormat))
+        {
+            return Results.BadRequest(new { error = "Use format=csv or format=json." });
+        }
+
+        (ExportRequest? request, IResult? failure) = ResolveExportRequest(executionId, statementIndex, exportFormat, context);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        try
+        {
+            return await StreamExportAsync(request!, context).ConfigureAwait(false);
+        }
+        catch (ExportLimitExceededException exception)
+        {
+            return Results.Json(new { error = exception.Message }, statusCode: StatusCodes.Status413PayloadTooLarge);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            return Results.BadRequest(new { error = exception.Message });
+        }
+    }
+
+    private static (ExportRequest? Request, IResult? Failure) ResolveExportRequest(
+        Guid executionId,
+        int statementIndex,
+        ExportFormat exportFormat,
+        HttpContext context)
+    {
+        IExecutionCoordinator coordinator = context.RequestServices.GetRequiredService<IExecutionCoordinator>();
+        IViewerConnectionService connectionService = context.RequestServices.GetRequiredService<IViewerConnectionService>();
+        IViewerTransactionService transactionService = context.RequestServices.GetRequiredService<IViewerTransactionService>();
+        IQueryExportService exportService = context.RequestServices.GetRequiredService<IQueryExportService>();
+        IOptions<ScdmsOptions> options = context.RequestServices.GetRequiredService<IOptions<ScdmsOptions>>();
+
+        ViewerSessionState? session = connectionService.GetCurrentSession();
+        if (session is null)
+        {
+            return (null, Results.Conflict(new { error = "Connect to a database before exporting." }));
+        }
+
+        ExecutionExportDescriptor? descriptor = coordinator.GetExport(executionId, context.Session.Id, statementIndex);
+        if (descriptor is null)
+        {
+            return (null, Results.NotFound());
+        }
+
+        if (!string.Equals(descriptor.TargetKey, ConnectionTargetKey.Build(session), StringComparison.Ordinal))
+        {
+            return (null, Results.Conflict(new { error = "Switch back to the execution's connection before exporting." }));
+        }
+
+        if (transactionService.GetActiveTransaction() is not null)
+        {
+            return (null, Results.Conflict(new { error = "Commit or roll back the transaction before exporting." }));
+        }
+
+        string connectionString = descriptor.ConnectionMode == ViewerConnectionMode.Server
+            ? connectionService.BuildServerConnectionString(session)
+            : connectionService.BuildLocalConnectionString(session);
+        return (
+            new ExportRequest(
+                descriptor,
+                descriptor.ConnectionMode,
+                connectionString,
+                exportFormat,
+                exportService,
+                Math.Max(1, options.Value.QueryTimeoutSeconds)),
+            null);
+    }
+
+    private static async Task<IResult> StreamExportAsync(ExportRequest request, HttpContext context)
+    {
+        SpooledExport export = await request.ExportService.CreateAsync(
+            new ExportSource
+            {
+                Sql = request.Descriptor.Sql,
+                Parameters = request.Descriptor.Parameters,
+                ConnectionMode = request.Mode,
+                ConnectionString = request.ConnectionString,
+                TimeoutSeconds = request.TimeoutSeconds
+            },
+            request.Format,
+            context.RequestAborted).ConfigureAwait(false);
+
+        context.Response.Headers.CacheControl = NoStore;
+        context.Response.Headers["X-SCDMS-Export-Rows"] = export.Rows.ToString(CultureInfo.InvariantCulture);
+        context.Response.Headers["X-SCDMS-Export-Bytes"] = export.Bytes.ToString(CultureInfo.InvariantCulture);
+        return Results.Stream(
+            output => WriteExportStreamAsync(output, export, request.ExportService, context.RequestAborted),
+            export.ContentType,
+            export.FileName);
+    }
+
+    private static async Task WriteExportStreamAsync(
+        Stream output,
+        SpooledExport export,
+        IQueryExportService exportService,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using FileStream file = new(
+                export.FilePath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read,
+                bufferSize: 64 * 1024,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+            await file.CopyToAsync(output, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            exportService.Delete(export);
+        }
+    }
+
+    private static bool IsTerminalExecution(ExecutionLifecycle status) =>
+        status is ExecutionLifecycle.Succeeded or ExecutionLifecycle.Failed or ExecutionLifecycle.Cancelled;
 }
