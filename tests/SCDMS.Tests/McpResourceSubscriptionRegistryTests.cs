@@ -1,0 +1,71 @@
+using Scdms.Mcp;
+
+namespace Scdms.Tests;
+
+/// <summary>Guards the resource-subscription bookkeeping used for live MCP updates.</summary>
+public sealed class McpResourceSubscriptionRegistryTests
+{
+    private const string TablePrefix = McpResourceUris.TablePrefix;
+    private const string TableUri = TablePrefix + "welcome";
+    private const string UnknownUri = "not-a-resource";
+
+    [Fact]
+    public void Subscribe_KnownStaticResource_IsTracked()
+    {
+        McpResourceSubscriptionRegistry registry = new();
+
+        Assert.True(registry.Subscribe(McpResourceUris.Schema));
+        Assert.True(registry.IsSubscribed(McpResourceUris.Schema));
+        Assert.False(registry.IsSubscribed(McpResourceUris.History));
+    }
+
+    [Fact]
+    public void Subscribe_InstantiatedTableTemplate_IsTracked()
+    {
+        McpResourceSubscriptionRegistry registry = new();
+
+        Assert.True(registry.Subscribe(TableUri));
+        Assert.True(registry.IsSubscribed(TableUri));
+    }
+
+    [Fact]
+    public void Subscribe_UnknownUri_IsRejectedAndNotTracked()
+    {
+        McpResourceSubscriptionRegistry registry = new();
+
+        Assert.False(registry.Subscribe(UnknownUri));
+        Assert.False(registry.Subscribe(TablePrefix));
+        Assert.Empty(registry.Snapshot());
+    }
+
+    [Fact]
+    public void Unsubscribe_RemovesTrackedSubscription()
+    {
+        McpResourceSubscriptionRegistry registry = new();
+        registry.Subscribe(McpResourceUris.History);
+
+        registry.Unsubscribe(McpResourceUris.History);
+
+        Assert.False(registry.IsSubscribed(McpResourceUris.History));
+        Assert.Empty(registry.Snapshot());
+    }
+
+    [Fact]
+    public void Subscribe_IsIdempotent_AndSnapshotIsDistinct()
+    {
+        McpResourceSubscriptionRegistry registry = new();
+        registry.Subscribe(McpResourceUris.Schema);
+        registry.Subscribe(McpResourceUris.Schema);
+
+        Assert.Equal([McpResourceUris.Schema], registry.Snapshot());
+    }
+
+    [Fact]
+    public void IsKnown_RecognisesStaticResourcesAndTableTemplates()
+    {
+        Assert.True(McpResourceSubscriptionRegistry.IsKnown(McpResourceUris.Connection));
+        Assert.True(McpResourceSubscriptionRegistry.IsKnown(TableUri));
+        Assert.False(McpResourceSubscriptionRegistry.IsKnown(TablePrefix));
+        Assert.False(McpResourceSubscriptionRegistry.IsKnown(UnknownUri));
+    }
+}

@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Scdms.Mcp;
 using SharpCoreDB;
 
 namespace Scdms.Services;
@@ -34,6 +35,7 @@ public static class ScdmsCoreServices
         services.AddScoped<IStudioConnectionService, StudioConnectionService>();
         services.AddSingleton<IExecutionCoordinator, ExecutionCoordinator>();
         services.AddSingleton<IQueryExportService, QueryExportService>();
+        services.AddSingleton<McpResourceSubscriptionRegistry>();
         return services;
     }
 }

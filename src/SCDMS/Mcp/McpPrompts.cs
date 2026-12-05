@@ -44,4 +44,63 @@ public sealed class McpPrompts
             Return only compilable C# code.
             """;
     }
+
+    [McpServerPrompt(Name = "explain_query"), Description("Guides the assistant to explain what a SQL statement does in plain language.")]
+    public static string ExplainQuery(
+        [Description("The SQL to explain; leave empty to use the most recent entry of scdms://history.")] string? sql = null)
+    {
+        string target = string.IsNullOrWhiteSpace(sql)
+            ? "the most recent query from the `scdms://history` resource"
+            : sql.Trim();
+        return $"""
+            Explain the following SharpCoreDB SQL in plain language for a developer:
+            {target}
+
+            1. Read `scdms://schema` (or call `describe_schema`) for the tables involved.
+            2. Describe the result shape, joins, filters and ordering in a short paragraph.
+            3. Call out any full-scan or unintended side-effect risks.
+            Do not execute write statements; if you must run it, use `execute_readonly_query`.
+            """;
+    }
+
+    [McpServerPrompt(Name = "review_query_safety"), Description("Guides the assistant to classify a statement's risk and propose a safer rewrite.")]
+    public static string ReviewQuerySafety(
+        [Description("The SQL to review; leave empty to review the most recent entry of scdms://history.")] string? sql = null)
+    {
+        string target = string.IsNullOrWhiteSpace(sql)
+            ? "the most recent query from the `scdms://history` resource"
+            : sql.Trim();
+        return $"""
+            Review the safety of this SharpCoreDB statement:
+            {target}
+
+            1. Call `validate_sql` and report whether it is read-only or destructive (and why).
+            2. For UPDATE/DELETE without WHERE, DROP/TRUNCATE/ALTER, explain the blast radius.
+            3. Propose a safer equivalent (bounded WHERE, SELECT preview first, transaction/backup step).
+            Never run the destructive statement; the review is advisory only.
+            """;
+    }
+
+    [McpServerPrompt(Name = "explore_database"), Description("Guides the assistant to give a guided tour of the active database schema.")]
+    public static string ExploreDatabase() => // NOSONAR(S3400): MCP prompt methods must remain methods to carry [McpServerPrompt]
+        """
+        Give me a guided tour of the active SCDMS database.
+
+        1. Read `scdms://schema` (or call `list_tables`) to list the tables.
+        2. For each of the first 10 tables, read `scdms://table/{name}` and summarise its purpose,
+           primary key and notable columns in one line.
+        3. Highlight likely relationships (matching column names/types) and any keyless tables.
+        Keep it concise and suggest which table to inspect next.
+        """;
+
+    [McpServerPrompt(Name = "draft_migration"), Description("Guides the assistant to draft an ALTER/migration script for a table.")]
+    public static string DraftMigration([Description("The table to migrate.")] string table) =>
+        $"""
+        Draft a migration for the SharpCoreDB table '{table}'.
+
+        1. Call `describe_schema` for '{table}' (or read `scdms://table/{table}`) and capture the current DDL.
+        2. Ask for the intended change if it is not obvious; do not guess destructively.
+        3. Produce an explicit, reviewable SQL script (ALTER/CREATE) with a rollback note.
+        4. Call `validate_sql` on the script to show the destructive/read-only classification before running it.
+        """;
 }

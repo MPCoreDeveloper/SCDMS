@@ -23,7 +23,7 @@ public sealed class McpResources
 
     public McpResources(IServiceProvider services) => _services = services;
 
-    [McpServerResource(UriTemplate = "scdms://connection", Name = "Active connection", MimeType = "application/json")]
+    [McpServerResource(UriTemplate = McpResourceUris.Connection, Name = "Active connection", MimeType = "application/json")]
     [Description("The active MCP database target, mode and read-only/safe-mode flags (no credentials).")]
     public string Connection()
     {
@@ -47,7 +47,7 @@ public sealed class McpResources
         }, JsonOptions);
     }
 
-    [McpServerResource(UriTemplate = "scdms://schema", Name = "Database schema", MimeType = "application/json")]
+    [McpServerResource(UriTemplate = McpResourceUris.Schema, Name = "Database schema", MimeType = "application/json")]
     [Description("A JSON snapshot of all tables and their columns in the active database.")]
     public async Task<string> Schema()
     {
@@ -82,7 +82,7 @@ public sealed class McpResources
         return JsonSerializer.Serialize(new { tableCount = snapshot.Count, tables = snapshot }, JsonOptions);
     }
 
-    [McpServerResource(UriTemplate = "scdms://table/{name}", Name = "Table schema", MimeType = "application/json")]
+    [McpServerResource(UriTemplate = McpResourceUris.TableTemplate, Name = "Table schema", MimeType = "application/json")]
     [Description("Columns, keys, indexes, triggers and approximate DDL for one table (e.g. scdms://table/welcome).")]
     public async Task<ResourceContents> TableSchema(RequestContext<ReadResourceRequestParams> requestContext, string name)
     {
@@ -110,7 +110,7 @@ public sealed class McpResources
         return (target, workspace);
     }
 
-    [McpServerResource(UriTemplate = "scdms://queries/saved", Name = "Saved queries", MimeType = "application/json")]
+    [McpServerResource(UriTemplate = McpResourceUris.SavedQueries, Name = "Saved queries", MimeType = "application/json")]
     [Description("Saved queries visible for the active MCP target (name and SQL, without bound parameter values).")]
     public async Task<string> SavedQueries()
     {
@@ -123,7 +123,7 @@ public sealed class McpResources
         return JsonSerializer.Serialize(new { count = items.Length, savedQueries = items }, JsonOptions);
     }
 
-    [McpServerResource(UriTemplate = "scdms://history", Name = "Query history", MimeType = "application/json")]
+    [McpServerResource(UriTemplate = McpResourceUris.History, Name = "Query history", MimeType = "application/json")]
     [Description("The 25 most recent query executions (SQL, status, target and duration; no bound parameter values).")]
     public async Task<string> History()
     {
