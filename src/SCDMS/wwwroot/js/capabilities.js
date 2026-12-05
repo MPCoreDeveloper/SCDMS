@@ -127,7 +127,7 @@
 
     toggle.addEventListener('click', () => {
         dialog.showModal();
-        load();
+        void load();
     });
     closeButton.addEventListener('click', close);
     doneButton.addEventListener('click', close);

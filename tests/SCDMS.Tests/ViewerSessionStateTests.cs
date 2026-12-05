@@ -14,7 +14,7 @@ public sealed class ViewerSessionStateTests
             ServerHost = "db.example.com",
             ServerPort = 5001,
             ServerDatabase = "catalog",
-            Password = "do-not-display"
+            Password = "do-not-display" // NOSONAR(S2068): test-only fixture value
         };
 
         Assert.Equal("db.example.com:5001/catalog", session.DisplayTarget);
@@ -37,7 +37,7 @@ public sealed class ViewerSessionStateTests
         {
             Name = "server",
             ConnectionMode = ViewerConnectionMode.Server,
-            Password = "secret"
+            Password = "secret" // NOSONAR(S2068): test-only fixture value
         }.ServerPreferHttp3);
     }
 
@@ -49,7 +49,7 @@ public sealed class ViewerSessionStateTests
             Name = "local",
             ConnectionMode = ViewerConnectionMode.Local,
             LocalDatabasePath = @"C:\data\catalog",
-            Password = "secret"
+            Password = "secret" // NOSONAR(S2068): test-only fixture value
         };
 
         Assert.Equal(@"C:\data\catalog", session.DisplayTarget);
@@ -63,7 +63,7 @@ public sealed class ViewerSessionStateTests
             Name = "local",
             ConnectionMode = ViewerConnectionMode.Local,
             LocalDatabasePath = null,
-            Password = "secret"
+            Password = "secret" // NOSONAR(S2068): test-only fixture value
         };
 
         Assert.Equal(string.Empty, session.DisplayTarget);

@@ -197,7 +197,7 @@ public sealed class ConnectionRegistryTests
     [Fact]
     public void ConnectionDescriptor_DoesNotSerializePassword()
     {
-        ViewerSessionState session = CreateSession("local", @"C:\data\demo.db") with { Password = "super-secret" };
+        ViewerSessionState session = CreateSession("local", @"C:\data\demo.db") with { Password = "super-secret" }; // NOSONAR(S2068): test-only fixture value
         CapabilityContractBuilder builder = new();
         ConnectionDescriptor descriptor = new()
         {
@@ -235,7 +235,7 @@ public sealed class ConnectionRegistryTests
         Name = name,
         ConnectionMode = ViewerConnectionMode.Local,
         LocalDatabasePath = path,
-        Password = "secret"
+        Password = "secret" // NOSONAR(S2068): test-only fixture value
     };
 
     private sealed class RecordingSession : ISession
