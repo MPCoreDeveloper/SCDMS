@@ -2,8 +2,8 @@
 
 > Status: voorgesteld plan op basis van repository- en documentatieonderzoek  
 > Datum: 3 december 2026  
-> Scope: **.NET 11 / C# 15 en SharpCoreDB 2.3.2 voor de lokale engine/provider en netwerkclient**; de Aspire-hostintegratie blijft op 2.1.4 (2.2.0+ vereist Aspire.Hosting 17.0.0). De serverimage is 2.3.2 en servermode is daartegen geverifieerd; servertransacties en server-editing blijven gated tot de server statements in de sessietransactie opneemt. Runtimefuncties via expliciete capability detection.
-> Uitvoering: .NET 11 / SharpCoreDB 2.3.2 (lokaal, client en serverimage; Aspire-hostintegratie 2.1.4) / Aspire 13.6.5; xUnit-v3, Stryker (85,82%, break 85%), Chromium/Firefox/WebKit-E2E, capabilitycontract, performancebaseline, de async Studio-shell (`/studio`), parity voor querytabs/saved queries/history/virtualized grid, multi-connection registry, volledige gespoolde CSV/JSON-exports, Safe Mode, keyboard-first command palette, een live Object Explorer/Open Anything en een Data-activiteit met staged cel-/rijbewerking zijn groen. De lokale providertransactiecanary draait weer; servertransacties en server-editing blijven gated tot de server statements in de sessietransactie opneemt. De schema/DDL-werkstroom wacht nog op FK/CHECK-metadata.
+> Scope: **.NET 11 / C# 15 en SharpCoreDB 2.3.4 voor de lokale engine/provider en netwerkclient**; de Aspire-hostintegratie blijft op 2.1.4 (2.2.0+ vereist Aspire.Hosting 17.0.0). De serverimage is 2.3.4 en servermode is daartegen geverifieerd; servertransacties en server-editing werken (SharpCoreDB 2.3.3). Runtimefuncties via expliciete capability detection.
+> Uitvoering: .NET 11 / SharpCoreDB 2.3.4 (lokaal, client en serverimage; Aspire-hostintegratie 2.1.4) / Aspire 13.6.5; xUnit-v3, Stryker (85,82%, break 85%), Chromium/Firefox/WebKit-E2E, capabilitycontract, performancebaseline, de async Studio-shell (`/studio`), parity voor querytabs/saved queries/history/virtualized grid, multi-connection registry, volledige gespoolde CSV/JSON-exports, Safe Mode, keyboard-first command palette, een live Object Explorer/Open Anything en een Data-activiteit met staged cel-/rijbewerking zijn groen. De lokale providertransactiecanary draait weer; servertransacties en server-editing werken (SharpCoreDB 2.3.3). De schema/DDL-werkstroom wacht nog op FK/CHECK-metadata.
 
 ## 1. Besluit in één alinea
 
@@ -41,7 +41,7 @@ Maak van SCDMS **de snelle, veilige en visueel rustige SharpCoreDB-werkplek voor
 ### Verplichte platformbaseline
 
 - Alle SCDMS-projecten — app, Aspire Hosting, AppHost, tools en nieuwe tests — targeten **`net11.0` met C# 15**.
-- De lokale core/provider en netwerkclient gebruiken de **2.3.2-release**, die de metadata-, transactie-, paging- en sortfixes uit issue #546 en de serverfixes uit #550 bevat; de serverimage is eveneens 2.3.2. De Aspire-hostintegratie blijft op **2.1.4** (2.2.0+ vereist Aspire.Hosting 17.0.0). Servermode is geverifieerd; servertransacties en server-editing blijven gated, en de capabilitycontracten maken dat verschil expliciet. Geen mixed .NET 10-/SharpCoreDB 2.0-configuraties.
+- De lokale core/provider en netwerkclient gebruiken de **2.3.4-release**, die de metadata-, transactie-, paging- en sortfixes uit issue #546 en de serverfixes uit #550/2.3.3 bevat; de serverimage is eveneens 2.3.4. De Aspire-hostintegratie blijft op **2.1.4** (2.2.0+ vereist Aspire.Hosting 17.0.0). Servermode is geverifieerd; servertransacties en server-editing werken en de capabilitycontracten documenteren de semantiek. Geen mixed .NET 10-/SharpCoreDB 2.0-configuraties.
 - `global.json`, CI, Docker-images, installateurs, containers en release-artefacten gebruiken .NET 11. De migratie van de oude `net10.0`- en 2.0.0.3-pins is uitgevoerd.
 - Runtimecapabilities blijven nodig voor local/server, storage mode, read-only en optionele extensies, ook als iedereen dezelfde platformversie gebruikt.
 
@@ -133,7 +133,7 @@ Azure Data Studio is op 28 februari 2026 beëindigd en is geen strategisch voorb
 
 ## 7. SharpCoreDB eenvoudig en eerlijk ontsluiten
 
-De UI mag nooit doen alsof elke verbinding alles ondersteunt. De doelarchitectuur gebruikt **SharpCoreDB 2.3.2 op .NET 11** voor de lokale engine/provider, netwerkclient en serverimage; alleen de Aspire-hostintegratie blijft op 2.1.4. Servermode is geverifieerd; servertransacties en server-editing zijn gated. Studio-adapters voegen daar de 2.x-pakketten voor Analytics, VectorSearch, Graph, Search en HybridSearch aan toe. Single-file SQL kent beperkingen voor onder meer joins, aggregaties en subqueries. Introduceer daarom per verbinding een **Capability Contract** met engineversie, local/server, storage mode, read-only, extensies en ondersteunde SQL/API-functies. Detectie gaat op echte contracts/capabilities, niet alleen op een versienummer.
+De UI mag nooit doen alsof elke verbinding alles ondersteunt. De doelarchitectuur gebruikt **SharpCoreDB 2.3.4 op .NET 11** voor de lokale engine/provider, netwerkclient en serverimage; alleen de Aspire-hostintegratie blijft op 2.1.4. Servermode is geverifieerd, inclusief servertransacties en server-editing. Studio-adapters voegen daar de 2.x-pakketten voor Analytics, VectorSearch, Graph, Search en HybridSearch aan toe. Single-file SQL kent beperkingen voor onder meer joins, aggregaties en subqueries. Introduceer daarom per verbinding een **Capability Contract** met engineversie, local/server, storage mode, read-only, extensies en ondersteunde SQL/API-functies. Detectie gaat op echte contracts/capabilities, niet alleen op een versienummer.
 
 | Werkplek | Gebruikerservaring | Benodigd werk en harde voorwaarde |
 |---|---|---|
@@ -144,7 +144,7 @@ De UI mag nooit doen alsof elke verbinding alles ondersteunt. De doelarchitectuu
 | **GraphRAG/Hybrid Search** | Keyword/vector/graph-bronnen combineren, gewichten/topK en ranking/bronnen inspecteren | Bouw na Vector en Graph. Toon reproduceerbare query/config en retrievaltrace; geen zwarte doos. |
 | **FTS/BM25/Hybrid Search** | Full-text en BM25-indexen, rank fusion, gewichten en zoekresultaten met score-uitleg in één Search-werkplek | Gebruik kern-FTS plus 2.1-pakketten `SharpCoreDB.Search` en `SharpCoreDB.HybridSearch`; bouw adapters en bevestig metadata en remote uitvoering. |
 | **Query Plan** | Operatorboom/grafiek, index, kosten, estimated/actual rows, bottlenecks en planvergelijking | Interne plannen bestaan, maar SCDMS heeft een stabiel serialiseerbaar local+gRPC-contract nodig. Runtimeprofilering vereist latere instrumentatie. |
-| **Schema/ER** | Typed table designer, PK/FK/UNIQUE/DEFAULT, indexen, columnar-keuze en SQL-preview | PK/UNIQUE/DEFAULT en row identity zijn beschikbaar in 2.3.2; FK/CHECK-metadata en volledige round-trip-DDL blijven de volgende engine-uitbreiding. |
+| **Schema/ER** | Typed table designer, PK/FK/UNIQUE/DEFAULT, indexen, columnar-keuze en SQL-preview | PK/UNIQUE/DEFAULT en row identity zijn beschikbaar in 2.3.4; FK/CHECK-metadata en volledige round-trip-DDL blijven de volgende engine-uitbreiding. |
 | **Operate** | Health, latency, opslag, querycache, vacuum/flush, encryptie en backup/restore | Health/Prometheus en lifecycle APIs bestaan deels. Active queries, lock waits, audit en algemene remote backup vereisen echte server-endpoints. |
 | **Security** | RBAC/RLS, TLS, password/key rotation en rechten | Gebruik ondersteunde management-API's. Key-/policyacties vereisen herauthenticatie, preview en herstelpad. |
 
@@ -154,7 +154,7 @@ De UI mag nooit doen alsof elke verbinding alles ondersteunt. De doelarchitectuu
 
 ### Behoud en verbeter incrementeel
 
-- Standaardiseer eerst de volledige oplossing op **.NET 11 (`net11.0`), C# 15 en SharpCoreDB 2.3.2 lokaal/client/serverimage (Aspire-host 2.1.4)**, inclusief `global.json`, CI, Docker en Aspire.
+- Standaardiseer eerst de volledige oplossing op **.NET 11 (`net11.0`), C# 15 en SharpCoreDB 2.3.4 lokaal/client/serverimage (Aspire-host 2.1.4)**, inclusief `global.json`, CI, Docker en Aspire.
 - Behoud **ASP.NET Core/Razor Pages als host**, bestaande installatie, SafeWebCore, Docker en Aspire.
 - Voeg een kleine **TypeScript-build en componenten-eilanden** toe voor explorer, editor, grid en studios. Geen big-bang SPA en geen verplichte React/Blazor-migratie.
 - Kies via een ADR/spike tussen **CodeMirror 6** (voorkeur: licht en uitbreidbaar) en Monaco (zwaarder, VS Code-achtig), inclusief CSP/workers, bundlegrootte en SharpCoreDB-completion.
@@ -204,15 +204,15 @@ De doorlooptijden zijn indicatief voor twee ervaren ontwikkelaars met deelijds U
 
 ### Fase 0 — Fundament en validatie (1–2 weken, P0)
 
-- **(Afgerond)** Migreer alle projecten en releasekanalen naar **.NET 11 / C# 15 en SharpCoreDB 2.3.2 lokaal/client/serverimage (Aspire-host 2.1.4)** en verwijder mixed .NET 10-/2.0-afhankelijkheden.
+- **(Afgerond)** Migreer alle projecten en releasekanalen naar **.NET 11 / C# 15 en SharpCoreDB 2.3.4 lokaal/client/serverimage (Aspire-host 2.1.4)** en verwijder mixed .NET 10-/2.0-afhankelijkheden.
 - **(Afgerond)** Werk `global.json`, `TargetFramework`, `LangVersion`, centrale pakketversies, CI, Dockerfiles, Aspire en installatie-/releaseflows in dezelfde wijziging bij.
 - **(Deels afgerond)** Voeg unit-, integratie- en browsertests toe en maak die verplicht in CI. xUnit v3, Stryker en de kernflow in Chromium/Firefox/WebKit bestaan; bredere flowdekking resteert.
 - **(Deels afgerond)** Meet huidige starttijd, paginagewicht, queryoverhead, metadata en geheugen als baseline. Gemeten: cold start 1.719,0 ms (1,1–1,7 s run-to-run), klassieke homepage p50/p95 498,8/592,0 ms (45.401 bytes), Studio p50/p95 240,1/255,3 ms (13.595 bytes), capabilities 15,1 ms en 110,1 MB working set. Directe query- en metadata-overhead volgen bij de volgende execution-uitbreiding.
 - Maak klikbare wireframes van Home, Query, Table, Vector Search en Operate; test de vijf kerntaken met 3–5 doelgebruikers.
 - **(Deels afgerond)** Schrijf ADR's voor frontend-aanpak, editor/grid, execution streaming en capabilitycontract. ADR 0001, 0003, 0004 en 0005 zijn accepted; de editor/grid-spike in ADR 0002 resteert.
-- **(Deels afgerond)** Verifieer **SharpCoreDB 2.3.2 local en 2.3.2 gRPC**: exacte metadata, cancellation, typed readers, planexport, analytics, BM25/hybrid search, vector/graph-aanroepen en servermanagement. Servermode is tegen de 2.3.2-image geverifieerd (`Connect`, queries, parameters, metadata en preview via `tools/ServerProbe`); servertransacties, analytics en servermanagement blijven open.
+- **(Deels afgerond)** Verifieer **SharpCoreDB 2.3.4 local en 2.3.4 gRPC**: exacte metadata, cancellation, typed readers, planexport, analytics, BM25/hybrid search, vector/graph-aanroepen en servermanagement. Servermode is tegen de 2.3.4-image geverifieerd (`Connect`, queries, parameters, metadata en preview via `tools/ServerProbe`); servertransacties, analytics en servermanagement blijven open.
 
-**Klaar als:** alle builds en containers uitsluitend .NET 11 gebruiken, de lokale engine op 2.3.2 en de netwerkclient/container op een expliciet gedocumenteerde versie staan, CI groen is op Windows/Linux/macOS, kritieke flows automatisch te testen zijn, architectuurkeuzes vastliggen en geen onbekende P0-engineaannames meer bestaan.
+**Klaar als:** alle builds en containers uitsluitend .NET 11 gebruiken, de lokale engine op 2.3.4 en de netwerkclient/container op een expliciet gedocumenteerde versie staan, CI groen is op Windows/Linux/macOS, kritieke flows automatisch te testen zijn, architectuurkeuzes vastliggen en geen onbekende P0-engineaannames meer bestaan.
 
 ### Fase 1 — Nieuwe shell en dagelijkse navigatie (2–3 weken, P0)
 
@@ -231,7 +231,7 @@ De doorlooptijden zijn indicatief voor twee ervaren ontwikkelaars met deelijds U
 - **(Afgerond)** Asynchrone executions, meerdere typed resultsets, SSE-progress, polling fallback, cancel-API, duidelijke statementfouten en lokale transacties bestaan. Selectie-executie en fijnmazigere transactionele UI resteren.
 - Virtualized grid met paging, filters, kolombeheer, typed viewers, kopieeracties en volledige CSV/JSON-export.
 - Queryhistorie met volledige SQL op aanvraag, duration, target, status en opnieuw openen; gevoelige parameterwaarden standaard uitsluiten.
-- **(Deels afgerond)** Transactions hebben één duidelijke status en gedrag per verbinding; lokale commit/rollback is weer beschikbaar. Servertransacties wachten op een server die statements in de sessietransactie opneemt; 2.3.2 doet dat nog niet.
+- **(Deels afgerond)** Transactions hebben één duidelijke status en gedrag per verbinding; lokale commit/rollback is weer beschikbaar. Servertransacties wachten op een server die statements in de sessietransactie opneemt; 2.3.4 doet dat nog niet.
 
 **Klaar als:** een batch van tien statements alle resultaten toont, 100.000 rijen vlot gevirtualiseerd worden, export niet afhangt van het DOM en langdurige query's veilig te annuleren zijn voor zover de engine dat ondersteunt.
 
@@ -288,7 +288,7 @@ Definieer één referentieworkstation en meet cold/warm; databaseduur en UI-over
 
 - **Unit:** statement-/parameterlogica, typed serialisatie, capabilityregels, identifierquoting, builders, exports en changesets.
 - **Mutatie:** Stryker.NET op de xUnit-v3-suite; de break-threshold is 85%, met 85,82% als actuele baseline over de uitgebreide parser-/contractscope. Breid de mutate-scope per fase uit.
-- **Contract:** local (2.3.2) en gRPC (2.3.2-serverimage) op .NET 11 leveren dezelfde execution-, error- en capabilitysemantiek voor zover de actieve versie die ondersteunt; het capabilitycontract documenteert het verschil. Servermode is geverifieerd; servertransacties en server-editing blijven gated tot de server statements in de sessietransactie opneemt; een .NET 10-/2.0-compatibiliteitsmatrix is expliciet uitgesloten.
+- **Contract:** local (2.3.4) en gRPC (2.3.4-serverimage) op .NET 11 leveren dezelfde execution-, error- en capabilitysemantiek voor zover de actieve versie die ondersteunt; het capabilitycontract documenteert het verschil. Servermode is geverifieerd; servertransacties en server-editing werken (SharpCoreDB 2.3.3); een .NET 10-/2.0-compatibiliteitsmatrix is expliciet uitgesloten.
 - **Integratie:** directory, single-file en gRPC; read-only, transacties, timeouts, cancellation, meerdere verbindingen en schema-invalidatie.
 - **Browser/E2E:** Playwright op Chromium, Firefox en WebKit voor connect → query → results → export, editing, imports en elke studio.
 - **Performance:** grote catalogus, 100 KB SQL, brede tabellen, lange resultaten, trage gRPC, grote import en langdurige query. Publiceer voor/na-cijfers.
@@ -314,7 +314,7 @@ Analytics en Vector Search vormen de eerste publieke differentiator; Graph volgt
 
 ### Eerste twaalf uitvoerbare issues
 
-1. **(Platformmigratie afgerond)** Solution-wide migratie naar .NET 11 / C# 15 en SharpCoreDB 2.3.2 lokaal/client/serverimage (Aspire-host 2.1.4), met xUnit-v3-tests, Stryker.NET (85,82%, break 85%) en Chromium/Firefox/WebKit-E2E in CI; bredere flowdekking resteert.
+1. **(Platformmigratie afgerond)** Solution-wide migratie naar .NET 11 / C# 15 en SharpCoreDB 2.3.4 lokaal/client/serverimage (Aspire-host 2.1.4), met xUnit-v3-tests, Stryker.NET (85,82%, break 85%) en Chromium/Firefox/WebKit-E2E in CI; bredere flowdekking resteert.
 2. Baseline performance- en UX-meting met referentiedatasets.
 3. **(Afgerond)** ADR frontend/editor/grid/streaming en keyboard-first Studio-prototype; ADR-0002 kiest voor Release A bewust de CSP-veilige eigen editor/grid en documenteert de dependency-triggers.
 4. Capabilitycontract met local/gRPC-spikes en bewijs van beperkingen.
@@ -329,7 +329,7 @@ Analytics en Vector Search vormen de eerste publieke differentiator; Graph volgt
 
 ## 13. Expliciete afhankelijkheden en risico's
 
-- **Release-train alignment:** de lokale engine/provider, netwerkclient en serverimage staan op 2.3.2; alleen de Aspire-hostintegratie blijft op 2.1.4. Servermode is tegen de 2.3.2-image geverifieerd; servertransacties en server-editing zijn gated tot de server statements in de sessietransactie opneemt. Bump geen enkel onderdeel zonder contract-, container- en publicatietests en zonder de capabilityredenen bij te werken.
+- **Release-train alignment:** de lokale engine/provider, netwerkclient en serverimage staan op 2.3.4; alleen de Aspire-hostintegratie blijft op 2.1.4. Servermode is tegen de 2.3.4-image geverifieerd; servertransacties en server-editing werken. Bump geen enkel onderdeel zonder contract-, container- en publicatietests en zonder de capabilityredenen bij te werken.
 - **Engine parity:** een lokale API is niet automatisch via gRPC beschikbaar. Los dit in client/servercontracts op, niet met een lokale omweg in productie.
 - **Metadata:** PK/UNIQUE/DEFAULT en row identity zijn beschikbaar; FK/CHECK-metadata en volledige round-trip-DDL blijven een blokkade voor de table designer en schema compare.
 - **Scope:** alle optionele pakketten tegelijk maken de UI onoverzichtelijk en de roadmap onuitvoerbaar. Studios gaan één voor één naar productie.

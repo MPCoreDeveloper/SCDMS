@@ -343,6 +343,10 @@ public sealed class ExecutionCoordinator(
         int rowLimit,
         CancellationToken cancellationToken)
     {
+        // Prime the reader: the gRPC client fills its column metadata with the first response frame,
+        // so FieldCount/GetName/GetFieldType are only meaningful after the first ReadAsync.
+        bool hasRow = await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+
         List<ExecutionColumn> columns = new(reader.FieldCount);
         for (int columnIndex = 0; columnIndex < reader.FieldCount; columnIndex++)
         {
@@ -357,7 +361,7 @@ public sealed class ExecutionCoordinator(
         List<IReadOnlyList<object?>> rows = new(Math.Min(rowLimit, 256));
         bool truncated = false;
 
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        while (hasRow)
         {
             if (rows.Count >= rowLimit)
             {
@@ -373,6 +377,7 @@ public sealed class ExecutionCoordinator(
             }
 
             rows.Add(values);
+            hasRow = await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
         }
 
         return new StatementExecutionSnapshot

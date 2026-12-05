@@ -94,21 +94,21 @@ rows as arrays aligned with `columns`.
 ## Transactions
 
 SCDMS wires async executions to the same session transaction connection and serializes execution
-against commit/rollback with a per-transaction gate. SharpCoreDB **2.3.2** includes the fix for the
-local ADO.NET provider commit defect from issue #546; the former canary
+against commit/rollback with a per-transaction gate. SharpCoreDB **2.3.4** includes the local ADO.NET
+provider commit defect from issue #546 and the real server transactions from 2.3.3; the former canary
 `TransactionScope_RunsOnTheLiveConnectionUntilCommit` now runs in CI.
 
 - Local directory and single-file connections advertise `sql.transactions` as offered.
-- Read-only local connections keep Studio transactions limited; server-mode connections keep them
-  unavailable and explain why in the capability contract.
-- The published server container is 2.3.2 since 2026-12-04 (2.1.4 before that). `Connect` works and
-  issues a JWT the client sends as `Bearer`, but the server's `Begin/Commit/Rollback` endpoints accept
-  the calls without enlisting statements: every statement runs in autocommit, so a rollback would not
-  undo writes. Server-side transactions therefore stay gated until SharpCoreDB enrols statements in
-  the session transaction; [`tools/ServerProbe`](../tools/ServerProbe/Program.cs) reports the observed
-  behaviour for a given image.
-- The staged Data changeset endpoint uses a dedicated local connection and one provider transaction;
-  see [data-preview.md](data-preview.md).
+- Read-only local connections keep Studio transactions limited.
+- Server connections advertise transactions as offered as well: since SharpCoreDB 2.3.3 `Begin`,
+  `Commit` and `Rollback` open and settle a storage transaction, so statements executed through the
+  SCDMS session (including the async execution API) are enlisted and a rollback discards them.
+  [`tools/ServerProbe`](../tools/ServerProbe/Program.cs) asserts that rollback behaviour against the
+  image in use. Caveat: a client that disappears without disconnecting keeps its transaction open and
+  blocks new ones until the server session is reaped
+  ([#563](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/563)).
+- The staged Data changeset endpoint uses a dedicated connection and one transaction — the provider
+  for a local connection, the gRPC client for a server connection; see [data-preview.md](data-preview.md).
 
 ## Connection registry
 

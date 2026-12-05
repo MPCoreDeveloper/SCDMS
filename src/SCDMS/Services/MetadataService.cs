@@ -4,6 +4,7 @@ using SharpCoreDB;
 using SharpCoreDB.Client;
 using SharpCoreDB.Interfaces;
 using Scdms.Models;
+using Proto = SharpCoreDB.Server.Protocol;
 
 namespace Scdms.Services;
 
@@ -112,99 +113,174 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
 
     private async Task<IReadOnlyList<string>> GetServerTableNamesAsync(ViewerSessionState session, CancellationToken cancellationToken)
     {
-        // The server runs sqlite_master against the engine's virtual table, which answers with its own
-        // five columns (type, name, tbl_name, rootpage, sql), ignores the projection and the ORDER BY,
-        // and sends no column names. Asking for those five columns in that order keeps the positional
-        // read valid if a later server starts honouring the projection.
-        var result = await ExecuteServerQueryAsync(
-            session,
-            "SELECT type, name, tbl_name, rootpage, sql FROM sqlite_master WHERE type='table'",
-            cancellationToken).ConfigureAwait(false);
+        await using var connection = CreateServerConnection(session);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
-        return [.. result
-            .Select(static row => ReadSqliteMasterName(row, rowIndex: 1))
+        // GetSchema is the server's own metadata contract (columns, keys, indexes, row locator); the
+        // sqlite_master/PRAGMA scraping this method used before is gone since SharpCoreDB 2.3.3.
+        Proto.SchemaResponse schema = await connection
+            .GetSchemaAsync(tableName: null, includeIndexes: false, includeConstraints: false, cancellationToken)
+            .ConfigureAwait(false);
+
+        return [.. schema.Tables
+            .Select(static table => table.Name)
             .Where(static name => !string.IsNullOrWhiteSpace(name))
-            .Select(static name => name!)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(static name => name, StringComparer.OrdinalIgnoreCase)];
     }
 
-    /// <summary>
-    /// Reads one value out of a <c>sqlite_master</c> row. The documented shape is
-    /// <c>type, name, tbl_name, rootpage, sql</c>; a server that honours the projection returns only
-    /// the requested column, which is then the single column of the row.
-    /// </summary>
-    private static string? ReadSqliteMasterName(IReadOnlyList<string?> row, int rowIndex) =>
-        row.Count switch
-        {
-            0 => null,
-            1 => row[0],
-            _ => row[rowIndex]
-        };
-
-    /// <summary>
-    /// Reads the object names of a <c>sqlite_master</c> result for one table. The server does not
-    /// apply the <c>tbl_name</c> filter, so rows are filtered here when the row carries that column.
-    /// </summary>
-    private static IReadOnlyList<string> ReadServerObjectNames(
-        IReadOnlyList<IReadOnlyList<string?>> rows,
-        string tableName) =>
-        [.. rows
-            .Where(row => row.Count < 3
-                || string.Equals(row[2], tableName, StringComparison.OrdinalIgnoreCase))
-            .Select(static row => ReadSqliteMasterName(row, rowIndex: 1))
-            .Where(static name => !string.IsNullOrWhiteSpace(name))
-            .Select(static name => name!)
-            .Distinct(StringComparer.OrdinalIgnoreCase)];
+    private SharpCoreDB.Client.SharpCoreDBConnection CreateServerConnection(ViewerSessionState session) =>
+        new(_connectionService.BuildServerConnectionString(session));
 
     private async Task<TableMetadata?> GetServerTableMetadataAsync(ViewerSessionState session, string tableName, CancellationToken cancellationToken)
     {
-        var escapedTableName = tableName.Replace("'", "''", StringComparison.Ordinal);
+        await using var connection = CreateServerConnection(session);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
-        var columnRows = await ExecuteServerQueryAsync(
-            session,
-            $"PRAGMA table_info('{escapedTableName}')",
-            cancellationToken).ConfigureAwait(false);
+        Proto.SchemaResponse schema = await connection
+            .GetSchemaAsync(tableName, includeIndexes: true, includeConstraints: true, cancellationToken)
+            .ConfigureAwait(false);
 
-        if (columnRows.Count == 0)
+        Proto.TableSchema? table = schema.Tables.FirstOrDefault(candidate =>
+            string.Equals(candidate.Name, tableName, StringComparison.OrdinalIgnoreCase));
+        if (table is null)
         {
             return null;
         }
 
-        var columns = columnRows
-            .Select(static row => new TableColumnMetadata
+        IReadOnlyList<string> primaryKeyColumns = ReadConstraintColumns(table, Proto.ConstraintType.PrimaryKey);
+        TableColumnMetadata[] columns = [.. table.Columns
+            .OrderBy(static column => column.Ordinal)
+            .Select(column => new TableColumnMetadata
             {
-                Name = row.ElementAtOrDefault(1) ?? string.Empty,
-                DataType = row.ElementAtOrDefault(2) ?? "TEXT",
-                IsNullable = row.ElementAtOrDefault(3) != "1",
-                IsHidden = false,
-                IsPrimaryKey = row.ElementAtOrDefault(5) is { } primaryKey && primaryKey != "0",
-                DefaultValue = row.ElementAtOrDefault(4)
-            })
-            .ToArray();
+                Name = column.Name,
+                DataType = ToSqlTypeName(column.Type),
+                IsNullable = column.Nullable,
+                IsPrimaryKey = primaryKeyColumns.Any(name =>
+                    string.Equals(name, column.Name, StringComparison.OrdinalIgnoreCase)),
+                IsUnique = column.IsUnique,
+                IsAutoIncrement = column.IsAutoIncrement,
+                DefaultValue = FormatServerDefault(column),
+                DefaultExpression = string.IsNullOrWhiteSpace(column.DefaultExpression)
+                    ? null
+                    : column.DefaultExpression
+            })];
 
-        IReadOnlyList<string> primaryKeyColumns =
-            [.. columns.Where(static column => column.IsPrimaryKey).Select(static column => column.Name)];
-
-        var indexRows = await ExecuteServerQueryAsync(
-            session,
-            $"SELECT type, name, tbl_name, rootpage, sql FROM sqlite_master WHERE type='index' AND tbl_name='{escapedTableName}'",
-            cancellationToken).ConfigureAwait(false);
-
-        var triggerRows = await ExecuteServerQueryAsync(
-            session,
-            $"SELECT type, name, tbl_name, rootpage, sql FROM sqlite_master WHERE type='trigger' AND tbl_name='{escapedTableName}'",
-            cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<IReadOnlyList<string>> uniqueConstraints = ReadUniqueConstraints(table, primaryKeyColumns);
+        IReadOnlyList<string> indexes = [.. schema.Indexes
+            .Where(index => string.Equals(index.TableName, table.Name, StringComparison.OrdinalIgnoreCase))
+            .Select(static index => index.Name)
+            .Where(static name => !string.IsNullOrWhiteSpace(name))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(static name => name, StringComparer.OrdinalIgnoreCase)];
+        IReadOnlyList<string> triggers = await ReadServerTriggerNamesAsync(connection, table.Name, cancellationToken)
+            .ConfigureAwait(false);
 
         return new TableMetadata
         {
-            Name = tableName,
+            Name = table.Name,
             Columns = columns,
             PrimaryKeyColumns = primaryKeyColumns,
-            Indexes = ReadServerObjectNames(indexRows, tableName),
-            Triggers = ReadServerObjectNames(triggerRows, tableName),
-            Ddl = BuildDdl(tableName, columns, primaryKeyColumns, [])
+            UniqueConstraints = uniqueConstraints,
+            RowIdColumn = string.IsNullOrWhiteSpace(table.RowIdColumn) ? null : table.RowIdColumn,
+            Indexes = indexes,
+            Triggers = triggers,
+            Ddl = BuildDdl(table.Name, columns, primaryKeyColumns, uniqueConstraints)
         };
+    }
+
+    private static IReadOnlyList<string> ReadConstraintColumns(Proto.TableSchema table, Proto.ConstraintType type) =>
+        [.. table.Constraints
+            .Where(constraint => constraint.Type == type)
+            .SelectMany(static constraint => constraint.Columns)
+            .Where(static name => !string.IsNullOrWhiteSpace(name))
+            .Distinct(StringComparer.OrdinalIgnoreCase)];
+
+    private static IReadOnlyList<IReadOnlyList<string>> ReadUniqueConstraints(
+        Proto.TableSchema table,
+        IReadOnlyList<string> primaryKeyColumns) =>
+        [.. table.Constraints
+            .Where(static constraint => constraint.Type == Proto.ConstraintType.Unique)
+            .Select(static constraint => (IReadOnlyList<string>)[.. constraint.Columns])
+            .Where(static constraint => constraint.Count > 1)
+            .Where(constraint => !constraint.SequenceEqual(primaryKeyColumns, StringComparer.OrdinalIgnoreCase))];
+
+    /// <summary>Maps the protocol's column type to the SQL type name SCDMS displays and reconstructs.</summary>
+    private static string ToSqlTypeName(Proto.DataType dataType) => dataType switch
+    {
+        Proto.DataType.Integer => "INTEGER",
+        Proto.DataType.Long => "BIGINT",
+        Proto.DataType.Real => "REAL",
+        Proto.DataType.String => "TEXT",
+        Proto.DataType.Blob => "BLOB",
+        Proto.DataType.Boolean => "BOOLEAN",
+        Proto.DataType.Datetime => "DATETIME",
+        Proto.DataType.Guid => "GUID",
+        Proto.DataType.Ulid => "ULID",
+        Proto.DataType.Rowref => "ROWREF",
+        Proto.DataType.Vector => "VECTOR",
+        Proto.DataType.Decimal => "DECIMAL",
+        _ => "TEXT"
+    };
+
+    /// <summary>
+    /// Formats a declared literal default. An expression default (e.g. <c>CURRENT_TIMESTAMP</c>) is
+    /// reported through <see cref="TableColumnMetadata.DefaultExpression"/> instead.
+    /// </summary>
+    private static string? FormatServerDefault(Proto.ColumnMetadata column)
+    {
+        if (!string.IsNullOrWhiteSpace(column.DefaultExpression) || column.DefaultValue is not { } value)
+        {
+            return null;
+        }
+
+        return value.ValueCase switch
+        {
+            Proto.ParameterValue.ValueOneofCase.IntValue => value.IntValue.ToString(CultureInfo.InvariantCulture),
+            Proto.ParameterValue.ValueOneofCase.LongValue => value.LongValue.ToString(CultureInfo.InvariantCulture),
+            Proto.ParameterValue.ValueOneofCase.DoubleValue => value.DoubleValue.ToString(CultureInfo.InvariantCulture),
+            Proto.ParameterValue.ValueOneofCase.StringValue => value.StringValue,
+            Proto.ParameterValue.ValueOneofCase.BoolValue => value.BoolValue ? "1" : "0",
+            Proto.ParameterValue.ValueOneofCase.BytesValue => Convert.ToHexString(value.BytesValue.ToByteArray()),
+            Proto.ParameterValue.ValueOneofCase.TimestampValue => value.TimestampValue
+                .ToDateTimeOffset()
+                .ToString("O", CultureInfo.InvariantCulture),
+            Proto.ParameterValue.ValueOneofCase.GuidValue => value.GuidValue,
+            Proto.ParameterValue.ValueOneofCase.UlidValue => value.UlidValue,
+            _ => null
+        };
+    }
+
+    /// <summary>
+    /// Reads trigger names for one table. <c>GetSchema</c> does not carry triggers, and since
+    /// SharpCoreDB 2.3.3 <c>sqlite_master</c> honours the projection and the <c>tbl_name</c> filter.
+    /// </summary>
+    private static async Task<IReadOnlyList<string>> ReadServerTriggerNamesAsync(
+        SharpCoreDB.Client.SharpCoreDBConnection connection,
+        string tableName,
+        CancellationToken cancellationToken)
+    {
+        var escapedTableName = tableName.Replace("'", "''", StringComparison.Ordinal);
+        var command = connection.CreateCommand();
+        command.CommandText =
+            $"SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='{escapedTableName}'";
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+
+        var names = new List<string>();
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var value = reader.GetValue(0);
+            if (value is not null and not DBNull
+                && Convert.ToString(value, CultureInfo.InvariantCulture) is { Length: > 0 } name)
+            {
+                names.Add(name);
+            }
+        }
+
+        return [.. names
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(static name => name, StringComparer.OrdinalIgnoreCase)];
     }
 
     private static string? FormatDefault(object? value)
@@ -325,35 +401,6 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
 
     private static string QuoteIdentifier(string identifier) =>
         string.Concat("\"", identifier.Replace("\"", "\"\"", StringComparison.Ordinal), "\"");
-
-    private async Task<IReadOnlyList<IReadOnlyList<string?>>> ExecuteServerQueryAsync(
-        ViewerSessionState session,
-        string sql,
-        CancellationToken cancellationToken)
-    {
-        await using var connection = new SharpCoreDB.Client.SharpCoreDBConnection(_connectionService.BuildServerConnectionString(session));
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-
-        var command = connection.CreateCommand();
-        command.CommandText = sql;
-
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-
-        var rows = new List<IReadOnlyList<string?>>();
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-        {
-            var values = new string?[reader.FieldCount];
-            for (var index = 0; index < reader.FieldCount; index++)
-            {
-                var value = reader.GetValue(index);
-                values[index] = value is DBNull ? null : Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture);
-            }
-
-            rows.Add(values);
-        }
-
-        return rows;
-    }
 
     private async ValueTask<IDatabase> OpenLocalDatabaseAsync(ViewerSessionState session, CancellationToken cancellationToken)
     {

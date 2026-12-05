@@ -1,7 +1,7 @@
 # Data activity and staged editing
 
 Studio's **Data** activity is a bounded table browser with staged cell and row editing. It is the
-first end-to-end data workflow built on SharpCoreDB 2.3.2 row identity and local provider
+first end-to-end data workflow built on SharpCoreDB 2.3.4 row identity and local provider
 transactions.
 
 ## Using it
@@ -101,21 +101,24 @@ concurrent row change produces a `409` and the whole transaction rolls back.
 - The changeset endpoint builds parameterized `INSERT`/`UPDATE`/`DELETE` statements and never
   concatenates user values into SQL.
 - Primary-key or `_rowid` identity is mandatory; a table without either is read-only.
-- Every changeset runs on a dedicated local connection inside one provider transaction. Any
-  validation, concurrency or engine failure rolls the whole set back.
+- Every changeset runs on one dedicated connection inside one transaction — the embedded provider for a
+  local connection, the gRPC client for a server connection. Any validation, concurrency or engine
+  failure rolls the whole set back.
 - Safe Mode requires explicit confirmation for a changeset.
-- Server-mode connections are browsable but not editable: the 2.3.2 server exposes columns and primary
-  keys through `PRAGMA table_info`, yet its transaction endpoints do not enlist statements, so a
-  changeset could not be rolled back.
+- Server-mode connections are editable too: SharpCoreDB 2.3.3 made server transactions real, so a
+  changeset commits or rolls back as one unit, and `rowsAffected` from the server drives the
+  concurrency check. Row identity comes from the server's `GetSchema` (primary key, or the documented
+  row locator for a keyless table).
 
 ## Engine contract
 
-SharpCoreDB 2.3.2 (issue #546 fixes) provides:
+SharpCoreDB 2.3.4 (issue #546 fixes plus the 2.3.3 server work) provides:
 
 - `ColumnInfo.IsPrimaryKey`, `IsUnique`, `IsAutoIncrement`, `DefaultValue`, `DefaultExpression`;
 - `TableInfo.PrimaryKeyColumns`, `UniqueConstraints` and `RowIdColumn`;
-- working local provider transaction commit/rollback;
-- `LIMIT … OFFSET`, quoted `ORDER BY … DESC` and local `PRAGMA table_info`.
+- working local provider transaction commit/rollback, and real server transactions over gRPC;
+- `LIMIT … OFFSET`, quoted `ORDER BY … DESC` and local `PRAGMA table_info`;
+- `GetSchema` on the client (columns with types, keys, constraints, indexes, row locator).
 
 SCDMS uses the primary key, or the documented `_rowid` locator for a keyless directory table, and
 passes it to the changeset API. The UI still requests a bounded first page; offset paging can be
@@ -128,7 +131,6 @@ added on top of the same contract later.
 - No offset paging in the UI yet; the preview is the first N rows for a chosen order.
 - Only tables are listed; views are not exposed by the current metadata route.
 - Sorting is single-column and always server-side.
-- Editing is local-only. The published server image is 2.3.2 and server mode does connect, but the
-  server's transaction endpoints do not enlist statements (autocommit), so a staged changeset could
-  not be applied atomically; server-mode editing stays gated until that upstream gap is closed
-  ([`tools/ServerProbe`](../tools/ServerProbe/Program.cs) reports the behaviour per image).
+- Editing works on local *and* server connections; only a read-only local connection, or a table
+  without a primary key or documented row locator, is refused — with the reason shown in the UI
+  ([`tools/ServerProbe`](../tools/ServerProbe/Program.cs) verifies the server path per image).

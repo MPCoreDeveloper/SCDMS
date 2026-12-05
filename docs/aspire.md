@@ -29,24 +29,25 @@ Al het SCDMS ⇄ SharpCoreDB-dataverkeer loopt over **gRPC**. Browser-URL in de 
 
 1. ✅ **Server-image gepubliceerd** → `ghcr.io/mpcoredeveloper/sharpcoredb-server`
    (`linux/amd64` + `linux/arm64`, getagd op elke `v*`-tag én via `workflow_dispatch` met een
-   `version`-input). Sinds 2026-12-04 staan `2.3.2` en `latest` in het register; vóór die datum was
+   `version`-input). Sinds 2026-12-04 staan `2.3.4` en `latest` in het register; vóór die datum was
    `latest` nog `2.1.4`, omdat geen enkele release sinds 2.1.4 een `v*`-tag had gemaakt en de
    Docker-workflow dus nooit draaide.
 2. ✅ **`SharpCoreDB.Aspire.Hosting`-pakket gepubliceerd** → versie `2.1.4`
    (dependency: `Aspire.Hosting` 13.6.5+, net11.0; SCDMS pint de securitypatch 13.6.5).
 
 > **Versies:** de lokale embedded engine, de ADO.NET-provider én de netwerkclient gebruiken SharpCoreDB
-> **2.3.2** (de #546-fixes plus de serverfixes uit #550). De **`SharpCoreDB.Aspire.Hosting`-integratie
-> blijft op 2.1.4**: elke versie vanaf 2.2.0 hangt aan `Aspire.Hosting` 17.0.0 (nuspec) en dat past niet
-> bij de 13.6.5-pin. De **serverimage is 2.3.2** en wordt expliciet gepind; de image-tag is geen
-> pakketafhankelijkheid.
+> **2.3.4** (de #546-fixes, de serverfixes uit #550 en de serveruitbreidingen uit 2.3.3: echte transacties,
+> `sqlite_master`-projectie, `rowsAffected`, getypeerde/lege resultaatmetadata, client-`GetSchema` en
+> monitoring). De **`SharpCoreDB.Aspire.Hosting`-integratie blijft op 2.1.4**: elke versie vanaf 2.2.0 hangt
+> aan `Aspire.Hosting` 17.0.0 (nuspec) en dat past niet bij de 13.6.5-pin. De **serverimage is 2.3.4** en
+> wordt expliciet gepind; de image-tag is geen pakketafhankelijkheid.
 >
-> **Servermode werkt sinds 2.3.2:** `Connect` levert een JWT dat de client als `Bearer` meestuurt, dus
-> queries, parameters, schemametadata (`PRAGMA table_info`) en de tabelpreview lopen over gRPC. De image
-> start zonder extra configuratie (de dubbele-`master`-fout is gefixt) en levert de ontwikkelaccounts
-> `admin`/`writer`/`reader`. **Servertransacties en server-editing blijven gated:** de
-> `Begin/Commit/Rollback`-endpoints accepteren de calls maar voeren elke statement in autocommit uit,
-> dus een rollback zou schrijfacties niet terugdraaien.
+> **Servermode is compleet:** `Connect` levert een JWT dat de client als `Bearer` meestuurt; queries,
+> parameters, resultaatmetadata (ook kolomnamen/types bij een lege resultset), `GetSchema`-metadata en
+> **echte transacties** (commit/rollback) lopen over gRPC. Server-side staged editing werkt daardoor ook.
+> Eén upstream-caveat: een client die verdwijnt zonder `Disconnect` laat zijn opslagtransactie open, waarna
+> elke volgende `BeginTransaction` `Batch update already active` geeft tot de sessie is opgeruimd
+> ([#563](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/563)).
 
 Publieke API die dit repo gebruikt:
 

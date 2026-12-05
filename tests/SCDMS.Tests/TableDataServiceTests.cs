@@ -329,8 +329,8 @@ public sealed class TableDataServiceTests
             orderBy: null,
             descending: false,
             TestContext.Current.CancellationToken));
-        Assert.False(serverPage.EditingSupported);
-        Assert.Contains("local connections", serverPage.EditingReason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.True(serverPage.EditingSupported);
+        Assert.Null(serverPage.EditingReason);
 
         ViewerSessionState readOnlySession = LocalSession() with { LocalReadOnly = true };
         TableDataService readOnlyService = CreateService(queryService, session: readOnlySession);

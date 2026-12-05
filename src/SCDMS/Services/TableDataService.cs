@@ -101,8 +101,9 @@ public sealed class TableDataService(
             .Take(pageLimit)
             .Select(row => BuildRowKey(row, selectColumns, identityColumns))];
 
-        bool localWritable = session.ConnectionMode == ViewerConnectionMode.Local && !session.LocalReadOnly;
-        bool editingSupported = localWritable && identityColumns.Count > 0;
+        bool writable = session.ConnectionMode == ViewerConnectionMode.Server
+            || (session.ConnectionMode == ViewerConnectionMode.Local && !session.LocalReadOnly);
+        bool editingSupported = writable && identityColumns.Count > 0;
 
         return new TableDataPage
         {
@@ -152,12 +153,12 @@ public sealed class TableDataService(
             return "This table has no primary key or documented row locator, so a row cannot be identified safely.";
         }
 
-        if (session.ConnectionMode != ViewerConnectionMode.Local)
+        if (session.ConnectionMode == ViewerConnectionMode.Local && session.LocalReadOnly)
         {
-            return "Staged editing is available for local connections only.";
+            return "This connection is read-only.";
         }
 
-        return "This connection is read-only.";
+        return "Staged editing is not available for this connection mode.";
     }
 
     private static IReadOnlyDictionary<string, string?> BuildRowKey(

@@ -76,7 +76,7 @@ services:
       start_period: 15s
 
   sharpcoredb:
-    image: ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.2
+    image: ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.4
     # The image is published on every v* tag. To build it from a local SharpCoreDB checkout,
     # uncomment:
     #   build:

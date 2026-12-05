@@ -217,13 +217,15 @@ public sealed class TableDataEditServiceTests
                 noSession.ApplyAsync("people", RequestUpdate(), TestContext.Current.CancellationToken));
             Assert.Contains("No active database", noSessionError.Message, StringComparison.OrdinalIgnoreCase);
 
+            // A server session now takes the gRPC changeset path instead of a "local connections only"
+            // guard; this fake cannot build a server connection string, which is what surfaces here. The
+            // live server path is covered by tools/ServerProbe and the container recipe.
             TableDataEditService server = CreateService(
                 databasePath,
                 safeMode: false,
                 mode: ViewerConnectionMode.Server);
-            NotSupportedException serverError = await Assert.ThrowsAsync<NotSupportedException>(() =>
+            await Assert.ThrowsAsync<NotSupportedException>(() =>
                 server.ApplyAsync("people", RequestUpdate(), TestContext.Current.CancellationToken));
-            Assert.Contains("local connections", serverError.Message, StringComparison.OrdinalIgnoreCase);
 
             TableDataEditService readOnly = CreateService(databasePath, safeMode: false, readOnly: true);
             InvalidOperationException readOnlyError = await Assert.ThrowsAsync<InvalidOperationException>(() =>

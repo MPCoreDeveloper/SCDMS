@@ -13,18 +13,13 @@ public sealed class CapabilityContractBuilder
     private const string SingleFileSqlReason =
         "SharpCoreDB single-file mode does not support all advanced SQL features available in directory mode.";
 
-    private const string ServerTransactionReason =
-        "The SharpCoreDB server accepts Begin/Commit/Rollback but executes every statement in autocommit mode, " +
-        "so a rollback would not undo the writes. Server transactions stay disabled until the server enlists " +
-        "statements in the session transaction (upstream).";
-
     private const string ServerMetadataReason =
-        "Server schema metadata comes from sqlite_master and PRAGMA table_info: columns, types, nullability and " +
-        "primary keys are available; unique constraints, row locators and the index/trigger catalog are not exposed.";
+        "Columns, types, defaults, primary/unique keys, indexes and row locators come from the server's GetSchema; " +
+        "generated DDL remains approximate for foreign keys and checks.";
 
     private const string ServerEditReason =
-        "Staged editing applies a changeset in one atomic transaction, and the SharpCoreDB server does not enlist " +
-        "statements in its transaction endpoints yet.";
+        "Double-click a cell to stage an update, or use × to stage a row delete; Save applies the set in one " +
+        "server transaction (SharpCoreDB 2.3.3).";
 
     public CapabilityContract Build(ViewerSessionState? session)
     {
@@ -65,7 +60,7 @@ public sealed class CapabilityContractBuilder
                 Mode = session.ConnectionMode.ToString(),
                 Target = session.DisplayTarget,
                 StorageMode = session.LocalStorageMode.ToString(),
-                ReadOnly = isServer || session.LocalReadOnly,
+                ReadOnly = !isServer && session.LocalReadOnly,
                 SafeMode = session.SafeModeEnabled,
                 Protocol = isServer ? "gRPC" : "Embedded"
             },
@@ -75,12 +70,10 @@ public sealed class CapabilityContractBuilder
                 Feature("sql.parameters", engineSqlState, CapabilityState.Available, engineSqlReason),
                 Feature(
                     "sql.transactions",
-                    isServer ? CapabilityState.Unknown : CapabilityState.Available,
+                    CapabilityState.Available,
+                    !isServer && session.LocalReadOnly ? CapabilityState.Limited : CapabilityState.Available,
                     isServer
-                        ? CapabilityState.Unavailable
-                        : session.LocalReadOnly ? CapabilityState.Limited : CapabilityState.Available,
-                    isServer
-                        ? ServerTransactionReason
+                        ? null
                         : session.LocalReadOnly
                             ? "This local connection is read-only, so a transaction cannot commit changes."
                             : null),
@@ -93,8 +86,8 @@ public sealed class CapabilityContractBuilder
                         : "Safe Mode is disabled for this connection."),
                 Feature(
                     "schema.metadata",
-                    isServer ? CapabilityState.Limited : CapabilityState.Available,
-                    isServer ? CapabilityState.Limited : CapabilityState.Available,
+                    CapabilityState.Available,
+                    CapabilityState.Available,
                     isServer
                         ? ServerMetadataReason
                         : "Columns, primary/unique keys and row locators are available; generated DDL remains approximate for foreign keys and checks."),
@@ -105,8 +98,8 @@ public sealed class CapabilityContractBuilder
                     "The Data activity shows a bounded, sorted table preview."),
                 Feature(
                     "data.edit",
-                    isServer ? CapabilityState.Unknown : CapabilityState.Available,
-                    isServer || session.LocalReadOnly
+                    CapabilityState.Available,
+                    !isServer && session.LocalReadOnly
                         ? CapabilityState.Unavailable
                         : CapabilityState.Available,
                     isServer
@@ -149,7 +142,7 @@ public sealed class CapabilityContractBuilder
                     isServer ? CapabilityState.Unknown : CapabilityState.Unavailable,
                     CapabilityState.Unavailable,
                     isServer
-                        ? "Server metrics depend on a management endpoint that SCDMS does not consume yet."
+                        ? "The server exposes GetMetrics and GetServerInfo, but SCDMS does not consume them yet."
                         : "Server metrics are unavailable for an embedded database.")
             ]
         };

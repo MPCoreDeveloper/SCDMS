@@ -1,11 +1,13 @@
 using System.Globalization;
 using SharpCoreDB.Client;
+using Proto = SharpCoreDB.Server.Protocol;
 
 namespace ServerProbe;
 
 /// <summary>
-/// Repeats the gRPC calls SCDMS makes in server mode against a running SharpCoreDB server, and
-/// reports which parts of server mode work today.
+/// Repeats the gRPC calls SCDMS makes in server mode against a running SharpCoreDB server, and fails
+/// when the server stops honouring them. Every check here corresponds to a defect that once shipped,
+/// so a green run is the evidence the SCDMS capability contract relies on.
 /// </summary>
 public static class ServerProbeRunner
 {
@@ -44,16 +46,18 @@ public static class ServerProbeRunner
             !string.IsNullOrEmpty(connection.AccessToken),
             string.IsNullOrEmpty(connection.AccessToken) ? "no token" : "issued");
 
-        await RunAsync("metadata: sqlite_master table list returns table names", async () =>
+        await RunAsync("metadata: sqlite_master honours the projection", async () =>
         {
-            var rows = await QueryAsync(
-                connection,
-                "SELECT type, name, tbl_name, rootpage, sql FROM sqlite_master WHERE type='table'")
+            var result = await ExecAsync(connection, "SELECT name FROM sqlite_master WHERE type='table'")
                 .ConfigureAwait(false);
-            var names = rows.Select(static row => ReadName(row)).Where(static name => !string.IsNullOrWhiteSpace(name)).ToArray();
+            var names = result.Rows
+                .Select(static row => row.Length == 0 ? string.Empty : row[0] ?? string.Empty)
+                .Where(static name => !string.IsNullOrWhiteSpace(name))
+                .ToArray();
             Console.WriteLine($"  tables ({names.Length}): {string.Join(", ", names)}");
-            var looksLikeNames = names.Length > 0 && names.All(static name => !string.Equals(name, "table", StringComparison.Ordinal));
-            return (looksLikeNames, $"{names.Length} table(s)");
+            var projectionHonoured = result.Fields == 1
+                && names.All(static name => !string.Equals(name, "table", StringComparison.Ordinal));
+            return (projectionHonoured, $"fieldCount={result.Fields}, {names.Length} table(s)");
         }).ConfigureAwait(false);
 
         await RunAsync("DDL: create the probe table", async () =>
@@ -65,89 +69,90 @@ public static class ServerProbeRunner
             return (true, "created");
         }).ConfigureAwait(false);
 
-        await RunAsync("metadata: PRAGMA table_info exposes columns and the primary key", async () =>
+        await RunAsync("metadata: a zero-row SELECT keeps its projection", async () =>
         {
-            var rows = await QueryAsync(connection, $"PRAGMA table_info('{ProbeTable}')").ConfigureAwait(false);
-            foreach (var row in rows)
-            {
-                Console.WriteLine($"  column: {string.Join(" | ", row)}");
-            }
-
-            var primaryKey = rows.SingleOrDefault(static row =>
-                string.Equals(row.ElementAtOrDefault(1), "id", StringComparison.Ordinal));
-            var isPrimaryKey = primaryKey is not null
-                && primaryKey.ElementAtOrDefault(5) is { } flag
-                && flag != "0";
-            return (rows.Count == 3 && isPrimaryKey, $"{rows.Count} column(s), id pk={isPrimaryKey}");
+            var result = await ExecAsync(connection, $"SELECT * FROM {ProbeTable}").ConfigureAwait(false);
+            return (result is { Rows.Count: 0, Fields: 3 },
+                $"fieldCount={result.Fields}, names=[{string.Join(",", result.Names)}]");
         }).ConfigureAwait(false);
 
-        await RunAsync("DML: insert rows", async () =>
+        await RunAsync("metadata: a REAL column is reported as a numeric type", async () =>
         {
-            await NonQueryAsync(connection, $"INSERT INTO {ProbeTable} (id, note, score) VALUES (1, 'hello', 1.5)").ConfigureAwait(false);
-            await NonQueryAsync(connection, $"INSERT INTO {ProbeTable} (id, note, score) VALUES (2, 'world', 2.5)").ConfigureAwait(false);
-            return (true, "2 rows");
+            var result = await ExecAsync(connection, $"SELECT \"score\" FROM {ProbeTable} LIMIT 1").ConfigureAwait(false);
+            var type = result.Types.FirstOrDefault();
+            return (type == Proto.DataType.Real, $"type={type}");
+        }).ConfigureAwait(false);
+
+        await RunAsync("DML: a two-row INSERT reports 2 rows affected", async () =>
+        {
+            var affected = await NonQueryAsync(
+                connection,
+                $"INSERT INTO {ProbeTable} (id, note, score) VALUES (1, 'hello', 1.5), (2, 'world', 2.5)").ConfigureAwait(false);
+            return (affected == 2, $"affected={affected}");
+        }).ConfigureAwait(false);
+
+        await RunAsync("DML: a two-row UPDATE reports 2 rows affected", async () =>
+        {
+            var affected = await NonQueryAsync(
+                connection,
+                $"UPDATE {ProbeTable} SET note = note || '!' WHERE id >= 1").ConfigureAwait(false);
+            return (affected == 2, $"affected={affected}");
         }).ConfigureAwait(false);
 
         await RunAsync("table preview SQL (quoted identifiers, ORDER BY, LIMIT)", async () =>
         {
-            var rows = await QueryAsync(
+            var result = await ExecAsync(
                 connection,
                 $"SELECT \"id\", \"note\", \"score\" FROM \"{ProbeTable}\" ORDER BY \"id\" ASC LIMIT 3").ConfigureAwait(false);
-            return (rows.Count == 2, $"{rows.Count} row(s)");
+            return (result.Rows.Count == 2, $"{result.Rows.Count} row(s)");
         }).ConfigureAwait(false);
 
         await RunAsync("parameters: @name binding", async () =>
         {
-            var rows = await QueryAsync(
+            var result = await ExecAsync(
                 connection,
                 $"SELECT \"note\" FROM \"{ProbeTable}\" WHERE \"id\" = @id",
                 ("@id", 2)).ConfigureAwait(false);
-            return (rows.Count == 1 && rows[0][0] == "world", rows.Count == 1 ? rows[0][0] ?? "<null>" : "no row");
+            return (result.Rows.Count == 1 && result.Rows[0][0] == "world!",
+                result.Rows.Count == 1 ? result.Rows[0][0] ?? "<null>" : "no row");
         }).ConfigureAwait(false);
 
-        await RunAsync("schema change: drop the probe table", async () =>
+        await RunAsync("transaction: begin → insert → rollback leaves no row", async () =>
+        {
+            var transaction = await connection.BeginTransactionAsync().ConfigureAwait(false);
+            await NonQueryAsync(connection, $"INSERT INTO {ProbeTable} (id, note, score) VALUES (90, 'rolled-back', 9.0)")
+                .ConfigureAwait(false);
+            await transaction.RollbackAsync().ConfigureAwait(false);
+
+            var result = await ExecAsync(connection, $"SELECT COUNT(*) FROM {ProbeTable} WHERE id = 90").ConfigureAwait(false);
+            var remaining = result.Rows.Count == 1 ? result.Rows[0][0] : "<none>";
+            return (remaining == "0", $"rows with id 90 after rollback: {remaining}");
+        }).ConfigureAwait(false);
+
+        await RunAsync("GetSchema: columns, primary key and indexes", async () =>
+        {
+            Proto.SchemaResponse schema = await connection
+                .GetSchemaAsync(ProbeTable, includeIndexes: true, includeConstraints: true)
+                .ConfigureAwait(false);
+            Proto.TableSchema? table = schema.Tables.FirstOrDefault();
+            string[] primaryKey = [.. (table?.Constraints ?? [])
+                .Where(static constraint => constraint.Type == Proto.ConstraintType.PrimaryKey)
+                .SelectMany(static constraint => constraint.Columns)];
+            var ok = table is { Columns.Count: 3 }
+                && primaryKey.Contains("id", StringComparer.OrdinalIgnoreCase)
+                && table.Columns.Any(static column => column.Name == "score" && column.Type == Proto.DataType.Real);
+            return (ok, $"columns={table?.Columns.Count}, pk=[{string.Join(",", primaryKey)}]");
+        }).ConfigureAwait(false);
+
+        await RunAsync("cleanup: drop the probe table", async () =>
         {
             await NonQueryAsync(connection, $"DROP TABLE IF EXISTS {ProbeTable}").ConfigureAwait(false);
             return (true, "dropped");
         }).ConfigureAwait(false);
 
-        await ReportTransactionBehaviourAsync(connection).ConfigureAwait(false);
-
         return Report();
     }
 
-    /// <summary>
-    /// Reports whether the server enlists statements in a session transaction. SCDMS keeps server
-    /// transactions and staged editing gated while the endpoints accept Begin/Commit/Rollback but
-    /// execute every statement in autocommit mode, so this is an observation, not a pass/fail check.
-    /// </summary>
-    private static async Task ReportTransactionBehaviourAsync(SharpCoreDBConnection connection)
-    {
-        try
-        {
-            await NonQueryAsync(connection, $"DROP TABLE IF EXISTS {ProbeTable}").ConfigureAwait(false);
-            await NonQueryAsync(
-                connection,
-                $"CREATE TABLE {ProbeTable} (id INTEGER PRIMARY KEY, note TEXT NOT NULL)").ConfigureAwait(false);
-
-            var transaction = await connection.BeginTransactionAsync().ConfigureAwait(false);
-            await NonQueryAsync(connection, $"INSERT INTO {ProbeTable} (id, note) VALUES (90, 'rollback-probe')").ConfigureAwait(false);
-            await transaction.RollbackAsync().ConfigureAwait(false);
-
-            var rows = await QueryAsync(connection, $"SELECT COUNT(*) FROM {ProbeTable}").ConfigureAwait(false);
-            var rolledBack = rows is [[ "0" ]];
-            Console.WriteLine(rolledBack
-                ? "INFO: server transactions roll back statements — SCDMS may offer server transactions."
-                : "INFO: server transactions do NOT enrol statements (autocommit) — SCDMS keeps server " +
-                  "transactions and staged editing gated.");
-
-            await NonQueryAsync(connection, $"DROP TABLE IF EXISTS {ProbeTable}").ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"INFO: transaction behaviour could not be observed: {ex.GetType().Name}: {ex.Message}");
-        }
-    }
 
     private static async Task RunAsync(string check, Func<Task<(bool Passed, string Detail)>> action)
     {
@@ -162,7 +167,7 @@ public static class ServerProbeRunner
         }
     }
 
-    private static async Task<List<string?[]>> QueryAsync(
+    private static async Task<(int Fields, string[] Names, Proto.DataType[] Types, List<string?[]> Rows)> ExecAsync(
         SharpCoreDBConnection connection,
         string sql,
         params (string Name, object? Value)[] parameters)
@@ -188,7 +193,12 @@ public static class ServerProbeRunner
             rows.Add(values);
         }
 
-        return rows;
+        // The client fills its column metadata with the first response frame, so the projection is read
+        // after the rows; a zero-row result then still reports its names and types.
+        var names = Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToArray();
+        var types = Enumerable.Range(0, reader.FieldCount).Select(index => reader.Columns[index].Type).ToArray();
+
+        return (reader.FieldCount, names, types, rows);
     }
 
     private static async Task<int> NonQueryAsync(SharpCoreDBConnection connection, string sql)
@@ -197,17 +207,6 @@ public static class ServerProbeRunner
         command.CommandText = sql;
         return await command.ExecuteNonQueryAsync().ConfigureAwait(false);
     }
-
-    /// <summary>
-    /// The server answers sqlite_master with its five columns (type, name, tbl_name, rootpage, sql);
-    /// a server that honours the projection returns only the requested column.
-    /// </summary>
-    private static string? ReadName(IReadOnlyList<string?> row) => row.Count switch
-    {
-        0 => null,
-        1 => row[0],
-        _ => row[1]
-    };
 
     private static void Record(string check, bool passed, string detail)
     {

@@ -1,13 +1,14 @@
 using System.Diagnostics;
 using System.Globalization;
 using Scdms.Models;
-using SharpCoreDB.Data.Provider;
 
 namespace Scdms.Services;
 
 /// <summary>
-/// Applies a staged table changeset on a dedicated local provider connection. Every change runs
-/// inside one transaction; any validation, concurrency or engine error rolls the whole set back.
+/// Applies a staged table changeset on a dedicated connection — the embedded provider for a local
+/// connection, the gRPC client for a server connection (server transactions are real since
+/// SharpCoreDB 2.3.3). Every change runs inside one transaction; any validation, concurrency or
+/// engine error rolls the whole set back.
 /// </summary>
 public sealed class TableDataEditService(
     IMetadataService metadataService,
@@ -29,12 +30,14 @@ public sealed class TableDataEditService(
 
         ViewerSessionState session = _connectionService.GetCurrentSession()
             ?? throw new InvalidOperationException("No active database connection is available.");
-        if (session.ConnectionMode != ViewerConnectionMode.Local)
+        bool isServer = session.ConnectionMode == ViewerConnectionMode.Server;
+        if (!isServer && session.ConnectionMode != ViewerConnectionMode.Local)
         {
-            throw new NotSupportedException("Staged editing is available for local connections only.");
+            throw new NotSupportedException(
+                $"Staged editing is not supported for connection mode '{session.ConnectionMode}'.");
         }
 
-        if (session.LocalReadOnly)
+        if (!isServer && session.LocalReadOnly)
         {
             throw new InvalidOperationException("The active connection is read-only.");
         }
@@ -81,16 +84,17 @@ public sealed class TableDataEditService(
             };
         }
 
-        string connectionString = _connectionService.BuildLocalConnectionString(session);
+        string connectionString = isServer
+            ? _connectionService.BuildServerConnectionString(session)
+            : _connectionService.BuildLocalConnectionString(session);
         var stopwatch = Stopwatch.StartNew();
         int inserted = 0;
         int updated = 0;
         int deleted = 0;
 
-        await using var connection = new SharpCoreDBConnection(connectionString);
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using var transaction =
-            (SharpCoreDBTransaction)await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await using IChangesetSession changeset = isServer
+            ? await ServerChangesetSession.OpenAsync(connectionString, cancellationToken).ConfigureAwait(false)
+            : await LocalChangesetSession.OpenAsync(connectionString, cancellationToken).ConfigureAwait(false);
 
         try
         {
@@ -101,13 +105,13 @@ public sealed class TableDataEditService(
                 switch (kind)
                 {
                     case "insert":
-                        await ApplyInsertAsync(connection, metadata.Name, columns, change, index, cancellationToken)
+                        await ApplyInsertAsync(changeset, metadata.Name, columns, change, index, cancellationToken)
                             .ConfigureAwait(false);
                         inserted++;
                         break;
                     case "update":
                         await ApplyUpdateAsync(
-                                connection,
+                                changeset,
                                 metadata.Name,
                                 columns,
                                 identityColumns,
@@ -119,7 +123,7 @@ public sealed class TableDataEditService(
                         break;
                     case "delete":
                         await ApplyDeleteAsync(
-                                connection,
+                                changeset,
                                 metadata.Name,
                                 columns,
                                 identityColumns,
@@ -135,13 +139,13 @@ public sealed class TableDataEditService(
                 }
             }
 
-            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            await changeset.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
         catch
         {
             try
             {
-                await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+                await changeset.RollbackAsync(cancellationToken).ConfigureAwait(false);
             }
             catch
             {
@@ -175,7 +179,7 @@ public sealed class TableDataEditService(
     }
 
     private static async Task ApplyInsertAsync(
-        SharpCoreDBConnection connection,
+        IChangesetSession changeset,
         string tableName,
         IReadOnlyDictionary<string, TableColumnMetadata> columns,
         TableRowChange change,
@@ -187,10 +191,7 @@ public sealed class TableDataEditService(
             throw new ArgumentException($"Insert change {changeIndex + 1} has no values.");
         }
 
-        using var command = new SharpCoreDBCommand(string.Empty, connection)
-        {
-            CommandTimeout = 30
-        };
+        using IChangesetCommand command = changeset.CreateCommand();
 
         var names = new List<string>();
         var parameters = new List<string>();
@@ -212,7 +213,7 @@ public sealed class TableDataEditService(
             string parameterName = $"@v{changeIndex}_{parameterIndex++}";
             names.Add(QuoteIdentifier(column.Name));
             parameters.Add(parameterName);
-            command.Parameters.Add(
+            command.AddParameter(
                 parameterName,
                 ConvertParameter(value, column.DataType, changeIndex, column.Name));
         }
@@ -228,7 +229,7 @@ public sealed class TableDataEditService(
     }
 
     private static async Task ApplyUpdateAsync(
-        SharpCoreDBConnection connection,
+        IChangesetSession changeset,
         string tableName,
         IReadOnlyDictionary<string, TableColumnMetadata> columns,
         IReadOnlyList<string> identityColumns,
@@ -241,10 +242,7 @@ public sealed class TableDataEditService(
             throw new ArgumentException($"Update change {changeIndex + 1} has no values.");
         }
 
-        using var command = new SharpCoreDBCommand(string.Empty, connection)
-        {
-            CommandTimeout = 30
-        };
+        using IChangesetCommand command = changeset.CreateCommand();
 
         var setClauses = new List<string>();
         var parameterIndex = 0;
@@ -265,7 +263,7 @@ public sealed class TableDataEditService(
 
             string parameterName = $"@v{changeIndex}_{parameterIndex++}";
             setClauses.Add($"{QuoteIdentifier(column.Name)} = {parameterName}");
-            command.Parameters.Add(
+            command.AddParameter(
                 parameterName,
                 ConvertParameter(value, column.DataType, changeIndex, column.Name));
         }
@@ -289,7 +287,7 @@ public sealed class TableDataEditService(
     }
 
     private static async Task ApplyDeleteAsync(
-        SharpCoreDBConnection connection,
+        IChangesetSession changeset,
         string tableName,
         IReadOnlyDictionary<string, TableColumnMetadata> columns,
         IReadOnlyList<string> identityColumns,
@@ -297,10 +295,7 @@ public sealed class TableDataEditService(
         int changeIndex,
         CancellationToken cancellationToken)
     {
-        using var command = new SharpCoreDBCommand(string.Empty, connection)
-        {
-            CommandTimeout = 30
-        };
+        using IChangesetCommand command = changeset.CreateCommand();
 
         var parameterIndex = 0;
         string whereClause = BuildWhereClause(
@@ -321,7 +316,7 @@ public sealed class TableDataEditService(
     }
 
     private static string BuildWhereClause(
-        SharpCoreDBCommand command,
+        IChangesetCommand command,
         IReadOnlyDictionary<string, TableColumnMetadata> columns,
         IReadOnlyList<string> identityColumns,
         IReadOnlyDictionary<string, string?> key,
@@ -347,7 +342,7 @@ public sealed class TableDataEditService(
             TableColumnMetadata column = RequireColumn(columns, identity, changeIndex);
             string parameterName = $"@k{changeIndex}_{parameterIndex++}";
             clauses.Add($"{QuoteIdentifier(column.Name)} = {parameterName}");
-            command.Parameters.Add(
+            command.AddParameter(
                 parameterName,
                 ConvertParameter(value, column.DataType, changeIndex, column.Name));
         }
@@ -362,7 +357,7 @@ public sealed class TableDataEditService(
             TableColumnMetadata column = RequireColumn(columns, name, changeIndex);
             string parameterName = $"@o{changeIndex}_{parameterIndex++}";
             string quotedName = QuoteIdentifier(column.Name);
-            command.Parameters.Add(
+            command.AddParameter(
                 parameterName,
                 ConvertParameter(value, column.DataType, changeIndex, column.Name));
             clauses.Add($"({quotedName} = {parameterName} OR ({quotedName} IS NULL AND {parameterName} IS NULL))");

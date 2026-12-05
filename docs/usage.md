@@ -120,34 +120,38 @@ Use this when connecting to SharpCoreDB server:
 - `ServerPreferHttp3`
 - `Password`
 
-Server mode against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.2`: connecting, running queries,
-binding parameters, reading schema metadata (columns, types, primary keys) and the bounded table
-preview all work. The server rejects an empty password (`InvalidCredentials`); the image ships the
-development accounts `admin`, `writer` and `reader`. Two capabilities stay unavailable on purpose:
+Server mode against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.4` is complete: connecting, running
+queries, binding parameters, result metadata (names and types, also for zero-row results), schema
+metadata via the server's `GetSchema`, the bounded table preview, staged editing and transactions all
+work. The server rejects an empty password (`InvalidCredentials`); the image ships the development
+accounts `admin`, `writer` and `reader`.
 
-- **Transactions** — the server's `Begin/Commit/Rollback` endpoints accept the calls without enlisting
-  statements, so every statement runs in autocommit and a rollback would not undo writes.
-- **Staged editing** — it applies a changeset in one atomic transaction, which the server cannot offer
-  yet.
+- **Metadata** comes from `GetSchema`: columns with real types, defaults, `UNIQUE`/`AUTO` flags,
+  primary/unique constraints, indexes and the documented row locator — no `sqlite_master` scraping.
+- **Transactions** are real since SharpCoreDB 2.3.3: `Begin`, `Commit` and `Rollback` open and settle a
+  storage transaction, and statements executed through the SCDMS session are enlisted.
+- **Staged editing** therefore works on server connections too: a changeset commits or rolls back as
+  one unit, with the server's `rowsAffected` driving the concurrency check.
 
-Both are reported in the capability contract with the reason, and
-[`tools/ServerProbe`](../tools/ServerProbe/Program.cs) prints the observed behaviour per image.
+[`tools/ServerProbe`](../tools/ServerProbe/Program.cs) asserts all of this against a running image
+(13 checks, including a rollback that must leave no row).
 
-The upstream work these two depend on is tracked in the SharpCoreDB repository:
+Upstream work this depends on — closed by SharpCoreDB 2.3.3 (which 2.3.4 carries):
 
-| Issue | What it fixes for server mode |
-|---|---|
-| [#560](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/560) | `Begin/Commit/Rollback` are stubs — statements never enlist in the transaction, so a rollback keeps the writes. Blocks server transactions and staged editing. |
-| [#559](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/559) | `GetSchema` works server-side but is not exposed by `SharpCoreDB.Client`; SCDMS has to scrape `sqlite_master`/`PRAGMA` instead. |
-| [#558](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/558) | `sqlite_master` over gRPC ignores the projection/`ORDER BY`, sends no column names, fabricates `sql` and never lists indexes. |
-| [#557](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/557) | `rowsAffected` is wrong for multi-row `INSERT` (1) and multi-row `UPDATE` (0). |
-| [#556](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/556) | `ExecuteQuery` buffers the whole result, ignores `TimeoutMs`/cancellation and reports every column as `String`. |
-| [#554](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/554) | A zero-row result carries no column metadata at all. |
-| [#555](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/555) | RPCs declared in the proto (batch, prepared statements, DDL, metrics, server info) answer `UNIMPLEMENTED` without a reason. |
-| [#553](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/553) | Release gate: validate each published image from a client's perspective before tagging. |
+| Issue | What it fixed for server mode | Status |
+|---|---|---|
+| [#560](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/560) | `Begin/Commit/Rollback` were stubs; statements autocommitted | ✅ 2.3.3 |
+| [#559](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/559) | `GetSchema` existed server-side but not on the client | ✅ 2.3.3 |
+| [#558](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/558) | `sqlite_master` ignored the projection/`ORDER BY`, had no column names and no index rows | ✅ 2.3.3 |
+| [#557](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/557) | `rowsAffected` wrong for multi-row `INSERT`/`UPDATE` | ✅ 2.3.3 |
+| [#556](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/556) | `ExecuteQuery` buffered everything, ignored `TimeoutMs`/cancellation, typed every column as `String` | ✅ 2.3.3 |
+| [#554](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/554) | A zero-row result carried no column metadata | ✅ 2.3.3 |
+| [#555](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/555) | Declared RPCs answered `UNIMPLEMENTED` without a reason; `GetServerInfo`/`GetMetrics` were missing | ✅ 2.3.3 |
+| [#553](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/553) | No client-shaped release gate | ✅ 2.3.3 (`tools/SharpCoreDB.ServerProbe`) |
+| [#563](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/563) | A client that vanishes without disconnecting keeps the storage transaction open, blocking every later `BeginTransaction` | ⏳ open — restart the container to clear it |
 
-When one of these lands, re-run `tools/ServerProbe` against the new image and update the capability
-reasons (`CapabilityContractBuilder`) plus this table.
+When #563 lands, re-run `tools/ServerProbe` against the new image and update the capability reasons
+(`CapabilityContractBuilder`) plus this table.
 
 ## SQL editor and parameters
 

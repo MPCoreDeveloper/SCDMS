@@ -133,13 +133,16 @@ public sealed class QueryExportService(IOptions<ScdmsOptions> options) : IQueryE
                 bufferSize: 64 * 1024,
                 leaveOpen: true);
             writer.NewLine = "\r\n";
+
+            // Prime the reader: the gRPC client fills its column metadata with the first response frame.
+            bool hasRow = await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
             string[] headers = Enumerable.Range(0, reader.FieldCount)
                 .Select(reader.GetName)
                 .Select(ExportValueFormatter.ToCsv)
                 .ToArray();
             await writer.WriteLineAsync(string.Join(',', headers).AsMemory(), cancellationToken).ConfigureAwait(false);
 
-            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            while (hasRow)
             {
                 EnsureCanWriteRow(rows, maxRows);
                 string[] values = new string[reader.FieldCount];
@@ -150,6 +153,7 @@ public sealed class QueryExportService(IOptions<ScdmsOptions> options) : IQueryE
 
                 await writer.WriteLineAsync(string.Join(',', values).AsMemory(), cancellationToken).ConfigureAwait(false);
                 rows++;
+                hasRow = await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
             }
 
             await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
@@ -158,9 +162,12 @@ public sealed class QueryExportService(IOptions<ScdmsOptions> options) : IQueryE
         {
             using Utf8JsonWriter writer = new(output, JsonOptions);
             writer.WriteStartArray();
+
+            // Prime the reader: the gRPC client fills its column metadata with the first response frame.
+            bool hasRow = await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
             string[] columns = Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToArray();
 
-            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            while (hasRow)
             {
                 EnsureCanWriteRow(rows, maxRows);
                 writer.WriteStartObject();
@@ -176,6 +183,8 @@ public sealed class QueryExportService(IOptions<ScdmsOptions> options) : IQueryE
                     await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
                     EnsureByteLimit(output, maxBytes);
                 }
+
+                hasRow = await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
             }
 
             writer.WriteEndArray();
