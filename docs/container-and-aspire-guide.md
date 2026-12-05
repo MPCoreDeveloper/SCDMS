@@ -35,26 +35,46 @@ HTTPS management API.
 
 Consequences for testing:
 
-| Scenario | Full end-to-end (SCDMS auto-connect) | Why |
+| Scenario | Container health | SCDMS auto-connect |
 |---|---|---|
-| Compose with **public domain** | ✅ Works | Caddy holds a publicly trusted (Let's Encrypt) cert; SCDMS validates it |
-| Compose/Aspire with `localhost` + self-signed dev cert | ⚠️ Partial | Browser warns; SCDMS cannot validate the self-signed server cert |
-| Server container + SCDMS **run on the host** with a **trusted** dev cert | ✅ Works | `dotnet dev-certs https --trust` adds the dev CA to the OS store; SCDMS on the host validates it |
+| Compose with **public domain** | ✅ Works | ✅ Works — the proxy serves a publicly trusted certificate |
+| Compose/Aspire with `localhost` + self-signed dev cert | ✅ Works | ⚠️ Fails certificate validation; the browser also warns |
+| Server container + SCDMS **run on the host** with a **trusted** dev cert | ✅ Works | ✅ Works — this is the recipe in §5 |
 
-So: use a **public domain** for a fully green Compose test, or use a **trusted local dev
-certificate** with SCDMS running on the host for a green data-path test. Both recipes are below.
+The recipes below verify the container and the wiring. Server mode is complete against the 2.3.5 image:
+`Connect` issues a JWT, and queries, parameters, schema metadata (`GetSchema`), the table preview and
+**real transactions** all run over gRPC — provided SCDMS trusts the certificate the gRPC endpoint serves
+and the credentials match a server account. Because transactions truly enlist statements, server-side
+staged editing works too: a changeset is applied in one server transaction and a failure rolls it back.
 
 ---
 
 ## 2. Prerequisites
 
 - **Docker** (Docker Desktop or a Linux engine) with the `docker compose` plugin, engine running.
-- **.NET 10 SDK** (the repo's `global.json` pins `10.0.400`).
+- **.NET 11 SDK** (the repo's `global.json` pins `11.0.100`).
 - Ports free: `80`/`443` (Compose/Caddy), `5001`/`8443` (server), `8080` (SCDMS),
   plus dynamically allocated Aspire ports.
 - Container images:
 
-  - `ghcr.io/mpcoredeveloper/sharpcoredb-server` — **published** (tag `2.0.0.3` / `latest`).
+  - `ghcr.io/mpcoredeveloper/sharpcoredb-server` — **published** (`2.3.5` / `latest` since
+    2026-12-05; `latest` pointed at `2.1.4` before 2026-12-04 because no `v*` tag made the Docker
+    workflow run). SCDMS pins the image to `2.3.5`, matching the local embedded engine/provider and the
+    network client. The `SharpCoreDB.Aspire.Hosting` *package* is a separate decision: every version
+    from 2.2.0 depends on `Aspire.Hosting` 17.0.0 (its nuspec pins that), while SCDMS pins 13.6.5, so
+    the host package stays on 2.1.4 and the image tag moves independently.
+
+  > **2.3.5 image notes:** SCDMS defaults to HTTP/2 (`SCDMS__DefaultServerPreferHttp3=false`) because
+  > the samples publish TCP only (no UDP/QUIC). The image starts from its shipped configuration — the
+  > duplicate-`master` startup failure of 2.3.1 is fixed, so no `Server__SystemDatabases__*` override
+  > is needed. It ships the development accounts `admin`, `writer` and `reader`, and it rejects an
+  > empty password with `InvalidCredentials`, so set `SDB_USERNAME`/`SDB_PASSWORD` (compose) or
+  > `SCDMS__DefaultServerUsername`/`SCDMS__DefaultServerPassword`. 2.3.5 rolls a session's storage
+  > transaction back on **every** removal path (Disconnect, the 30-minute expiry sweep, quota cleanup
+  > and REST), so a client that disappears without disconnecting can no longer block later
+  > `BeginTransaction` calls for the life of the process
+  > ([#563](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/563) is fixed); at worst it holds
+  > the single storage transaction until its session expires.
   - `ghcr.io/mpcoredeveloper/scdms` — built on `v*` tags. **Not published yet** → build locally:
 
     ```bash
@@ -134,16 +154,18 @@ docker compose logs -f scdms
 Expected results:
 
 - `docker compose ps` shows `caddy`, `scdms`, `sharpcoredb` all `healthy` (give it ~30-60 s).
-- Open `https://<SCDMS_DOMAIN>` — SCDMS UI loads and, with public domains, auto-connects to the
-  server (left sidebar shows the `master` database and/or the databases list).
+- Open `https://<SCDMS_DOMAIN>` — the SCDMS UI loads and auto-connects to the server: the status bar
+  shows `<GRPC_DOMAIN>:443/master`, the object explorer lists the server tables and the SQL editor
+  runs queries. Transactions stay unavailable for server connections (see §1).
 - `sharpcoredb` log line: `🚀 Primary protocol (flagship): gRPC … Endpoint: https://0.0.0.0:5001`.
 
 ### 3.4 Local-only smoke test (no public domain)
 
 Point the browser at `https://localhost` instead and accept the browser warning. The
-**containers** will still be healthy and the SCDMS UI reachable; SCDMS's automatic gRPC connect
-may fail certificate validation — that is expected and is exactly the TLS caveat above. Use the
-full end-to-end recipe (§5) for a green data-path test.
+**containers** will still be healthy and the SCDMS UI reachable, but SCDMS's automatic gRPC connect
+fails certificate validation: it validates the endpoint certificate against the OS trust store, and
+Caddy's internal CA is not in it. Run SCDMS on the host instead (§5), where the server certificate is
+a trusted `dotnet dev-certs` certificate.
 
 ### 3.5 Stop
 
@@ -211,7 +233,7 @@ cd <repo-root>/SCDMS
 docker build -t ghcr.io/mpcoredeveloper/scdms:latest .
 
 # 2) Pull the published server image
-docker pull ghcr.io/mpcoredeveloper/sharpcoredb-server:2.0.0.3
+docker pull ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.5
 
 # 3) Development certificate for the server container
 cd examples/Aspire/SCDMS.AppHost
@@ -246,9 +268,12 @@ You should see `SCDMS__DefaultServerHost`, `SCDMS__DefaultServerPort`,
 `SCDMS__DefaultServerUseSsl=true`, `SCDMS__DefaultServerAutoConnect=true` plus the container
 defaults (`SCDMS__EnableHttps=false`, `SCDMS__DataDirectory=/app/data`, …).
 
-> With the self-signed dev certificate, SCDMS inside the container cannot validate the server
-> certificate, so the *automatic* gRPC connect may fail in this pure container dev setup. The
-> wiring is correct (see the environment variables above); use §5 for a green data-path test.
+> With the self-signed dev certificate, SCDMS *inside* the container cannot validate the server
+> certificate, so auto-connect reports a TLS/certificate error even though the wiring (see the
+> environment variables above) is correct. Mount a trusted certificate, or verify the data path with
+> §5 (SCDMS on the host, trusted dev certificate). The AppHost passes
+> `SCDMS__DefaultServerUsername` and — when you set the `SCDMS_SERVER_PASSWORD` environment variable —
+> the matching password.
 
 ### 4.3 Stop
 
@@ -257,11 +282,11 @@ Stop the AppHost with `Ctrl+C` in the terminal. Containers are removed automatic
 
 ---
 
-## 5. Verify the wiring end-to-end (recommended local recipe)
+## 5. Verify the server container and the full data path (recommended local recipe)
 
-This gives a **green** data-path test without needing a public domain: the server runs in the
-published container, SCDMS runs on your machine and validates the server's dev certificate
-because you trust it on the host.
+This runs the published server container and SCDMS on the host, where the dev certificate is trusted,
+so the whole gRPC data path works: connect, query, metadata and preview. `tools/ServerProbe` repeats
+the SCDMS calls without a browser.
 
 > Run the commands below from `samples/docker/` (where §3.2 created `server-certs/server.pfx`),
 > or change the `-v` source so it points at whichever folder holds your PFX (e.g. the AppHost
@@ -269,20 +294,32 @@ because you trust it on the host.
 
 ```bash
 # 1) Server container on host ports, using the dev PFX from §3.2/§4.1
+#    The PFX is password-protected (dotnet dev-certs -ep … -p <pw>), so the password has to be passed in
+#    Server__Security__TlsCertificatePassword. Without it the container exits with
+#    "CryptographicException: The certificate data cannot be read with the provided password" — there is no
+#    password-less mode for a protected PFX, and TlsPrivateKeyPath is only read for PEM certificates.
 docker run -d --name scdb-test \
-  -p 5001:5001 -p 8443:8443 \
+  -p 5001:5001 -p 8443:8443 -p 5433:5433 \
   -e Server__Security__JwtSecretKey="some-random-secret-of-at-least-32-chars!" \
   -e Server__Security__TlsCertificatePath=/certs/server.pfx \
-  -e Server__SystemDatabases__Enabled=true \
+  -e Server__Security__TlsCertificatePassword=devonly \
   -v "$(pwd)/server-certs:/certs:ro" \
-  ghcr.io/mpcoredeveloper/sharpcoredb-server:2.0.0.3
+  ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.5
 
 # 2) Health check the server
 curl -fsk https://localhost:8443/api/v1/health
 
 # 3) Trust the dev certificate on the host (once)
 dotnet dev-certs https --trust
+
+# 4) Repeat the SCDMS gRPC calls without a browser (connect, metadata, preview, parameters)
+SCDB_SERVER_PASSWORD=admin123 dotnet run --project tools/ServerProbe
 ```
+
+`ServerProbe` prints one line per check and ends with `SERVER PROBE: ALL 14 CHECKS PASSED`: the Connect
+token, the `sqlite_master` projection, zero-row and typed result metadata, multi-row `rowsAffected`, the
+bounded preview, parameter binding, a transaction that really rolls back, an abandoned session that must
+release its transaction before the next one may begin (#563), and `GetSchema`.
 
 Then start SCDMS from source with the default-server settings pointing at the container:
 
@@ -290,6 +327,8 @@ Then start SCDMS from source with the default-server settings pointing at the co
 # PowerShell
 $env:SCDMS__DefaultServerHost="localhost"
 $env:SCDMS__DefaultServerPort="5001"
+$env:SCDMS__DefaultServerUsername="admin"
+$env:SCDMS__DefaultServerPassword="admin123"
 $env:SCDMS__DefaultServerAutoConnect="true"
 dotnet run --project src/SCDMS/SCDMS.csproj
 ```
@@ -298,15 +337,20 @@ dotnet run --project src/SCDMS/SCDMS.csproj
 # bash
 export SCDMS__DefaultServerHost=localhost
 export SCDMS__DefaultServerPort=5001
+export SCDMS__DefaultServerUsername=admin
+export SCDMS__DefaultServerPassword=admin123
 export SCDMS__DefaultServerAutoConnect=true
 dotnet run --project src/SCDMS/SCDMS.csproj
 ```
 
 Open `https://localhost:5443` (accept SCDMS's own self-signed UI certificate once):
 
-- The status bar shows a **connected** server session (`localhost:5001/master`).
-- The sidebar lists the **`master`** database.
-- Run `SELECT * FROM ...` in the SQL editor to confirm gRPC query execution.
+- The status bar shows a **connected** server session (`localhost:5001/master`, protocol `gRPC`).
+- The object explorer lists the server tables; opening one shows its columns with real types, defaults,
+  primary key and indexes (from the server's `GetSchema`), and the Data activity shows the preview.
+- Running `SELECT …` in the SQL editor works, as does binding parameters (`@name`).
+- Editing works: edit a cell, press Save, and the changeset is applied in one server transaction.
+- The transaction buttons work too — commit persists, rollback discards what you ran inside it.
 
 Clean up when done: `docker rm -f scdb-test`.
 
@@ -345,11 +389,15 @@ accept an optional `imageTag` and a fixed host `port` for the HTTP endpoint.
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | `sharpcoredb` restarts / never healthy | No certificate or no JWT secret | Check `docker compose logs sharpcoredb`. Generate the PFX (`dotnet dev-certs https -ep server-certs/server.pfx -p devonly`), keep `SERVER_JWT_SECRET` ≥ 32 chars. If the PFX cannot be loaded, see the server certificate docs (password/format). |
+| `sharpcoredb` exits with `Database 'master' is already registered` | Only the 2.3.1 image had this defect (fixed in 2.3.2) | Pin `:2.3.5` or newer; the samples no longer pass `Server__SystemDatabases__Enabled`. |
+| SCDMS server connection returns `InvalidCredentials` | No server account matches the username/password, or the password is empty | Set `SDB_USERNAME`/`SDB_PASSWORD` (compose) or `SCDMS__DefaultServerUsername`/`SCDMS__DefaultServerPassword` to a server account — the image ships `admin`/`writer`/`reader` for development. |
+| SCDMS server connection returns `Unauthenticated` | Pre-2.3.2 image (its public-method list rejected `Connect`), or the issued JWT is no longer valid | Use the `:2.3.5` image or newer; the client sends the token `Connect` returns as `authorization: Bearer`. |
+| Transactions/staged editing fail with `Batch update already active` | A client vanished without `Disconnect` while the server still ran a **pre-2.3.5** image, so its storage transaction stayed open ([#563](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/563)) | Upgrade to `:2.3.5`: every session-removal path now rolls the transaction back and the 30-minute sweep runs, so the next `BeginTransaction` recovers. On an older image, restart the `sharpcoredb` container (plain queries and DDL keep working meanwhile). |
 | `scdms` unhealthy | Wrong container env or data volume permissions | Check `docker compose logs scdms`. Required: `SCDMS__EnableHttps=false`, `SCDMS__BindAddress=0.0.0.0`, writable `/app/data` (container runs as uid 1000). |
 | Caddy logs certificate errors | Domain does not resolve publicly, or ports 80/443 blocked | Use real public DNS + open ports for Let's Encrypt, or switch to the local `localhost` smoke test (§3.4). |
 | SCDMS UI opens but shows a server connection error | SCDMS cannot validate a self-signed server certificate | Expected with self-signed dev certs. Use a public-domain proxy (Option A) or the trusted local recipe (§5). |
-| Aspire resources run but SCDMS does not connect | Same certificate validation + wrong `SCDMS__DefaultServer*` | Verify env via `docker inspect` (§4.2); for a green connect use §5. |
-| `dotnet` uses the wrong SDK version | Machine default is not .NET 10 | The repo's `global.json` requires a .NET 10 SDK (10.0.400). Install it; VS Code/`dotnet` pick it up automatically. |
+| Aspire resources run but SCDMS does not connect | Certificate validation, missing credentials, or wrong `SCDMS__DefaultServer*` | Verify env via `docker inspect` (§4.2); set `SCDMS_SERVER_PASSWORD` for the AppHost, and use the trusted-certificate recipe (§5) when the container cannot validate the server certificate. |
+| `dotnet` uses the wrong SDK version | Machine default is not .NET 11 | The repo's `global.json` requires a .NET 11 SDK (11.0.100). Install it; VS Code/`dotnet` pick it up automatically. |
 | `docker compose`/Aspire says image not found for `scdms` | Official SCDMS image not published yet | Build it locally: `docker build -t ghcr.io/mpcoredeveloper/scdms:latest .` |
 
 ---
@@ -358,6 +406,7 @@ accept an optional `imageTag` and a fixed host `port` for the HTTP endpoint.
 
 - [`docs/aspire.md`](aspire.md) — .NET Aspire design & status (issue #10)
 - [`docs/usage.md`](usage.md) — SCDMS configuration, environment variables, connection modes
+- [`tools/ServerProbe`](../tools/ServerProbe/Program.cs) — repeats the SCDMS gRPC calls against a running server
 - [`samples/docker/README.md`](../samples/docker/README.md) — Compose sample notes (Caddy)
 - [`samples/yarp/README.md`](../samples/yarp/README.md) — Compose sample notes (YARP, all-.NET)
 - [`samples/haproxy/README.md`](../samples/haproxy/README.md) — Compose sample notes (HAProxy, industry standard)

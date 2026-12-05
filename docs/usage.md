@@ -64,10 +64,10 @@ All settings are configured through environment variables using the `SCDMS__` pr
 | `SCDMS__DefaultServerHost` | *(empty)* | SharpCoreDB gRPC server host to prefill/auto-connect to. When set, SCDMS skips creating the local `scdb` scratch database. |
 | `SCDMS__DefaultServerPort` | `5001` | gRPC port. Use `443` when the gRPC endpoint is fronted by a TLS-terminating reverse proxy. |
 | `SCDMS__DefaultServerDatabase` | `master` | Database name for the default server connection. |
-| `SCDMS__DefaultServerUsername` | `anonymous` | Username for the default server connection. |
-| `SCDMS__DefaultServerPassword` | *(empty)* | Password for the default server connection. |
+| `SCDMS__DefaultServerUsername` | `anonymous` | Username for the default server connection. The published server image ships `admin`, `writer` and `reader`; the client's own default (`anonymous`) is not a server account, so set a real username. |
+| `SCDMS__DefaultServerPassword` | *(empty)* | Password for the default server connection. Required: the server rejects an empty password with `InvalidCredentials`. |
 | `SCDMS__DefaultServerUseSsl` | `true` | TLS for the gRPC channel. Keep `true`; disable only on trusted plaintext networks. |
-| `SCDMS__DefaultServerPreferHttp3` | `true` | Prefer HTTP/3 (QUIC) when the server supports it. |
+| `SCDMS__DefaultServerPreferHttp3` | `false` | Prefer HTTP/3 (QUIC). Off by default because the container samples publish only TCP ports; enable it only when UDP/QUIC is reachable end-to-end. |
 | `SCDMS__DefaultServerAutoConnect` | `false` | Auto-connect to the default server when the UI opens. |
 
 ### Reverse proxy & gRPC TLS
@@ -119,6 +119,42 @@ Use this when connecting to SharpCoreDB server:
 - `ServerUseSsl`
 - `ServerPreferHttp3`
 - `Password`
+
+Server mode against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.5` is complete: connecting, running
+queries, binding parameters, result metadata (names and types, also for zero-row results), schema
+metadata via the server's `GetSchema`, the bounded table preview, staged editing and transactions all
+work. The server rejects an empty password (`InvalidCredentials`); the image ships the development
+accounts `admin`, `writer` and `reader`.
+
+- **Metadata** comes from `GetSchema`: columns with real types, defaults, `UNIQUE`/`AUTO` flags,
+  primary/unique constraints, indexes and the documented row locator — no `sqlite_master` scraping.
+- **Transactions** are real since SharpCoreDB 2.3.3: `Begin`, `Commit` and `Rollback` open and settle a
+  storage transaction, and statements executed through the SCDMS session are enlisted.
+- **Staged editing** therefore works on server connections too: a changeset commits or rolls back as
+  one unit, with the server's `rowsAffected` driving the concurrency check.
+
+[`tools/ServerProbe`](../tools/ServerProbe/Program.cs) asserts all of this against a running image
+(14 checks, including a rollback that must leave no row and an abandoned session whose transaction
+must be released before the next one may begin).
+
+Upstream work this depends on — closed by SharpCoreDB 2.3.3 (#553–#560) and 2.3.5 (#563), both carried
+by the 2.3.5 packages and image:
+
+| Issue | What it fixed for server mode | Status |
+|---|---|---|
+| [#560](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/560) | `Begin/Commit/Rollback` were stubs; statements autocommitted | ✅ 2.3.3 |
+| [#559](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/559) | `GetSchema` existed server-side but not on the client | ✅ 2.3.3 |
+| [#558](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/558) | `sqlite_master` ignored the projection/`ORDER BY`, had no column names and no index rows | ✅ 2.3.3 |
+| [#557](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/557) | `rowsAffected` wrong for multi-row `INSERT`/`UPDATE` | ✅ 2.3.3 |
+| [#556](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/556) | `ExecuteQuery` buffered everything, ignored `TimeoutMs`/cancellation, typed every column as `String` | ✅ 2.3.3 |
+| [#554](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/554) | A zero-row result carried no column metadata | ✅ 2.3.3 |
+| [#555](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/555) | Declared RPCs answered `UNIMPLEMENTED` without a reason; `GetServerInfo`/`GetMetrics` were missing | ✅ 2.3.3 |
+| [#553](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/553) | No client-shaped release gate | ✅ 2.3.3 (`tools/SharpCoreDB.ServerProbe`) |
+| [#563](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/563) | A client that vanished without disconnecting kept the storage transaction open, blocking every later `BeginTransaction` | ✅ 2.3.5 (rolled back on every session-removal path; the 30-minute sweep now runs) |
+
+`tools/ServerProbe` pins the removal-path guarantee against the running image; the 30-minute expiry
+sweep itself is pinned upstream in `SessionAbandonmentTests`, because waiting out a session timeout
+does not belong in a release gate.
 
 ## SQL editor and parameters
 

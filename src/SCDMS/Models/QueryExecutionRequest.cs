@@ -12,4 +12,6 @@ public sealed class QueryExecutionRequest
 
     [Display(Name = "Parameters (JSON object)")]
     public string ParametersJson { get; set; } = string.Empty;
+
+    public bool ConfirmDestructive { get; set; }
 }

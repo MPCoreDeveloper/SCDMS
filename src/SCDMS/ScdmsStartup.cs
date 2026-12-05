@@ -113,12 +113,22 @@ internal static class ScdmsStartup
         builder.Services.AddSingleton<TransactionContextStore>();
         builder.Services.AddSingleton<IRecentConnectionsStore, RecentConnectionsStore>();
         builder.Services.AddSingleton<IQueryWorkspaceStore, QueryWorkspaceStore>();
+builder.Services.AddSingleton<IExecutionHistoryRecorder, ExecutionHistoryRecorder>();
         builder.Services.AddSingleton<ISampleDatabaseCatalog, SampleDatabaseCatalog>();
         builder.Services.AddScoped<IViewerConnectionService, ViewerConnectionService>();
+builder.Services.AddScoped<IConnectionRegistry, ConnectionRegistry>();
         builder.Services.AddScoped<IViewerTransactionService, ViewerTransactionService>();
         builder.Services.AddScoped<ViewerSessionServices>();
         builder.Services.AddScoped<IMetadataService, MetadataService>();
+builder.Services.AddScoped<ICatalogService, CatalogService>();
         builder.Services.AddScoped<IViewerQueryService, ViewerQueryService>();
+        builder.Services.AddScoped<ITableDataService, TableDataService>();
+        builder.Services.AddScoped<ITableDataEditService, TableDataEditService>();
+        builder.Services.AddSingleton<CapabilityContractBuilder>();
+        builder.Services.AddScoped<IStudioCapabilityService, StudioCapabilityService>();
+builder.Services.AddScoped<IStudioConnectionService, StudioConnectionService>();
+        builder.Services.AddSingleton<IExecutionCoordinator, ExecutionCoordinator>();
+builder.Services.AddSingleton<IQueryExportService, QueryExportService>();
         builder.Services.AddHttpClient();
         builder.Services.AddTransient<IUpdateCheckService>(services =>
             new GitHubUpdateCheckService(

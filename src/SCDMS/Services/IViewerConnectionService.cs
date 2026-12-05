@@ -22,6 +22,23 @@ public interface IViewerConnectionService
     Task<ViewerSessionState> ConnectAsync(ConnectionRequest request, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Connects and returns the registry entry, including the stable connection id.
+    /// </summary>
+    Task<RegisteredConnection> ConnectRegisteredAsync(
+        ConnectionRequest request,
+        CancellationToken cancellationToken = default);
+
+    Guid? ActiveConnectionId { get; }
+
+    IReadOnlyList<RegisteredConnection> GetConnections();
+
+    Task<bool> ActivateConnectionAsync(Guid id, CancellationToken cancellationToken = default);
+
+    Task<bool> RemoveConnectionAsync(Guid id, CancellationToken cancellationToken = default);
+
+    Task<bool> SetSafeModeAsync(Guid id, bool enabled, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Clears the active connection state for the current browser session.
     /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>

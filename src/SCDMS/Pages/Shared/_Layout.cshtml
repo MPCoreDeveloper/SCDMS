@@ -1,14 +1,18 @@
 @using SafeWebCore.Extensions
+@inject Microsoft.AspNetCore.Antiforgery.IAntiforgery Antiforgery
 @{
     var cspNonce = Context.GetCspNonce();
+    var antiforgeryTokens = Antiforgery.GetAndStoreTokens(Context);
 }
 <!DOCTYPE html>
 <html lang="en" data-theme="dark">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="scdb-request-verification-token" content="@antiforgeryTokens.RequestToken" />
     <title>@ViewData["Title"] — SCDMS</title>
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/capabilities.css" asp-append-version="true" />
     @* Blocking script: apply saved theme before first paint to avoid flash *@
     <script nonce="@cspNonce">
         (function () {
@@ -47,6 +51,14 @@
             <span class="scdb-menubar__endpoint" title="Listening endpoint">
                 @ViewData["EndpointDisplay"]
             </span>
+            <a href="@Url.Page("/Studio")" class="scdb-capabilities-toggle" title="Open the new Studio shell">
+                New Studio
+            </a>
+            <button type="button" id="scdb-capabilities-toggle" class="scdb-capabilities-toggle"
+                    title="Show engine and studio capabilities" aria-haspopup="dialog"
+                    aria-controls="scdb-capabilities-dialog">
+                Capabilities
+            </button>
             <button type="button" id="scdb-theme-toggle" class="scdb-theme-toggle"
                     title="Toggle theme (Dark / Light / System)" data-action="cycle-theme"
                     aria-label="Toggle theme">
@@ -207,6 +219,8 @@
         @RenderBody()
     </main>
 
+    <partial name="_CapabilitiesDialog" />
+
     <dialog id="scdb-about-dialog" class="scdb-snippet-dialog">
         <div class="scdb-snippet-dialog__header">
             <h3 class="scdb-no-margin">About SCDMS</h3>
@@ -292,6 +306,7 @@
         })();
     </script>
     <script src="~/js/menubar.js" asp-append-version="true" nonce="@cspNonce"></script>
+    <script src="~/js/capabilities.js" asp-append-version="true" nonce="@cspNonce"></script>
     <script src="~/js/menu-actions.js" asp-append-version="true" nonce="@cspNonce"></script>
     <script src="~/js/sql-editor.js" asp-append-version="true" nonce="@cspNonce"></script>
     <script src="~/js/shortcuts.js" asp-append-version="true" nonce="@cspNonce"></script>

@@ -22,10 +22,13 @@
 
         @if (!Model.IsTransactionActive)
         {
-            <form method="post" asp-page-handler="BeginTransaction" class="scdb-form-inline">
-                @Html.AntiForgeryToken()
-                <button type="submit" class="scdb-toolbar__btn" title="Begin transaction">Begin TXN</button>
-            </form>
+            @if (Model.IsTransactionFeatureAvailable)
+            {
+                <form method="post" asp-page-handler="BeginTransaction" class="scdb-form-inline">
+                    @Html.AntiForgeryToken()
+                    <button type="submit" class="scdb-toolbar__btn" title="Begin transaction">Begin TXN</button>
+                </form>
+            }
         }
         else
         {
@@ -208,6 +211,13 @@
                             </div>
                         </div>
 
+                        <div class="scdb-form-group">
+                            <label class="scdb-form-checkbox-label" title="Blocks DROP/TRUNCATE/ALTER and UPDATE/DELETE without WHERE until explicitly confirmed">
+                                <input type="checkbox" asp-for="Connection.SafeModeEnabled" />
+                                Safe Mode (confirm destructive SQL)
+                            </label>
+                        </div>
+
                         <button type="submit" class="scdb-btn scdb-btn--primary scdb-btn-w-100 scdb-mt-4">
                             Connect to Existing
                         </button>
@@ -223,6 +233,8 @@
                             <dd class="scdb-mono">@Model.ActiveSession?.Name</dd>
                             <dt>Mode</dt>
                             <dd>@Model.ActiveSession?.ConnectionMode</dd>
+                            <dt>Safe Mode</dt>
+                            <dd>@(Model.ActiveSession?.SafeModeEnabled == true ? "Enabled" : "Disabled")</dd>
                             @if (!string.IsNullOrWhiteSpace(Model.ActiveSession?.LocalDatabasePath))
                             {
                                 <dt>Path</dt>
@@ -246,6 +258,13 @@
                                 <span>Transaction active — @Model.ActiveTransaction?.ConnectionMode</span>
                             </div>
                         }
+
+                        <form method="post" asp-page-handler="ToggleSafeMode" class="scdb-mt-8">
+                            @Html.AntiForgeryToken()
+                            <button type="submit" class="scdb-btn scdb-btn-w-100">
+                                @(Model.ActiveSession?.SafeModeEnabled == true ? "Disable Safe Mode" : "Enable Safe Mode")
+                            </button>
+                        </form>
 
                         <form method="post" asp-page-handler="Disconnect" class="scdb-mt-12">
                             @Html.AntiForgeryToken()
@@ -625,6 +644,29 @@
                 else if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
                 {
                     <pre class="scdb-mono scdb-messages-pre scdb-text-error">@Model.ErrorMessage</pre>
+                    @if (Model.SafeModeViolations.Count > 0)
+                    {
+                        <div class="scdb-alert scdb-alert--warn scdb-mt-10" role="alert">
+                            <div>
+                                <strong>Safe Mode blocked @Model.SafeModeViolations.Count destructive statement(s).</strong>
+                                <ul class="scdb-safe-mode-list">
+                                    @foreach (var violation in Model.SafeModeViolations)
+                                    {
+                                        <li>
+                                            <span class="scdb-mono">Statement @violation.StatementIndex:</span>
+                                            @violation.Reason
+                                            <pre class="scdb-mono scdb-safe-mode-sql">@violation.SqlPreview</pre>
+                                        </li>
+                                    }
+                                </ul>
+                                <button type="submit" form="form-execute-main"
+                                        name="Query.ConfirmDestructive" value="true"
+                                        class="scdb-btn scdb-btn--danger scdb-mt-8">
+                                    I understand — run anyway
+                                </button>
+                            </div>
+                        </div>
+                    }
                 }
                 else if (!string.IsNullOrWhiteSpace(Model.StatusMessage))
                 {

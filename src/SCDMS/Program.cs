@@ -1,4 +1,8 @@
+using System.Globalization;
 using System.Net;
+using System.Text.Json;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.Extensions.Options;
 using Scdms;
 using Scdms.Models;
 using Scdms.Services;
@@ -50,6 +54,597 @@ app.MapGet("/api/update-check", async (IUpdateCheckService updateCheckService, C
 // Health endpoint used by container HEALTHCHECKs, orchestration (Docker Compose) and
 // .NET Aspire dashboard integration.
 app.MapGet("/health", () => Results.Text("OK"));
+
+// Credential-free capability contract for the current browser session. The UI uses this to gate
+// advanced actions without guessing which engine/storage/protocol features are available.
+app.MapGet("/api/session/capabilities", (HttpContext context, IStudioCapabilityService capabilityService) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return Results.Json(capabilityService.GetCurrent());
+});
+
+app.MapGet("/api/catalog/objects", async (
+    string? q,
+    HttpContext context,
+    ICatalogService catalogService,
+    CancellationToken cancellationToken) =>
+{
+    IReadOnlyList<CatalogObjectInfo> objects = await catalogService
+        .SearchAsync(q, cancellationToken)
+        .ConfigureAwait(false);
+    context.Response.Headers.CacheControl = "no-store";
+    return Results.Json(objects);
+});
+
+app.MapGet("/api/catalog/inspect", async (
+    string name,
+    HttpContext context,
+    ICatalogService catalogService,
+    CancellationToken cancellationToken) =>
+{
+    CatalogTableDetails? details = await catalogService
+        .InspectAsync(name, cancellationToken)
+        .ConfigureAwait(false);
+    context.Response.Headers.CacheControl = "no-store";
+    return details is null ? Results.NotFound() : Results.Json(details);
+});
+
+// Bounded, read-only table preview for the Studio Data activity. Table and sort identifiers are
+// validated against live metadata before they are quoted into SQL; this endpoint never mutates data.
+app.MapGet("/api/data/table", async (
+    string name,
+    int? limit,
+    string? orderBy,
+    bool? descending,
+    HttpContext context,
+    ITableDataService tableDataService,
+    CancellationToken cancellationToken) =>
+{
+    try
+    {
+        TableDataPage? page = await tableDataService
+            .GetPageAsync(
+                name,
+                limit ?? 100,
+                orderBy,
+                descending ?? false,
+                cancellationToken)
+            .ConfigureAwait(false);
+        context.Response.Headers.CacheControl = "no-store";
+        return page is null ? Results.NotFound() : Results.Json(page);
+    }
+    catch (OperationCanceledException)
+    {
+        throw;
+    }
+    catch (ArgumentException exception)
+    {
+        return Results.BadRequest(new { error = exception.Message });
+    }
+    catch (InvalidOperationException exception)
+    {
+        return Results.Conflict(new { error = exception.Message });
+    }
+    catch (Exception exception)
+    {
+        return Results.BadRequest(new { error = exception.Message });
+    }
+});
+
+// Apply a staged insert/update/delete set atomically on the active local connection. The request
+// carries row identity and original values so a concurrent writer produces a conflict, not a
+// silent overwrite. Safe Mode requires ConfirmDestructive=true.
+app.MapPost("/api/data/table/changes", async (
+    string name,
+    TableChangesetRequest request,
+    HttpContext context,
+    ITableDataEditService editService,
+    CancellationToken cancellationToken) =>
+{
+    try
+    {
+        TableChangesetResult result = await editService
+            .ApplyAsync(name, request, cancellationToken)
+            .ConfigureAwait(false);
+        context.Response.Headers.CacheControl = "no-store";
+        return Results.Json(result);
+    }
+    catch (OperationCanceledException)
+    {
+        throw;
+    }
+    catch (ArgumentException exception)
+    {
+        return Results.BadRequest(new { error = exception.Message });
+    }
+    catch (InvalidOperationException exception)
+    {
+        return Results.Conflict(new { error = exception.Message });
+    }
+    catch (NotSupportedException exception)
+    {
+        return Results.Conflict(new { error = exception.Message });
+    }
+});
+
+
+JsonSerializerOptions executionJsonOptions = new(JsonSerializerDefaults.Web);
+
+// Minimal API antiforgery validation for mutating execution endpoints. The browser sends the token
+// from the page meta tag in the RequestVerificationToken header.
+app.Use(async (context, next) =>
+{
+    bool requiresAntiforgery = (
+            context.Request.Path.StartsWithSegments("/api/executions")
+            || context.Request.Path.StartsWithSegments("/api/transactions")
+            || context.Request.Path.StartsWithSegments("/api/workspace")
+            || context.Request.Path.StartsWithSegments("/api/connections")
+            || context.Request.Path.StartsWithSegments("/api/data"))
+        && (HttpMethods.IsPost(context.Request.Method) || HttpMethods.IsDelete(context.Request.Method));
+    if (requiresAntiforgery)
+    {
+        IAntiforgery antiforgery = context.RequestServices.GetRequiredService<IAntiforgery>();
+        if (!await antiforgery.IsRequestValidAsync(context))
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await context.Response.WriteAsJsonAsync(new { error = "Invalid or missing antiforgery token." });
+            return;
+        }
+    }
+
+    await next(context);
+});
+
+// Start an asynchronous execution against the browser session's active connection.
+app.MapPost("/api/executions", (
+    StartExecutionRequest request,
+    HttpContext context,
+    IViewerConnectionService connectionService,
+    IViewerTransactionService transactionService,
+    IExecutionCoordinator coordinator) =>
+{
+    ViewerSessionState? session = connectionService.GetCurrentSession();
+    if (session is null)
+    {
+        return Results.Conflict(new { error = "Connect to a database before executing SQL." });
+    }
+
+    string connectionString = session.ConnectionMode == ViewerConnectionMode.Server
+        ? connectionService.BuildServerConnectionString(session)
+        : connectionService.BuildLocalConnectionString(session);
+    _ = transactionService.TryGetExecutionScope(out TransactionExecutionScope? transactionScope);
+
+    try
+    {
+        ExecutionSnapshot snapshot = coordinator.Start(
+            request,
+            new ExecutionStartContext(
+                session.ConnectionMode,
+                connectionString,
+                session.DisplayTarget,
+                context.Session.Id,
+                transactionScope,
+                ConnectionTargetKey.Build(session),
+                session.SafeModeEnabled));
+        context.Response.Headers.CacheControl = "no-store";
+        return Results.Accepted($"/api/executions/{snapshot.Id}", snapshot);
+    }
+    catch (SafeModeViolationException exception)
+    {
+        return Results.Json(
+            new { error = exception.Message, safeMode = exception.Violations },
+            statusCode: StatusCodes.Status409Conflict);
+    }
+    catch (ArgumentException exception)
+    {
+        return Results.BadRequest(new { error = exception.Message });
+    }
+});
+
+app.MapGet("/api/executions/{id:guid}", (
+    Guid id,
+    HttpContext context,
+    IExecutionCoordinator coordinator) =>
+{
+    ExecutionSnapshot? snapshot = coordinator.Get(id, context.Session.Id);
+    if (snapshot is null)
+    {
+        return Results.NotFound();
+    }
+
+    context.Response.Headers.CacheControl = "no-store";
+    return Results.Json(snapshot);
+});
+
+app.MapGet("/api/executions/{id:guid}/events", async (
+    Guid id,
+    HttpContext context,
+    IExecutionCoordinator coordinator) =>
+{
+    ExecutionSnapshot? initial = coordinator.Get(id, context.Session.Id);
+    if (initial is null)
+    {
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+        return;
+    }
+
+    context.Response.ContentType = "text/event-stream";
+    context.Response.Headers.CacheControl = "no-store";
+    context.Response.Headers["X-Accel-Buffering"] = "no";
+
+    try
+    {
+        while (!context.RequestAborted.IsCancellationRequested)
+        {
+            ExecutionSnapshot? snapshot = coordinator.Get(id, context.Session.Id);
+            if (snapshot is null)
+            {
+                break;
+            }
+
+            string payload = JsonSerializer.Serialize(snapshot, executionJsonOptions);
+            await context.Response.WriteAsync($"event: snapshot\ndata: {payload}\n\n", context.RequestAborted)
+                .ConfigureAwait(false);
+            await context.Response.Body.FlushAsync(context.RequestAborted).ConfigureAwait(false);
+
+            if (IsTerminalExecution(snapshot.Status))
+            {
+                break;
+            }
+
+            await Task.Delay(200, context.RequestAborted).ConfigureAwait(false);
+        }
+    }
+    catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+    {
+        // The browser closed the event stream.
+    }
+});
+
+app.MapDelete("/api/executions/{id:guid}", (
+    Guid id,
+    HttpContext context,
+    IExecutionCoordinator coordinator) =>
+{
+    ExecutionSnapshot? snapshot = coordinator.Cancel(id, context.Session.Id);
+    if (snapshot is null)
+    {
+        return Results.NotFound();
+    }
+
+    context.Response.Headers.CacheControl = "no-store";
+    return Results.Json(snapshot);
+});
+
+static bool IsTerminalExecution(ExecutionLifecycle status) =>
+    status is ExecutionLifecycle.Succeeded or ExecutionLifecycle.Failed or ExecutionLifecycle.Cancelled;
+
+app.MapGet("/api/exports/{executionId:guid}/{statementIndex:int}", async (
+    Guid executionId,
+    int statementIndex,
+    string? format,
+    HttpContext context,
+    IExecutionCoordinator coordinator,
+    IViewerConnectionService connectionService,
+    IViewerTransactionService transactionService,
+    IQueryExportService exportService,
+    IOptions<ScdmsOptions> options) =>
+{
+    if (!Enum.TryParse(format, ignoreCase: true, out ExportFormat exportFormat)
+        || !Enum.IsDefined(exportFormat))
+    {
+        return Results.BadRequest(new { error = "Use format=csv or format=json." });
+    }
+
+    ViewerSessionState? session = connectionService.GetCurrentSession();
+    if (session is null)
+    {
+        return Results.Conflict(new { error = "Connect to a database before exporting." });
+    }
+
+    ExecutionExportDescriptor? descriptor = coordinator.GetExport(executionId, context.Session.Id, statementIndex);
+    if (descriptor is null)
+    {
+        return Results.NotFound();
+    }
+
+    if (!string.Equals(descriptor.TargetKey, ConnectionTargetKey.Build(session), StringComparison.Ordinal))
+    {
+        return Results.Conflict(new { error = "Switch back to the execution's connection before exporting." });
+    }
+
+    if (transactionService.GetActiveTransaction() is not null)
+    {
+        return Results.Conflict(new { error = "Commit or roll back the transaction before exporting." });
+    }
+
+    string connectionString = descriptor.ConnectionMode == ViewerConnectionMode.Server
+        ? connectionService.BuildServerConnectionString(session)
+        : connectionService.BuildLocalConnectionString(session);
+
+    try
+    {
+        SpooledExport export = await exportService.CreateAsync(
+            new ExportSource
+            {
+                Sql = descriptor.Sql,
+                Parameters = descriptor.Parameters,
+                ConnectionMode = descriptor.ConnectionMode,
+                ConnectionString = connectionString,
+                TimeoutSeconds = Math.Max(1, options.Value.QueryTimeoutSeconds)
+            },
+            exportFormat,
+            context.RequestAborted).ConfigureAwait(false);
+
+        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers["X-SCDMS-Export-Rows"] = export.Rows.ToString(CultureInfo.InvariantCulture);
+        context.Response.Headers["X-SCDMS-Export-Bytes"] = export.Bytes.ToString(CultureInfo.InvariantCulture);
+        return Results.Stream(
+            async output =>
+            {
+                try
+                {
+                    await using FileStream file = new(
+                        export.FilePath,
+                        FileMode.Open,
+                        FileAccess.Read,
+                        FileShare.Read,
+                        bufferSize: 64 * 1024,
+                        FileOptions.Asynchronous | FileOptions.SequentialScan);
+                    await file.CopyToAsync(output, context.RequestAborted).ConfigureAwait(false);
+                }
+                finally
+                {
+                    exportService.Delete(export);
+                }
+            },
+            export.ContentType,
+            export.FileName);
+    }
+    catch (ExportLimitExceededException exception)
+    {
+        return Results.Json(new { error = exception.Message }, statusCode: StatusCodes.Status413PayloadTooLarge);
+    }
+    catch (OperationCanceledException)
+    {
+        throw;
+    }
+    catch (Exception exception)
+    {
+        return Results.BadRequest(new { error = exception.Message });
+    }
+});
+
+app.MapGet("/api/connections", (IStudioConnectionService connectionService) =>
+{
+    IReadOnlyList<ConnectionDescriptor> connections = connectionService.List();
+    return Results.Json(new
+    {
+        activeConnectionId = connections.FirstOrDefault(connection => connection.IsActive)?.Id,
+        connections
+    });
+});
+
+app.MapPost("/api/connections", async (
+    ConnectionRequest request,
+    IStudioConnectionService connectionService,
+    CancellationToken cancellationToken) =>
+{
+    try
+    {
+        ConnectionDescriptor connection = await connectionService
+            .ConnectAsync(request, cancellationToken)
+            .ConfigureAwait(false);
+        return Results.Created($"/api/connections/{connection.Id}", connection);
+    }
+    catch (OperationCanceledException)
+    {
+        throw;
+    }
+    catch (Exception exception)
+    {
+        return Results.BadRequest(new { error = exception.Message });
+    }
+});
+
+app.MapPost("/api/connections/{id:guid}/activate", async (
+    Guid id,
+    IStudioConnectionService connectionService,
+    CancellationToken cancellationToken) =>
+{
+    bool activated = await connectionService.ActivateAsync(id, cancellationToken).ConfigureAwait(false);
+    return activated ? Results.NoContent() : Results.NotFound();
+});
+
+app.MapPost("/api/connections/{id:guid}/safe-mode", async (
+    Guid id,
+    SetSafeModeRequest request,
+    IViewerConnectionService connectionService,
+    CancellationToken cancellationToken) =>
+{
+    bool updated = await connectionService.SetSafeModeAsync(id, request.Enabled, cancellationToken).ConfigureAwait(false);
+    return updated ? Results.NoContent() : Results.NotFound();
+});
+
+app.MapDelete("/api/connections/{id:guid}", async (
+    Guid id,
+    IStudioConnectionService connectionService,
+    CancellationToken cancellationToken) =>
+{
+    bool removed = await connectionService.RemoveAsync(id, cancellationToken).ConfigureAwait(false);
+    return removed ? Results.NoContent() : Results.NotFound();
+});
+
+app.MapGet("/api/workspace", async (
+    IViewerConnectionService connectionService,
+    IQueryWorkspaceStore workspaceStore,
+    CancellationToken cancellationToken) =>
+{
+    ViewerSessionState? session = connectionService.GetCurrentSession();
+    string? targetKey = ConnectionTargetKey.Build(session);
+    QueryWorkspaceState workspace = await workspaceStore.LoadAsync(cancellationToken).ConfigureAwait(false);
+
+    return Results.Json(new
+    {
+        targetKey,
+        savedQueries = workspace.SavedQueries
+            .Where(item => WorkspaceVisibility.IsVisibleForTarget(item.TargetKey, targetKey))
+            .ToArray(),
+        history = workspace.History
+            .Where(item => WorkspaceVisibility.IsVisibleForTarget(item.TargetKey, targetKey))
+            .Take(100)
+            .ToArray()
+    });
+});
+
+app.MapPost("/api/workspace/queries", async (
+    SaveWorkspaceQueryRequest request,
+    IViewerConnectionService connectionService,
+    IQueryWorkspaceStore workspaceStore,
+    CancellationToken cancellationToken) =>
+{
+    if (string.IsNullOrWhiteSpace(request.Sql))
+    {
+        return Results.BadRequest(new { error = "Enter SQL before saving a query." });
+    }
+
+    ViewerSessionState? session = connectionService.GetCurrentSession();
+    if (session is null)
+    {
+        return Results.Conflict(new { error = "Connect to a database before saving a query." });
+    }
+
+    string name = string.IsNullOrWhiteSpace(request.Name)
+        ? request.Sql.Trim().Length <= 60 ? request.Sql.Trim() : request.Sql.Trim()[..60]
+        : request.Name.Trim();
+    if (name.Length > 80)
+    {
+        name = name[..80];
+    }
+
+    string? targetKey = ConnectionTargetKey.Build(session);
+    QueryWorkspaceState workspace = await workspaceStore.LoadAsync(cancellationToken).ConfigureAwait(false);
+    DateTimeOffset now = DateTimeOffset.UtcNow;
+    SavedQueryItem saved = new()
+    {
+        Id = Guid.NewGuid(),
+        Name = name,
+        Sql = request.Sql,
+        ParametersJson = request.ParametersJson ?? string.Empty,
+        ConnectionMode = session.ConnectionMode,
+        TargetKey = targetKey,
+        TargetDisplay = session.DisplayTarget,
+        CreatedAtUtc = now,
+        LastUsedUtc = now
+    };
+
+    List<SavedQueryItem> savedQueries = workspace.SavedQueries
+        .Where(item => !WorkspaceVisibility.IsSameSavedQuerySlot(item, name, session.ConnectionMode, targetKey))
+        .Append(saved)
+        .ToList();
+
+    await workspaceStore.SaveAsync(new QueryWorkspaceState
+    {
+        SavedQueries = savedQueries,
+        History = workspace.History
+    }, cancellationToken).ConfigureAwait(false);
+
+    return Results.Created($"/api/workspace/queries/{saved.Id}", saved);
+});
+
+app.MapDelete("/api/workspace/queries/{id:guid}", async (
+    Guid id,
+    IViewerConnectionService connectionService,
+    IQueryWorkspaceStore workspaceStore,
+    CancellationToken cancellationToken) =>
+{
+    QueryWorkspaceState workspace = await workspaceStore.LoadAsync(cancellationToken).ConfigureAwait(false);
+    SavedQueryItem? saved = workspace.SavedQueries.FirstOrDefault(item => item.Id == id);
+    string? targetKey = ConnectionTargetKey.Build(connectionService.GetCurrentSession());
+    if (saved is null || !WorkspaceVisibility.IsVisibleForTarget(saved.TargetKey, targetKey))
+    {
+        return Results.NotFound();
+    }
+
+    await workspaceStore.SaveAsync(new QueryWorkspaceState
+    {
+        SavedQueries = workspace.SavedQueries.Where(item => item.Id != id).ToArray(),
+        History = workspace.History
+    }, cancellationToken).ConfigureAwait(false);
+
+    return Results.NoContent();
+});
+
+app.MapGet("/api/transactions", (
+    IViewerTransactionService transactionService,
+    IStudioCapabilityService capabilityService) =>
+{
+    ViewerTransactionState? state = transactionService.GetActiveTransaction();
+    FeatureCapability? feature = capabilityService.GetCurrent().Features
+        .FirstOrDefault(item => item.Id == "sql.transactions");
+    return Results.Json(new
+    {
+        active = state is not null,
+        supported = feature?.IsOffered == true,
+        reason = feature?.Reason,
+        transaction = state
+    });
+});
+
+app.MapPost("/api/transactions", async (
+    HttpContext context,
+    IViewerTransactionService transactionService,
+    IStudioCapabilityService capabilityService) =>
+{
+    bool supported = capabilityService.GetCurrent().Features
+        .FirstOrDefault(item => item.Id == "sql.transactions")?.IsOffered == true;
+    if (!supported)
+    {
+        return Results.Conflict(new { error = "Transactions are unavailable for this connection." });
+    }
+
+    try
+    {
+        ViewerTransactionState state = await transactionService
+            .BeginAsync(context.User?.Identity?.Name, context.RequestAborted)
+            .ConfigureAwait(false);
+        return Results.Created("/api/transactions", new { active = true, supported = true, transaction = state });
+    }
+    catch (InvalidOperationException exception)
+    {
+        return Results.Conflict(new { error = exception.Message });
+    }
+});
+
+app.MapPost("/api/transactions/commit", async (
+    IViewerTransactionService transactionService,
+    CancellationToken cancellationToken) =>
+{
+    try
+    {
+        await transactionService.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return Results.Json(new { active = false, supported = true });
+    }
+    catch (InvalidOperationException exception)
+    {
+        return Results.Conflict(new { error = exception.Message });
+    }
+});
+
+app.MapDelete("/api/transactions", async (
+    IViewerTransactionService transactionService,
+    CancellationToken cancellationToken) =>
+{
+    try
+    {
+        await transactionService.RollbackAsync(cancellationToken).ConfigureAwait(false);
+        return Results.Json(new { active = false, supported = true });
+    }
+    catch (InvalidOperationException exception)
+    {
+        return Results.Conflict(new { error = exception.Message });
+    }
+});
 
 // IMPORTANT: create the default "scdb" database on first launch — but only when no default
 // SharpCoreDB server is configured (container/server mode talks to that server over gRPC and

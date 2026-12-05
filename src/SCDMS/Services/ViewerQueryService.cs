@@ -40,6 +40,16 @@ public sealed class ViewerQueryService(
             throw new ArgumentException("Provide at least one SQL statement.", nameof(request));
         }
 
+        if (session.SafeModeEnabled && !request.ConfirmDestructive)
+        {
+            IReadOnlyList<SqlSafetyViolation> violations = SqlSafetyClassifier.FindDestructive(
+                [.. statements.Select(statement => new SqlStatement(statement, statement))]);
+            if (violations.Count > 0)
+            {
+                throw new SafeModeViolationException(violations);
+            }
+        }
+
         var parameters = ParseParameters(request.ParametersJson);
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -190,14 +200,18 @@ public sealed class ViewerQueryService(
 
     private async Task ReadGridFromDataReaderAsync(DbDataReader reader, QueryExecutionState state, CancellationToken cancellationToken)
     {
+        state.Rows.Clear();
+        state.Truncated = false;
+
+        // The gRPC client receives its column metadata with the first response frame, so the reader is
+        // primed once before the projection is read; a zero-row result then still reports its columns.
+        bool hasRow = await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+
         state.Columns = Enumerable.Range(0, reader.FieldCount)
             .Select(reader.GetName)
             .ToArray();
 
-        state.Rows.Clear();
-        state.Truncated = false;
-
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        while (hasRow)
         {
             if (state.Rows.Count >= _options.ResultRowLimit)
             {
@@ -216,6 +230,8 @@ public sealed class ViewerQueryService(
             {
                 Values = values
             });
+
+            hasRow = await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 

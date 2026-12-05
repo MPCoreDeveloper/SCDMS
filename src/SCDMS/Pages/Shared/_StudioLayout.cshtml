@@ -1,0 +1,83 @@
+@using SafeWebCore.Extensions
+@inject Microsoft.AspNetCore.Antiforgery.IAntiforgery Antiforgery
+@{
+    var cspNonce = Context.GetCspNonce();
+    var antiforgeryTokens = Antiforgery.GetAndStoreTokens(Context);
+}
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="scdb-request-verification-token" content="@antiforgeryTokens.RequestToken" />
+    <title>@ViewData["Title"] — SCDMS Studio</title>
+    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/capabilities.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/studio.css" asp-append-version="true" />
+    <script nonce="@cspNonce">
+        (function () {
+            var theme = localStorage.getItem('scdb-theme') || 'dark';
+            document.documentElement.setAttribute('data-theme', theme);
+        })();
+    </script>
+</head>
+<body class="studio-shell">
+    <header class="studio-header">
+        <a class="studio-header__brand" href="/studio" aria-label="SCDMS Studio home">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <rect x="2" y="3" width="16" height="3" rx="1" fill="currentColor" />
+                <rect x="2" y="8" width="10" height="2" rx="1" fill="currentColor" opacity=".7" />
+                <rect x="2" y="12" width="13" height="2" rx="1" fill="currentColor" opacity=".7" />
+            </svg>
+            <span>SCDMS</span>
+            <strong>Studio</strong>
+        </a>
+
+        <div class="studio-header__context">
+            <span class="studio-header__eyebrow">Connection</span>
+            <div class="studio-connection-picker">
+                <select id="studio-connection-select" class="studio-connection-select"
+                        aria-label="Active connection">
+                    <option value="">@ViewData["StudioTarget"]</option>
+                </select>
+                <button type="button" id="studio-connection-close" class="studio-connection-close"
+                        title="Close active connection" aria-label="Close active connection">×</button>
+                <button type="button" id="studio-safe-mode-toggle" class="studio-safe-mode-toggle"
+                        title="Toggle Safe Mode for the active connection">Safe Mode</button>
+            </div>
+            <span class="studio-header__target scdb-mono">@ViewData["StudioTarget"]</span>
+        </div>
+
+        <div class="studio-header__actions">
+            <button type="button" id="studio-open-palette" class="studio-header__link"
+                    title="Open Anything / command palette (Ctrl+O, Ctrl+K or Ctrl+Shift+P)">
+                Commands
+            </button>
+            <button type="button" id="scdb-capabilities-toggle" class="scdb-capabilities-toggle"
+                    aria-haspopup="dialog" aria-controls="scdb-capabilities-dialog">
+                Capabilities
+            </button>
+            <a class="studio-header__link" href="/">Classic UI</a>
+            <button type="button" id="studio-theme-toggle" class="studio-theme-toggle"
+                    title="Toggle theme" aria-label="Toggle theme">Theme</button>
+        </div>
+    </header>
+
+    <main class="studio-app">
+        @RenderBody()
+    </main>
+
+    <partial name="_CapabilitiesDialog" />
+
+    <dialog id="studio-command-palette" class="scdb-command-palette" aria-label="Studio command palette">
+        <input type="text" id="studio-command-input" class="scdb-input scdb-command-palette__input"
+               placeholder="Search commands, tables and saved queries…" autocomplete="off" aria-label="Search Studio commands" />
+        <ul id="studio-command-list" class="scdb-command-palette__list" aria-label="Studio commands"></ul>
+        <div class="scdb-command-palette__hint">Enter: run · Esc: close · ↑↓: navigate</div>
+    </dialog>
+
+    <script src="~/js/sql-editor.js" asp-append-version="true" nonce="@cspNonce"></script>
+    <script src="~/js/capabilities.js" asp-append-version="true" nonce="@cspNonce"></script>
+    <script src="~/js/studio.js" asp-append-version="true" nonce="@cspNonce"></script>
+</body>
+</html>

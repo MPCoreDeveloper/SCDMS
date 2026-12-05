@@ -16,6 +16,7 @@ public sealed class IndexModel(
     IMetadataService metadataService,
     IViewerQueryService viewerQueryService,
     ISampleDatabaseCatalog sampleDatabaseCatalog,
+    IStudioCapabilityService capabilityService,
     IOptions<ScdmsOptions> options) : PageModel
 {
     private readonly IRecentConnectionsStore _recentConnectionsStore = recentConnectionsStore;
@@ -25,6 +26,7 @@ public sealed class IndexModel(
     private readonly IMetadataService _metadataService = metadataService;
     private readonly IViewerQueryService _viewerQueryService = viewerQueryService;
     private readonly ISampleDatabaseCatalog _sampleDatabaseCatalog = sampleDatabaseCatalog;
+    private readonly IStudioCapabilityService _capabilityService = capabilityService;
     private readonly ScdmsOptions _options = options.Value;
 
     private const string Localhost = "localhost";
@@ -79,6 +81,8 @@ public sealed class IndexModel(
 
     [TempData]
     public string? ErrorMessage { get; set; }
+
+    public IReadOnlyList<SqlSafetyViolation> SafeModeViolations { get; private set; } = [];
 
     public IReadOnlyList<ConnectionProfile> RecentConnections { get; private set; } = [];
 
@@ -140,6 +144,9 @@ public sealed class IndexModel(
 
     public bool IsTransactionActive => ActiveTransaction is not null;
 
+    public bool IsTransactionFeatureAvailable => _capabilityService.GetCurrent().Features
+        .FirstOrDefault(feature => feature.Id == "sql.transactions")?.IsOffered == true;
+
     public string? ActiveTargetKey => BuildTargetKey(
         ActiveSession?.ConnectionMode,
         ActiveSession?.LocalDatabasePath,
@@ -153,7 +160,7 @@ public sealed class IndexModel(
     /// Loads local viewer startup data.
     /// </summary>
     /// <returns>A task that completes when page data is prepared.</returns>
-    public async Task OnGetAsync()
+    public async Task<IActionResult?> OnGetAsync([FromQuery] string? returnUrl = null)
     {
         await LoadPageStateAsync(HttpContext.RequestAborted).ConfigureAwait(false);
 
@@ -175,6 +182,13 @@ public sealed class IndexModel(
                 await ConnectToDefaultDatabaseAsync(HttpContext.RequestAborted).ConfigureAwait(false);
             }
         }
+
+        if (IsConnected && !string.IsNullOrWhiteSpace(returnUrl) && Url.IsLocalUrl(returnUrl))
+        {
+            return LocalRedirect(returnUrl);
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -259,6 +273,28 @@ public sealed class IndexModel(
     }
 
     /// <summary>
+    /// Toggles Safe Mode for the active connection.
+    /// </summary>
+    /// <returns>The viewer page result.</returns>
+    public async Task<IActionResult> OnPostToggleSafeModeAsync()
+    {
+        ViewerSessionState? session = _viewerConnectionService.GetCurrentSession();
+        if (session is null || _viewerConnectionService.ActiveConnectionId is not Guid id)
+        {
+            ErrorMessage = "No active database connection is available.";
+            return RedirectToPage();
+        }
+
+        await _viewerConnectionService
+            .SetSafeModeAsync(id, !session.SafeModeEnabled, HttpContext.RequestAborted)
+            .ConfigureAwait(false);
+        StatusMessage = session.SafeModeEnabled
+            ? "Safe Mode disabled for the active connection."
+            : "Safe Mode enabled for the active connection.";
+        return RedirectToPage();
+    }
+
+    /// <summary>
     /// Disconnects the current browser session from the active database.
     /// </summary>
     /// <returns>The viewer page result.</returns>
@@ -267,7 +303,10 @@ public sealed class IndexModel(
         await _transactionService.ClearAsync(HttpContext.RequestAborted).ConfigureAwait(false);
         await _viewerConnectionService.DisconnectAsync(HttpContext.RequestAborted).ConfigureAwait(false);
         SetUserDisconnectedFlag();
-        StatusMessage = "Disconnected from the active database.";
+        ViewerSessionState? next = _viewerConnectionService.GetCurrentSession();
+        StatusMessage = next is null
+            ? "Disconnected from the active database."
+            : $"Disconnected. Active connection is now {next.Name}.";
         return RedirectToPage();
     }
 
@@ -614,6 +653,7 @@ public sealed class IndexModel(
             LocalDatabasePath = profile.LocalDatabasePath ?? string.Empty,
             LocalStorageMode = profile.LocalStorageMode,
             LocalReadOnly = profile.LocalReadOnly,
+            SafeModeEnabled = profile.SafeModeEnabled,
             ServerHost = profile.ServerHost ?? Localhost,
             ServerPort = profile.ServerPort,
             ServerUseSsl = profile.ServerUseSsl,
@@ -660,6 +700,12 @@ public sealed class IndexModel(
             {
                 StatusMessage = $"{QueryResult.Summary} Schema metadata reloaded.";
             }
+        }
+        catch (SafeModeViolationException ex)
+        {
+            SafeModeViolations = ex.Violations;
+            ErrorMessage = $"{ex.Message} Review the findings and confirm to continue.";
+            await LoadPageStateAsync(HttpContext.RequestAborted, preserveFormValues: true).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -972,6 +1018,7 @@ public sealed class IndexModel(
             LocalDatabasePath = session.LocalDatabasePath,
             LocalStorageMode = session.LocalStorageMode,
             LocalReadOnly = session.LocalReadOnly,
+            SafeModeEnabled = session.SafeModeEnabled,
             ServerHost = session.ServerHost,
             ServerPort = session.ServerPort,
             ServerUseSsl = session.ServerUseSsl,
@@ -1132,7 +1179,7 @@ public sealed class IndexModel(
         ServerHost = Localhost,
         ServerPort = 5001,
         ServerUseSsl = true,
-        ServerPreferHttp3 = true,
+        ServerPreferHttp3 = false,
         ServerDatabase = "master",
         ServerUsername = "anonymous"
     };

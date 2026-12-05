@@ -1,0 +1,193 @@
+/* Capability contract dialog — intentionally quiet, text-first and accessible. */
+.scdb-capabilities-toggle {
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    margin-left: 8px;
+    padding: 2px 9px;
+    border: 1px solid var(--scdb-chrome-border);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--scdb-chrome-text);
+    font: inherit;
+    font-size: 11px;
+    letter-spacing: 0.02em;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.scdb-capabilities-toggle:hover,
+.scdb-capabilities-toggle:focus-visible {
+    border-color: var(--scdb-ok);
+    color: var(--scdb-ok);
+}
+
+.scdb-capabilities-dialog {
+    position: fixed;
+    inset: 0;
+    width: min(760px, 94vw);
+    max-height: min(760px, 88vh);
+    margin: auto;
+    padding: 0;
+    border: 1px solid var(--scdb-panel-border);
+    border-radius: 8px;
+    background: var(--scdb-panel-bg);
+    color: var(--scdb-editor-text);
+    box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55);
+    overflow: hidden;
+}
+
+.scdb-capabilities-dialog[open] {
+    display: flex;
+    flex-direction: column;
+}
+
+.scdb-capabilities-dialog::backdrop {
+    background: rgba(8, 10, 14, 0.62);
+    backdrop-filter: blur(3px);
+}
+
+.scdb-capabilities-dialog__header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 16px 18px;
+    border-bottom: 1px solid var(--scdb-panel-border);
+}
+
+.scdb-capabilities-dialog__header h3 {
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+}
+
+.scdb-capabilities-dialog__summary {
+    margin: 4px 0 0;
+    color: var(--scdb-chrome-text-mute);
+    font-family: var(--scdb-editor-font);
+    font-size: 11px;
+}
+
+.scdb-capabilities-dialog__body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 16px 18px 20px;
+}
+
+.scdb-capabilities-dialog__status {
+    min-height: 18px;
+    margin-bottom: 12px;
+    color: var(--scdb-chrome-text-mute);
+    font-size: 12px;
+}
+
+.scdb-capabilities-meta {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 5px 16px;
+    margin: 0 0 16px;
+    padding: 12px 14px;
+    border: 1px solid var(--scdb-panel-border);
+    border-radius: 5px;
+    background: var(--scdb-content-bg);
+    font-size: 12px;
+}
+
+.scdb-capabilities-meta dt {
+    color: var(--scdb-chrome-text-mute);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-size: 10px;
+    align-self: center;
+}
+
+.scdb-capabilities-meta dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.scdb-capabilities-list {
+    display: grid;
+    gap: 8px;
+}
+
+.scdb-capability {
+    padding: 10px 12px;
+    border: 1px solid var(--scdb-panel-border);
+    border-left-width: 3px;
+    border-radius: 5px;
+    background: var(--scdb-content-bg);
+}
+
+.scdb-capability--ready { border-left-color: var(--scdb-ok); }
+.scdb-capability--limited { border-left-color: var(--scdb-warn); }
+.scdb-capability--unknown { border-left-color: var(--scdb-chrome-text-mute); }
+.scdb-capability--unavailable { border-left-color: var(--scdb-error); }
+
+.scdb-capability__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.scdb-capability__id {
+    color: var(--scdb-editor-text);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.scdb-capability__state {
+    flex-shrink: 0;
+    padding: 1px 7px;
+    border: 1px solid currentColor;
+    border-radius: 999px;
+    font-size: 10px;
+    letter-spacing: 0.03em;
+}
+
+.scdb-capability__state--ready { color: var(--scdb-ok); }
+.scdb-capability__state--limited { color: var(--scdb-warn); }
+.scdb-capability__state--unknown { color: var(--scdb-chrome-text-mute); }
+.scdb-capability__state--unavailable { color: var(--scdb-error); }
+
+.scdb-capability__states {
+    margin: 5px 0 0;
+    color: var(--scdb-chrome-text-mute);
+    font-family: var(--scdb-editor-font);
+    font-size: 10px;
+}
+
+.scdb-capability__reason {
+    margin: 6px 0 0;
+    color: var(--scdb-chrome-text-mute);
+    font-size: 11px;
+    line-height: 1.45;
+}
+
+.scdb-capabilities-dialog__footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 12px 18px;
+    border-top: 1px solid var(--scdb-panel-border);
+    background: var(--scdb-chrome-bg);
+}
+
+@media (max-width: 640px) {
+    .scdb-capabilities-toggle {
+        display: none;
+    }
+
+    .scdb-capabilities-dialog {
+        width: 96vw;
+        max-height: 92vh;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .scdb-capabilities-dialog {
+        scroll-behavior: auto;
+    }
+}

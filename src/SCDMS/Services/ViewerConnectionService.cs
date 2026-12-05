@@ -1,5 +1,3 @@
-using System.Text.Json;
-using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Options;
 using SharpCoreDB;
 using SharpCoreDB.Client;
@@ -10,32 +8,35 @@ using Scdms.Models;
 namespace Scdms.Services;
 
 /// <summary>
-/// Stores active viewer connection state in the current ASP.NET Core session.
+/// Creates and validates viewer connections and delegates multi-connection persistence to
+/// <see cref="IConnectionRegistry"/>.
 /// </summary>
 public sealed class ViewerConnectionService(
     DatabaseFactory databaseFactory,
-    IHttpContextAccessor httpContextAccessor,
-    IOptions<ScdmsOptions> options) : IViewerConnectionService
+    IOptions<ScdmsOptions> options,
+    IConnectionRegistry registry) : IViewerConnectionService
 {
-    private const string SessionKey = "Scdms.ActiveConnection";
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-
     private readonly DatabaseFactory _databaseFactory = databaseFactory;
-    private readonly IHttpContextAccessor _httpContextAccessor = httpContextAccessor;
     private readonly ScdmsOptions _options = options.Value;
+    private readonly IConnectionRegistry _registry = registry;
 
     /// <inheritdoc />
-    public ViewerSessionState? GetCurrentSession()
-    {
-        var session = GetSession();
-        var serializedState = session.GetString(SessionKey);
-        return string.IsNullOrWhiteSpace(serializedState)
-            ? null
-            : JsonSerializer.Deserialize<ViewerSessionState>(serializedState, JsonOptions);
-    }
+    public Guid? ActiveConnectionId => _registry.ActiveConnectionId;
 
     /// <inheritdoc />
-    public async Task<ViewerSessionState> ConnectAsync(ConnectionRequest request, CancellationToken cancellationToken = default)
+    public IReadOnlyList<RegisteredConnection> GetConnections() => _registry.GetAll();
+
+    /// <inheritdoc />
+    public ViewerSessionState? GetCurrentSession() => _registry.GetActiveSession();
+
+    /// <inheritdoc />
+    public async Task<ViewerSessionState> ConnectAsync(ConnectionRequest request, CancellationToken cancellationToken = default) =>
+        (await ConnectRegisteredAsync(request, cancellationToken).ConfigureAwait(false)).Session;
+
+    /// <inheritdoc />
+    public async Task<RegisteredConnection> ConnectRegisteredAsync(
+        ConnectionRequest request,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
         cancellationToken.ThrowIfCancellationRequested();
@@ -48,18 +49,56 @@ public sealed class ViewerConnectionService(
 
         await ValidateConnectivityAsync(sessionState, cancellationToken).ConfigureAwait(false);
 
-        var session = GetSession();
-        session.SetString(SessionKey, JsonSerializer.Serialize(sessionState, JsonOptions));
+        string? targetKey = ConnectionTargetKey.Build(sessionState);
+        IReadOnlyList<RegisteredConnection> connections = _registry.GetAll();
+        RegisteredConnection? existing = connections.FirstOrDefault(connection =>
+            string.Equals(ConnectionTargetKey.Build(connection.Session), targetKey, StringComparison.Ordinal));
+        if (existing is null && connections.Count >= Math.Max(1, _options.MaxConnections))
+        {
+            throw new InvalidOperationException(
+                $"At most {Math.Max(1, _options.MaxConnections)} connections can be open at once. Close a connection and try again.");
+        }
 
-        return sessionState;
+        return _registry.Upsert(sessionState, existing?.Id, activate: true);
+    }
+
+    /// <inheritdoc />
+    public Task<bool> ActivateConnectionAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(_registry.Activate(id));
+    }
+
+    /// <inheritdoc />
+    public Task<bool> RemoveConnectionAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(_registry.Remove(id));
+    }
+
+    /// <inheritdoc />
+    public Task<bool> SetSafeModeAsync(Guid id, bool enabled, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        RegisteredConnection? connection = _registry.Get(id);
+        if (connection is null)
+        {
+            return Task.FromResult(false);
+        }
+
+        _registry.Upsert(connection.Session with { SafeModeEnabled = enabled }, id, activate: false);
+        return Task.FromResult(true);
     }
 
     /// <inheritdoc />
     public Task DisconnectAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var session = GetSession();
-        session.Remove(SessionKey);
+        if (_registry.ActiveConnectionId is Guid activeId)
+        {
+            _registry.Remove(activeId);
+        }
+
         return Task.CompletedTask;
     }
 
@@ -175,6 +214,7 @@ public sealed class ViewerConnectionService(
             LocalDatabasePath = normalizedPath,
             LocalStorageMode = request.LocalStorageMode,
             LocalReadOnly = request.LocalReadOnly,
+            SafeModeEnabled = request.SafeModeEnabled,
             Password = request.Password,
             ConnectedAtUtc = DateTimeOffset.UtcNow
         };
@@ -196,6 +236,7 @@ public sealed class ViewerConnectionService(
             ServerPreferHttp3 = request.ServerPreferHttp3,
             ServerDatabase = request.ServerDatabase.Trim(),
             ServerUsername = request.ServerUsername.Trim(),
+            SafeModeEnabled = request.SafeModeEnabled,
             Password = request.Password,
             ConnectedAtUtc = DateTimeOffset.UtcNow
         };
@@ -254,7 +295,4 @@ public sealed class ViewerConnectionService(
             ?? localDatabasePath
             ?? "local-database";
     }
-
-    private ISession GetSession() => _httpContextAccessor.HttpContext?.Session
-        ?? throw new InvalidOperationException("The current HTTP session is not available.");
 }

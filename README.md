@@ -2,7 +2,8 @@
 
 **SCDMS** is the official database studio for [SharpCoreDB](https://github.com/MPCoreDeveloper/SharpCoreDB) — like SSMS, but for SharpCoreDB. A local-first, cross-platform web UI that runs on your machine and opens in your browser.
 
-- 🔎 Table explorer & metadata browser (columns, indexes, triggers)
+- 🔎 Table explorer & metadata browser (columns, primary/unique keys, `_rowid`, indexes, triggers)
+- 📊 Bounded data activity with sorting, staged cell/row editing and atomic local saves
 - ⚡ SQL editor with multi-statement execution, named parameters, saved queries & history
 - 🔀 Local databases (directory or single-file `.scdb`) **and** remote SharpCoreDB servers (gRPC)
 - 🛡️ Secure-by-default: HTTPS, SafeWebCore strict A+ headers, no password persistence
@@ -28,6 +29,17 @@ After install, start SCDMS from your Start Menu / app launcher, or:
 scdms-open   # starts the server and opens https://localhost:5443
 scdms        # starts the server only
 ```
+
+The new asynchronous studio shell is available at `https://localhost:5443/studio`. The classic UI
+remains available at `/` while feature parity is completed. Studio keeps multiple local/server
+connections open and lets you switch them from the header; credentials remain server-side and each
+connection carries its own capability contract. Successful resultsets can be exported as full CSV or
+JSON through a server-side spooler. Safe Mode is on by default and requires explicit confirmation for
+DROP/TRUNCATE/ALTER and unbounded UPDATE/DELETE. See [docs/multi-connection.md](docs/multi-connection.md),
+[docs/exports.md](docs/exports.md) and [docs/safe-mode.md](docs/safe-mode.md). Studio commands and
+shortcuts are listed in [docs/studio-shortcuts.md](docs/studio-shortcuts.md). Object inspection and
+Open Anything are described in [docs/object-explorer.md](docs/object-explorer.md). The staged Data activity and its
+engine limits are documented in [docs/data-preview.md](docs/data-preview.md).
 
 > **First launch:** SCDMS serves HTTPS with a locally generated, self-signed `localhost` certificate (there is no .NET SDK to piggyback on). Accept the one-time browser warning, or trust the certificate via your OS certificate store. See [docs/usage.md](docs/usage.md).
 
@@ -56,16 +68,27 @@ On first start, SCDMS automatically migrates your existing `%LOCALAPPDATA%\Sharp
 
 ## Build from source
 
-Requires the .NET 10 SDK:
+Requires the .NET 11 SDK:
 
 ```bash
 git clone https://github.com/MPCoreDeveloper/SCDMS.git
 cd SCDMS
 dotnet build SCDMS.slnx
+dotnet test tests/SCDMS.Tests/SCDMS.Tests.csproj
 dotnet run --project src/SCDMS/SCDMS.csproj
 ```
 
-Dev launchers: `scripts/launch.ps1` (Windows), `scripts/launch.sh` (Linux/macOS). Smoke test: `scripts/smoke-test.ps1`.
+Dev launchers: `scripts/launch.ps1` (Windows), `scripts/launch.sh` (Linux/macOS). Smoke test: `scripts/smoke-test.ps1`. Performance baseline: `scripts/performance-baseline.ps1`.
+
+Mutation testing uses Stryker.NET against the xUnit.net v3 suite:
+
+```bash
+dotnet tool restore
+cd tests/SCDMS.Tests
+dotnet stryker --config-file stryker-config.json
+```
+
+Browser E2E tests use Playwright with xUnit.net v3; see [tests/SCDMS.E2E](tests/SCDMS.E2E/README.md) for browser installation and commands.
 
 ## Release process (maintainers)
 
@@ -77,6 +100,18 @@ Dev launchers: `scripts/launch.ps1` (Windows), `scripts/launch.sh` (Linux/macOS)
 ## Docker & gRPC deployments
 
 SCDMS is container-ready and talks to SharpCoreDB **exclusively over gRPC** in server mode.
+
+> **Server-mode status:** verified against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.5`. Server mode is
+> feature-complete for a database studio: `Connect` issues the JWT the client sends as `Bearer`, queries,
+> parameter binding, result metadata (names *and* types, also for zero-row results), `sqlite_master`,
+> `rowsAffected`, `GetSchema`, and **real server transactions** work — `Begin/Commit/Rollback` enlist the
+> statements, so staged editing runs in one server transaction. SharpCoreDB 2.3.5 rolls a session's storage
+> transaction back on every removal path and now runs the 30-minute expiry sweep, so a client that vanishes
+> without disconnecting can no longer block transactions for the life of the process — at worst until its
+> session is reaped ([#563](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/563) is fixed). The image
+> ships the development accounts `admin`/`writer`/`reader`; supply the password through
+> `SCDMS__DefaultServerUsername` / `SCDMS__DefaultServerPassword`. Verify any deployment with
+> [`tools/ServerProbe`](tools/ServerProbe/Program.cs).
 
 **Container defaults:** plain HTTP on `:8080`, bind `0.0.0.0`, data in `/app/data` — TLS is terminated by a reverse proxy that holds a publicly trusted certificate (e.g. Caddy + Let's Encrypt). The SCDMS gRPC client connects to the server through that proxy and validates the public certificate.
 
@@ -110,6 +145,9 @@ Requires the published images `ghcr.io/mpcoredeveloper/sharpcoredb-server` (publ
 ## Documentation
 
 - [Run & test guide — Docker Compose + .NET Aspire](docs/container-and-aspire-guide.md)
+- [Asynchronous execution API](docs/execution-api.md)
+- [Performance baseline](docs/performance-baseline.md)
+- [Architecture decision records](docs/adr/README.md)
 
 - [Usage & configuration](docs/usage.md)
 - [.NET Aspire integration (design & status)](docs/aspire.md)

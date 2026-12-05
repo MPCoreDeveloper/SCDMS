@@ -1,5 +1,5 @@
 # ── SCDMS ──
-# Multi-stage build for the .NET 10 production container.
+# Multi-stage build for the .NET 11 production container.
 # Image: ghcr.io/mpcoredeveloper/scdms
 #
 # Container defaults: plain HTTP on :8080 (TLS terminated by a reverse proxy that
@@ -7,7 +7,7 @@
 # All runtime configuration is supplied through SCDMS__* environment variables.
 
 # ── Stage 1: Build ──
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 
 # Copy solution-level files first for layer caching
@@ -26,7 +26,7 @@ RUN dotnet publish src/SCDMS/SCDMS.csproj \
     -o /app/publish
 
 # ── Stage 2: Runtime ──
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
 WORKDIR /app
 
 # Install curl for the container HEALTHCHECK

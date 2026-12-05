@@ -1,0 +1,22 @@
+<dialog id="scdb-capabilities-dialog" class="scdb-capabilities-dialog"
+        aria-labelledby="scdb-capabilities-title">
+    <div class="scdb-capabilities-dialog__header">
+        <div>
+            <h3 id="scdb-capabilities-title" class="scdb-no-margin">Connection capabilities</h3>
+            <p id="scdb-capabilities-summary" class="scdb-capabilities-dialog__summary">Loading…</p>
+        </div>
+        <button type="button" id="scdb-capabilities-close" class="scdb-snippet-dialog__close"
+                aria-label="Close capabilities">✕</button>
+    </div>
+    <div class="scdb-capabilities-dialog__body">
+        <div id="scdb-capabilities-status" class="scdb-capabilities-dialog__status" role="status" aria-live="polite">
+            Reading the current connection…
+        </div>
+        <dl id="scdb-capabilities-meta" class="scdb-capabilities-meta" hidden></dl>
+        <div id="scdb-capabilities-list" class="scdb-capabilities-list"></div>
+    </div>
+    <div class="scdb-capabilities-dialog__footer">
+        <button type="button" id="scdb-capabilities-refresh" class="scdb-btn scdb-btn--secondary">Refresh</button>
+        <button type="button" id="scdb-capabilities-done" class="scdb-btn scdb-btn--primary">Close</button>
+    </div>
+</dialog>

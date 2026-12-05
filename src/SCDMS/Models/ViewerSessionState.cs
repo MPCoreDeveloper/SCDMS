@@ -15,13 +15,16 @@ public sealed record class ViewerSessionState
 
     public bool LocalReadOnly { get; init; }
 
+    /// <summary>When true, destructive statements require explicit confirmation before execution.</summary>
+    public bool SafeModeEnabled { get; init; } = true;
+
     public string? ServerHost { get; init; }
 
     public int ServerPort { get; init; } = 5001;
 
     public bool ServerUseSsl { get; init; } = true;
 
-    public bool ServerPreferHttp3 { get; init; } = true;
+    public bool ServerPreferHttp3 { get; init; } = false;
 
     public string? ServerDatabase { get; init; }
 

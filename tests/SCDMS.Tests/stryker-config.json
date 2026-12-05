@@ -1,0 +1,36 @@
+{
+  "stryker-config": {
+    "project": "SCDMS.csproj",
+    "test-runner": "mtp",
+    "target-framework": "net11.0",
+    "mutate": [
+      "Services/CsvImportBuilder.cs",
+      "Services/CapabilityContractBuilder.cs",
+      "Services/CatalogService.cs",
+      "Services/ConnectionRegistry.cs",
+      "Services/ConnectionTargetKey.cs",
+      "Services/EngineVersionResolver.cs",
+      "Services/ExportValueFormatter.cs",
+      "Services/SqlParameterParser.cs",
+      "Services/SqlStatementParser.cs",
+      "Services/TableDataEditService.cs",
+      "Services/TableDataService.cs",
+      "Services/WorkspaceVisibility.cs",
+      "Models/DatabaseCapabilities.cs",
+      "Models/ViewerSessionState.cs"
+    ],
+    "mutation-level": "Standard",
+    "coverage-analysis": "perTest",
+    "reporters": [
+      "cleartext",
+      "html",
+      "json"
+    ],
+    "break-on-initial-test-failure": true,
+    "thresholds": {
+      "high": 95,
+      "low": 90,
+      "break": 85
+    }
+  }
+}
