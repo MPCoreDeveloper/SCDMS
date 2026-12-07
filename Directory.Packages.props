@@ -32,7 +32,7 @@
     <!-- Aspire hosting integration for the SharpCoreDB server container; aligned with the engine and
          client on 2.3.6 (see above). -->
     <PackageVersion Include="SharpCoreDB.Aspire.Hosting" Version="$(SharpCoreDBAspireVersion)" />
-    <PackageVersion Include="SafeWebCore" Version="1.7.0" />
+    <PackageVersion Include="SafeWebCore" Version="1.10.0" />
     <PackageVersion Include="SharpDispatch" Version="1.0.2" />
     <!-- Model Context Protocol C# SDK (server-side; see McpSdkVersion). -->
     <PackageVersion Include="ModelContextProtocol" Version="$(McpSdkVersion)" />
