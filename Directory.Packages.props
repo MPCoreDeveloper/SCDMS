@@ -44,7 +44,7 @@
          Pin 17.0.1 across SCDMS and the AppHost: newest patch of the 17.0 line. -->
     <PackageVersion Include="Aspire.Hosting" Version="17.0.1" />
     <!-- xUnit v3 on Microsoft.Testing.Platform (net11). -->
-    <PackageVersion Include="xunit.v3.mtp-v2" Version="4.0.3" />
+    <PackageVersion Include="xunit.v3.mtp-v2" Version="4.0.4" />
     <!-- Browser E2E library (xUnit v3 test assembly consumes the Playwright API directly). -->
     <PackageVersion Include="Microsoft.Playwright" Version="1.65.2" />
   </ItemGroup>
