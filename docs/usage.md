@@ -281,7 +281,25 @@ dotnet build src/SCDMS/SCDMS.csproj
 dotnet run --project src/SCDMS/SCDMS.csproj
 ```
 
-## Operational notes
+## Converting between storage layouts
+
+A local database can be converted between the directory (multi-file) and single-file (`.scdb`) layout:
+
+| Endpoint | Body | Behaviour |
+|---|---|---|
+| `POST /api/database/convert` | `{ "targetPath": "…", "targetPassword": "…" }` | Logical copy into the new path; a `.scdb` suffix selects the single-file layout |
+
+- The copy goes through the engine (`ScdbMigrator`), **not** a block copy: the schema is replayed as DDL
+  (tables with their CHECK constraints and column extras, then indexes, views and procedures) and the rows
+  are copied with SQL, so every constraint, default and codec behaves as in a freshly created database.
+  `tablesCopied` and `rowsCopied` report what it did.
+- **The source is never modified**, and SCDMS keeps the session on it: connect to `targetPath` with
+  `targetPassword` to use the copy (which is why a target password is required — a conversion must not hand
+  back less protection than the source had).
+- An existing target is refused (`409`) — a conversion never overwrites a database — and so is a server
+  connection (a server database is converted on the server) or a read-only local connection.
+- The capability contract reports this as `admin.convert-storage`, with the reason when it is unavailable.
+
 
 - Keep TLS enabled for server mode in production.
 - Use strong database/server passwords.

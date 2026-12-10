@@ -20,6 +20,7 @@ internal static class ScdmsEndpoints
         MapDataPreview(app);
         MapDataChanges(app);
         MapDatabaseAccounts(app);
+        MapDatabaseStorageConversion(app);
         MapAntiforgery(app);
         MapExecutionStart(app);
         MapExecutionRead(app);
@@ -142,6 +143,37 @@ internal static class ScdmsEndpoints
 
                 await connectionService.DisconnectAsync(cancellationToken).ConfigureAwait(false);
                 return Results.Json(outcome);
+            }
+            catch (InvalidOperationException exception)
+            {
+                return Results.Conflict(new { error = exception.Message });
+            }
+            catch (ArgumentException exception)
+            {
+                return Results.BadRequest(new { error = exception.Message });
+            }
+        });
+    }
+
+    private static void MapDatabaseStorageConversion(WebApplication app)
+    {
+        // Directory ⇄ single-file conversion through the engine's logical copy (SharpCoreDB 2.3.9): schema as
+        // DDL, rows as SQL, so CHECK constraints, indexes, views, procedures and the user store travel. Local
+        // only — a server database is converted on the server — and the source is never modified, so this can
+        // run while the session keeps using it.
+        app.MapPost("/api/database/convert", async (
+            DatabaseConversionRequest request,
+            IDatabaseStorageConversionService conversionService,
+            CancellationToken cancellationToken) =>
+        {
+            try
+            {
+                DatabaseConversionOutcome outcome = await conversionService
+                    .ConvertAsync(request.TargetPath, request.TargetPassword, cancellationToken)
+                    .ConfigureAwait(false);
+                return outcome.Success
+                    ? Results.Json(outcome)
+                    : Results.Conflict(new { error = outcome.Error ?? "The database could not be converted." });
             }
             catch (InvalidOperationException exception)
             {

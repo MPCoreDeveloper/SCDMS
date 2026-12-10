@@ -132,6 +132,7 @@ builder.Services.AddScoped<ICatalogService, CatalogService>();
         builder.Services.AddScoped<ITableDataService, TableDataService>();
         builder.Services.AddScoped<ITableDataEditService, TableDataEditService>();
         builder.Services.AddScoped<IDatabaseAccountService, DatabaseAccountService>();
+        builder.Services.AddScoped<IDatabaseStorageConversionService, DatabaseStorageConversionService>();
         builder.Services.AddSingleton<CapabilityContractBuilder>();
         builder.Services.AddScoped<IStudioCapabilityService, StudioCapabilityService>();
 builder.Services.AddScoped<IStudioConnectionService, StudioConnectionService>();

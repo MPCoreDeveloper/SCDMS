@@ -57,6 +57,7 @@ public sealed class CapabilityContractBuilderTests
                 "admin.backup",
                 "admin.users",
                 "admin.password",
+                "admin.convert-storage",
                 "server.metrics"
             ],
             contract.Features.Select(feature => feature.Id));

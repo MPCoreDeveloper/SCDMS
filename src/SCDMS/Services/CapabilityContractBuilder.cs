@@ -108,6 +108,11 @@ public sealed class CapabilityContractBuilder
             AccountAdminEngineState(isServer),
             AccountAdminStudioState(session, isServer),
             AccountAdminReason(isServer, session.LocalReadOnly)),
+        Feature(
+            "admin.convert-storage",
+            AccountAdminEngineState(isServer),
+            AccountAdminStudioState(session, isServer),
+            ConvertStorageReason(isServer, session.LocalReadOnly)),
         Feature("server.metrics", ServerMetricsEngineState(isServer), CapabilityState.Unavailable, ServerMetricsReason(isServer))
     ];
 
@@ -134,6 +139,24 @@ public sealed class CapabilityContractBuilder
             : "SharpCoreDB 2.3.9 manages database users on both storage layouts (GetUsers/DeleteUser/"
                 + "ChangeUserPassword) and rotates the master password through DatabaseFactory.ChangePassword; "
                 + "SCDMS drops the session after a rotation, so reconnect with the new password.";
+    }
+
+    /// <summary>
+    /// A storage-format conversion is a local engine operation (SharpCoreDB 2.3.9's logical copy); the gRPC
+    /// contract exposes no equivalent, so the engine side is only available on a local connection.
+    /// </summary>
+    private static string ConvertStorageReason(bool isServer, bool localReadOnly)
+    {
+        if (isServer)
+        {
+            return "A server database is converted on the server; the gRPC contract exposes no storage-format conversion.";
+        }
+
+        return localReadOnly
+            ? "This local connection is read-only, so its database cannot be converted."
+            : "SharpCoreDB 2.3.9 converts a database between the directory and single-file layouts through a "
+                + "logical copy (schema as DDL, rows as SQL) that carries CHECK constraints, indexes, views, "
+                + "procedures and the user store; the source is never modified.";
     }
 
     private static CapabilityState TransactionStudioState(ViewerSessionState session, bool isServer) =>
