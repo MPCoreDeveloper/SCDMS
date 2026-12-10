@@ -194,9 +194,8 @@ public sealed class ScdmsMcpTools
         }
 
         string trimmedSql = sql.Trim();
-        string queryName = string.IsNullOrWhiteSpace(name)
-            ? (trimmedSql.Length <= 60 ? trimmedSql : trimmedSql[..60])
-            : name.Trim();
+        string fallbackName = trimmedSql.Length <= 60 ? trimmedSql : trimmedSql[..60];
+        string queryName = string.IsNullOrWhiteSpace(name) ? fallbackName : name.Trim();
         if (queryName.Length > 80)
         {
             queryName = queryName[..80];

@@ -15,6 +15,10 @@ public sealed class DatabaseAccountServiceTests
 {
     private const string MasterPassword = "accounts-test-password";
 
+    private const string Alice = "alice";
+
+    private const string Bob = "bob";
+
     [Fact]
     public async Task Accounts_ListChangesOnePasswordAndDeleteAUser()
     {
@@ -25,26 +29,26 @@ public sealed class DatabaseAccountServiceTests
             var service = new DatabaseAccountService(FakeConnectionService.Local(databasePath), factory);
 
             DatabaseAccountsInfo accounts = await service.GetAccountsAsync(TestContext.Current.CancellationToken);
-            Assert.Equal(["alice", "bob"], accounts.Users);
+            Assert.Equal([Alice, Bob], accounts.Users);
             Assert.True(accounts.CanChangeMasterPassword);
             Assert.Null(accounts.UnavailableReason);
 
             Assert.True(await service.ChangeUserPasswordAsync(
-                "alice", "alice-pass", "alice-next", TestContext.Current.CancellationToken));
+                Alice, "alice-pass", "alice-next", TestContext.Current.CancellationToken));
             Assert.False(await service.ChangeUserPasswordAsync(
-                "alice", "not-alice-pass", "ignored", TestContext.Current.CancellationToken));
+                Alice, "not-alice-pass", "ignored", TestContext.Current.CancellationToken));
 
-            Assert.True(await service.DeleteUserAsync("bob", TestContext.Current.CancellationToken));
-            Assert.False(await service.DeleteUserAsync("bob", TestContext.Current.CancellationToken));
+            Assert.True(await service.DeleteUserAsync(Bob, TestContext.Current.CancellationToken));
+            Assert.False(await service.DeleteUserAsync(Bob, TestContext.Current.CancellationToken));
             Assert.Equal(
-                ["alice"],
+                [Alice],
                 (await service.GetAccountsAsync(TestContext.Current.CancellationToken)).Users);
 
             // The engine verifies the rotated password, so a login proves the change reached the store.
             await using var database = await Task.Run(() => factory.CreateWithOptions(
                 databasePath, MasterPassword, DatabaseOptions.CreateDirectoryDefault()));
-            Assert.True(database.Login("alice", "alice-next"));
-            Assert.False(database.Login("alice", "alice-pass"));
+            Assert.True(database.Login(Alice, "alice-next"));
+            Assert.False(database.Login(Alice, "alice-pass"));
         }
         finally
         {
@@ -76,7 +80,7 @@ public sealed class DatabaseAccountServiceTests
             await using (var database = await Task.Run(() => factory.CreateWithOptions(
                 databasePath, "stronger-password", DatabaseOptions.CreateDirectoryDefault())))
             {
-                Assert.Equal(["alice", "bob"], database.GetUsers());
+                Assert.Equal([Alice, Bob], database.GetUsers());
             }
 
             await Assert.ThrowsAnyAsync<Exception>(async () =>
@@ -123,9 +127,9 @@ public sealed class DatabaseAccountServiceTests
             Assert.False(string.IsNullOrWhiteSpace(accounts.UnavailableReason));
 
             await Assert.ThrowsAsync<InvalidOperationException>(
-                () => service.DeleteUserAsync("bob", TestContext.Current.CancellationToken));
+                () => service.DeleteUserAsync(Bob, TestContext.Current.CancellationToken));
             await Assert.ThrowsAsync<InvalidOperationException>(
-                () => service.ChangeUserPasswordAsync("bob", "bob-pass", "next", TestContext.Current.CancellationToken));
+                () => service.ChangeUserPasswordAsync(Bob, "bob-pass", "next", TestContext.Current.CancellationToken));
             await Assert.ThrowsAsync<InvalidOperationException>(
                 () => service.ChangeMasterPasswordAsync(MasterPassword, "next", TestContext.Current.CancellationToken));
         }
@@ -144,8 +148,8 @@ public sealed class DatabaseAccountServiceTests
 
         await using var database = await Task.Run(() => factory.CreateWithOptions(
             databasePath, MasterPassword, DatabaseOptions.CreateDirectoryDefault()));
-        database.CreateUser("alice", "alice-pass");
-        database.CreateUser("bob", "bob-pass");
+        database.CreateUser(Alice, "alice-pass");
+        database.CreateUser(Bob, "bob-pass");
         return factory;
     }
 

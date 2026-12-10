@@ -998,38 +998,48 @@
         inspectorBody.appendChild(actions);
 
         const columns = Array.isArray(details.columns) ? details.columns : [];
+        appendColumnTable(inspectorBody, columns, focusedColumn);
+        appendCatalogDetails(inspectorBody, details);
+        inspectorBody.appendChild(element('pre', 'studio-inspector__ddl', details.ddl || 'No DDL available.'));
+    }
+
+    /** Renders the column matrix; extracted so the inspector stays below the complexity budget. */
+    function appendColumnTable(inspectorBody, columns, focusedColumn) {
         if (columns.length === 0) {
             inspectorBody.appendChild(element('div', 'studio-inspector__meta', 'No column metadata returned.'));
-        } else {
-            const table = element('table', 'studio-inspector__columns');
-            const head = document.createElement('thead');
-            const headRow = document.createElement('tr');
-            ['Column', 'Type', 'Null', 'Key'].forEach(label => headRow.appendChild(element('th', '', label)));
-            head.appendChild(headRow);
-            table.appendChild(head);
-            const body = document.createElement('tbody');
-            columns.forEach(column => {
-                const row = document.createElement('tr');
-                if (focusedColumn && column.name === focusedColumn) {
-                    row.className = 'studio-inspector__column--selected';
-                }
-                const flags = [];
-                if (column.isPrimaryKey) flags.push('PK');
-                if (column.isUnique) flags.push('UQ');
-                if (column.isAutoIncrement) flags.push('AUTO');
-                if (column.defaultExpression || column.defaultValue !== null && column.defaultValue !== undefined) {
-                    flags.push('DEFAULT');
-                }
-                row.appendChild(element('td', '', column.name));
-                row.appendChild(element('td', '', column.dataType));
-                row.appendChild(element('td', '', column.isNullable ? 'YES' : 'NO'));
-                row.appendChild(element('td', '', flags.join(' ')));
-                body.appendChild(row);
-            });
-            table.appendChild(body);
-            inspectorBody.appendChild(table);
+            return;
         }
+        const table = element('table', 'studio-inspector__columns');
+        const head = document.createElement('thead');
+        const headRow = document.createElement('tr');
+        ['Column', 'Type', 'Null', 'Key'].forEach(label => headRow.appendChild(element('th', '', label)));
+        head.appendChild(headRow);
+        table.appendChild(head);
+        const body = document.createElement('tbody');
+        columns.forEach(column => {
+            const row = document.createElement('tr');
+            if (focusedColumn && column.name === focusedColumn) {
+                row.className = 'studio-inspector__column--selected';
+            }
+            const flags = [];
+            if (column.isPrimaryKey) flags.push('PK');
+            if (column.isUnique) flags.push('UQ');
+            if (column.isAutoIncrement) flags.push('AUTO');
+            if (column.defaultExpression || column.defaultValue !== null && column.defaultValue !== undefined) {
+                flags.push('DEFAULT');
+            }
+            row.appendChild(element('td', '', column.name));
+            row.appendChild(element('td', '', column.dataType));
+            row.appendChild(element('td', '', column.isNullable ? 'YES' : 'NO'));
+            row.appendChild(element('td', '', flags.join(' ')));
+            body.appendChild(row);
+        });
+        table.appendChild(body);
+        inspectorBody.appendChild(table);
+    }
 
+    /** Renders indexes, unique constraints, triggers, notable constraints and the materialized flag. */
+    function appendCatalogDetails(inspectorBody, details) {
         if ((details.indexes?.length ?? 0) > 0) {
             inspectorBody.appendChild(element('div', 'studio-inspector__meta', `Indexes: ${details.indexes.join(', ')}`));
         }
@@ -1041,17 +1051,7 @@
         if ((details.triggers?.length ?? 0) > 0) {
             inspectorBody.appendChild(element('div', 'studio-inspector__meta', `Triggers: ${details.triggers.join(', ')}`));
         }
-        const constraints = Array.isArray(details.constraints) ? details.constraints : [];
-        const notableConstraints = constraints.filter(constraint =>
-            constraint.kind !== 'PRIMARY KEY' && constraint.kind !== 'UNIQUE' && constraint.kind !== 'NOT NULL');
-        if (notableConstraints.length > 0) {
-            inspectorBody.appendChild(element('div', 'studio-inspector__meta', 'Constraints:'));
-            const list = element('ul', 'studio-inspector__constraints');
-            notableConstraints.forEach(constraint => {
-                list.appendChild(element('li', '', describeConstraint(constraint)));
-            });
-            inspectorBody.appendChild(list);
-        }
+        appendConstraintList(inspectorBody, details);
         if (details.isMaterialized) {
             inspectorBody.appendChild(element(
                 'div',
@@ -1064,7 +1064,22 @@
                 'studio-inspector__warning',
                 'DDL is approximate: the engine returned no complete CREATE script for this object.'));
         }
-        inspectorBody.appendChild(element('pre', 'studio-inspector__ddl', details.ddl || 'No DDL available.'));
+    }
+
+    /** Renders the constraints the engine publishes, skipping the ones already shown per column. */
+    function appendConstraintList(inspectorBody, details) {
+        const constraints = Array.isArray(details.constraints) ? details.constraints : [];
+        const notableConstraints = constraints.filter(constraint =>
+            constraint.kind !== 'PRIMARY KEY' && constraint.kind !== 'UNIQUE' && constraint.kind !== 'NOT NULL');
+        if (notableConstraints.length === 0) {
+            return;
+        }
+        inspectorBody.appendChild(element('div', 'studio-inspector__meta', 'Constraints:'));
+        const list = element('ul', 'studio-inspector__constraints');
+        notableConstraints.forEach(constraint => {
+            list.appendChild(element('li', '', describeConstraint(constraint)));
+        });
+        inspectorBody.appendChild(list);
     }
 
     /**
@@ -2465,8 +2480,8 @@
             if (body && typeof body.error === 'string' && body.error.length > 0) {
                 return body.error;
             }
-        } catch (error) {
-            void error;
+        } catch {
+            // A non-JSON error body is fine: fall back to the status code below.
         }
         return `Request failed (${response.status}).`;
     }

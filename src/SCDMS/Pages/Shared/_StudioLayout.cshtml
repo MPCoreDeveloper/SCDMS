@@ -89,7 +89,7 @@
         <div class="scdb-snippet-dialog__body">
             <p id="studio-accounts-summary" class="scdb-text-muted scdb-text-12"></p>
             <div class="scdb-form-group">
-                <label class="scdb-label">Users</label>
+                <div class="scdb-label">Users</div>
                 <ul id="studio-accounts-users" class="studio-accounts-list" aria-label="Database users"></ul>
             </div>
             <div class="scdb-alert scdb-alert--warn" id="studio-accounts-note" hidden>
@@ -97,18 +97,21 @@
                 <span id="studio-accounts-note-text"></span>
             </div>
             <div class="scdb-form-group">
-                <label class="scdb-label" for="studio-account-user">Change a user's password</label>
+                <label class="scdb-label" for="studio-account-user">User name</label>
                 <input type="text" class="scdb-input scdb-mono" id="studio-account-user"
                        placeholder="user name" autocomplete="off" />
+                <label class="scdb-label" for="studio-account-current">Current password of that user</label>
                 <input type="password" class="scdb-input" id="studio-account-current"
                        placeholder="current password" autocomplete="off" />
+                <label class="scdb-label" for="studio-account-next">New password for that user</label>
                 <input type="password" class="scdb-input" id="studio-account-next"
                        placeholder="new password" autocomplete="new-password" />
             </div>
             <div class="scdb-form-group">
-                <label class="scdb-label" for="studio-master-current">Change the database master password</label>
+                <label class="scdb-label" for="studio-master-current">Current master password</label>
                 <input type="password" class="scdb-input" id="studio-master-current"
                        placeholder="current master password" autocomplete="off" />
+                <label class="scdb-label" for="studio-master-next">New master password</label>
                 <input type="password" class="scdb-input" id="studio-master-next"
                        placeholder="new master password" autocomplete="new-password" />
                 <small class="scdb-text-muted scdb-text-12">

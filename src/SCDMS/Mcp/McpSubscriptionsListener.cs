@@ -52,6 +52,7 @@ public static class McpSubscriptionsListener
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) // NOSONAR(S2486): the client closed the listen stream.
         {
+            // The client closed the listen stream; nothing to report and nothing to clean up.
         }
 
         return new EmptyResult();

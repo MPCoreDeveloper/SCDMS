@@ -36,6 +36,13 @@ internal static class ScdmsEndpoints
 
     private static void MapDatabaseAccounts(WebApplication app)
     {
+        MapDatabaseAccountRead(app);
+        MapDatabaseAccountUserWrites(app);
+        MapDatabaseAccountMasterPassword(app);
+    }
+
+    private static void MapDatabaseAccountRead(WebApplication app)
+    {
         // Database user accounts and the master password: engine operations rather than SQL (SharpCoreDB
         // 2.3.9 manages users on both storage layouts and rotates the master password through
         // DatabaseFactory.ChangePassword). Local connections only — the gRPC contract exposes no
@@ -59,6 +66,10 @@ internal static class ScdmsEndpoints
             }
         });
 
+    }
+
+    private static void MapDatabaseAccountUserWrites(WebApplication app)
+    {
         app.MapDelete("/api/database/users/{name}", async (
             string name,
             IDatabaseAccountService accountService,
@@ -106,6 +117,10 @@ internal static class ScdmsEndpoints
             }
         });
 
+    }
+
+    private static void MapDatabaseAccountMasterPassword(WebApplication app)
+    {
         // The master password, not a user's: a wrong current password leaves the database untouched, and a
         // successful rotation ends the session on purpose — SCDMS stored the old password, so reconnecting is
         // the only honest next step.

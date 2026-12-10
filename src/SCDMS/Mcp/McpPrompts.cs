@@ -10,6 +10,14 @@ namespace Scdms.Mcp;
 [McpServerPromptType]
 public sealed class McpPrompts
 {
+    /// <summary>
+    /// The MCP SDK registers this type through <c>WithPrompts&lt;McpPrompts&gt;()</c>, so it must stay a
+    /// non-static class; every prompt is a static method, so no instance is ever needed.
+    /// </summary>
+    private McpPrompts()
+    {
+    }
+
     [McpServerPrompt(Name = "diagnose_slow_query"), Description("Guides the assistant to diagnose a slow SharpCoreDB query using EXPLAIN and the live schema.")]
     public static string DiagnoseSlowQuery(
         [Description("The SQL to analyse; leave empty to use the most recent entry of scdms://history.")] string? sql = null)

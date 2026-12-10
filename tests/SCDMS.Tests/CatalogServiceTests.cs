@@ -5,6 +5,8 @@ namespace Scdms.Tests;
 
 public sealed class CatalogServiceTests
 {
+    private const string PeopleViewName = "people_public";
+
     [Fact]
     public async Task SearchAsync_FiltersObjectsAndTagsViews()
     {
@@ -21,7 +23,7 @@ public sealed class CatalogServiceTests
         Assert.Equal("Table", table.Detail);
 
         CatalogObjectInfo view = Assert.Single(filtered, item => item.Kind == "view");
-        Assert.Equal("people_public", view.Name);
+        Assert.Equal(PeopleViewName, view.Name);
         Assert.Equal("View", view.Detail);
 
         Assert.Empty(await service.SearchAsync("missing", TestContext.Current.CancellationToken));
@@ -75,7 +77,7 @@ public sealed class CatalogServiceTests
         CatalogService service = new(new FakeMetadataService());
 
         CatalogTableDetails details = Assert.IsType<CatalogTableDetails>(
-            await service.InspectAsync("people_public", TestContext.Current.CancellationToken));
+            await service.InspectAsync(PeopleViewName, TestContext.Current.CancellationToken));
 
         Assert.Equal(DatabaseObjectKinds.View, details.Kind);
         Assert.True(details.IsView);
@@ -106,7 +108,7 @@ public sealed class CatalogServiceTests
             [
                 new() { Name = "orders", Kind = DatabaseObjectKinds.Table },
                 new() { Name = "people", Kind = DatabaseObjectKinds.Table },
-                new() { Name = "people_public", Kind = DatabaseObjectKinds.View }
+                new() { Name = PeopleViewName, Kind = DatabaseObjectKinds.View }
             ]);
 
         public Task<TableMetadata?> GetTableMetadataAsync(
@@ -167,9 +169,9 @@ public sealed class CatalogServiceTests
                     Ddl = "CREATE TABLE \"people\" (\"id\" INTEGER NOT NULL PRIMARY KEY, \"name\" TEXT UNIQUE);",
                     DdlIsApproximate = false
                 },
-                "people_public" => new TableMetadata
+                PeopleViewName => new TableMetadata
                 {
-                    Name = "people_public",
+                    Name = PeopleViewName,
                     Kind = DatabaseObjectKinds.View,
                     Definition = "SELECT \"id\", \"name\" FROM \"people\"",
                     Columns =

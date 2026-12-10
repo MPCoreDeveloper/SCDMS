@@ -162,13 +162,17 @@ public sealed class McpResources
         using IServiceScope scope = _services.CreateScope();
         ICatalogService catalog = scope.ServiceProvider.GetRequiredService<ICatalogService>();
         CatalogTableDetails? details = await catalog.InspectAsync(table).ConfigureAwait(false);
-        string json = details is null
-            ? ErrorPayload($"Table or view '{table}' was not found.")
-            : JsonSerializer.Serialize(new
-            {
-                table = details.Name,
-                kind = details.IsView ? "view" : "table",
-                definition = details.Definition,
+        if (details is null)
+        {
+            return TextResource(ErrorPayload($"Table or view '{table}' was not found."), requestContext);
+        }
+
+        string kind = details.IsView ? "view" : "table";
+        string json = JsonSerializer.Serialize(new
+        {
+            table = details.Name,
+            kind,
+            definition = details.Definition,
                 primaryKey = details.PrimaryKeyColumns,
                 rowId = details.RowIdColumn,
                 uniqueConstraints = details.UniqueConstraints,
