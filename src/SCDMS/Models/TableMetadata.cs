@@ -66,6 +66,14 @@ public sealed record class TableMetadata
 
     public IReadOnlyList<string> Indexes { get; init; } = [];
 
+    /// <summary>
+    /// The declared index definitions behind <see cref="Indexes"/>: columns, engine index kind and
+    /// uniqueness. SharpCoreDB persists these since 2.3.9 (and enforces a declared <c>UNIQUE</c> index on
+    /// both storage layouts), so the list survives a reopen instead of describing the declaring session.
+    /// Empty when the active route cannot report definitions (an older engine).
+    /// </summary>
+    public IReadOnlyList<TableIndexMetadata> IndexDefinitions { get; init; } = [];
+
     public IReadOnlyList<string> Triggers { get; init; } = [];
 
     /// <summary>
@@ -109,6 +117,29 @@ public sealed record class TableColumnMetadata
     public string? DefaultValue { get; init; }
 
     public string? DefaultExpression { get; init; }
+}
+
+/// <summary>
+/// One declared index as the engine reports it. <see cref="Type"/> keeps the engine's spelling
+/// (<c>BTREE</c>, <c>HASH</c>, <c>VECTOR_HNSW</c>, …) instead of translating it.
+/// </summary>
+public sealed record class TableIndexMetadata
+{
+    public required string Name { get; init; }
+
+    /// <summary>Indexed columns in declaration order.</summary>
+    public IReadOnlyList<string> Columns { get; init; } = [];
+
+    /// <summary>Engine spelling of the index kind (empty when the route does not report one).</summary>
+    public string Type { get; init; } = string.Empty;
+
+    public bool IsUnique { get; init; }
+
+    /// <summary>
+    /// <see langword="true"/> for the primary-key index, which SharpCoreDB reports in the same view. The
+    /// key itself is already described by <see cref="TableMetadata.PrimaryKeyColumns"/>.
+    /// </summary>
+    public bool IsPrimary { get; init; }
 }
 
 /// <summary>

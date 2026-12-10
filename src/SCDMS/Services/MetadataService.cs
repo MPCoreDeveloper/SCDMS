@@ -150,6 +150,14 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
             uniqueConstraints,
             tableConstraints);
 
+        // sqlite_master only describes the indexes it catalogues; SharpCoreDB persists the declared
+        // definitions separately (2.3.9), so the name list is the union of both routes.
+        IReadOnlyList<TableIndexMetadata> indexDefinitions = ReadLocalIndexDefinitions(database, tableInfo.Name);
+        IReadOnlyList<string> indexNames = [.. indexes
+            .Concat(indexDefinitions.Select(static definition => definition.Name))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(static name => name, StringComparer.OrdinalIgnoreCase)];
+
         return new TableMetadata
         {
             Name = tableInfo.Name,
@@ -160,7 +168,8 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
             PrimaryKeyColumns = primaryKeyColumns,
             UniqueConstraints = uniqueConstraints,
             RowIdColumn = tableInfo.RowIdColumn,
-            Indexes = indexes,
+            Indexes = indexNames,
+            IndexDefinitions = indexDefinitions,
             Triggers = triggers,
             Constraints = tableConstraints,
             Ddl = ddl,
@@ -315,6 +324,7 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
             UniqueConstraints = uniqueConstraints,
             RowIdColumn = string.IsNullOrWhiteSpace(table.RowIdColumn) ? null : table.RowIdColumn,
             Indexes = indexes,
+            IndexDefinitions = ReadServerIndexDefinitions(schema, table),
             Triggers = triggers,
             Constraints = constraints,
             Ddl = ddl,
@@ -732,4 +742,83 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
             return [];
         }
     }
+
+    /// <summary>
+    /// Reads the declared index definitions from <c>information_schema.indexes</c>. The view has one row per
+    /// index <b>column</b> (SharpCoreDB-specific columns: <c>index_name</c>, <c>column_name</c>,
+    /// <c>index_type</c>, <c>is_unique</c>, <c>is_primary</c>), so the rows are grouped back into one entry
+    /// per index. SharpCoreDB 2.3.9 persists these definitions on both storage layouts; an older engine has
+    /// no such view, and then the list stays empty rather than guessed.
+    /// </summary>
+    private static IReadOnlyList<TableIndexMetadata> ReadLocalIndexDefinitions(IDatabase database, string tableName)
+    {
+        var escapedTableName = tableName.Replace("'", "''", StringComparison.Ordinal);
+        List<(string Name, string Column, string Type, bool IsUnique, bool IsPrimary)> rows = [];
+        try
+        {
+            foreach (var row in database.ExecuteQuery(
+                "SELECT index_name, column_name, index_type, is_unique, is_primary FROM information_schema.indexes "
+                + $"WHERE table_name = '{escapedTableName}' ORDER BY index_name, column_name",
+                []))
+            {
+                object?[] values = [.. row.Values];
+                string name = CellText(values, 0);
+                if (name.Length == 0)
+                {
+                    continue;
+                }
+
+                rows.Add((
+                    name,
+                    CellText(values, 1),
+                    CellText(values, 2),
+                    IsYesCell(values, 3),
+                    IsYesCell(values, 4)));
+            }
+        }
+        catch
+        {
+            // Best-effort, exactly like the object-name lookups: no view (older engine) means no definitions.
+            return [];
+        }
+
+        return [.. rows
+            .GroupBy(static row => row.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(static group => new TableIndexMetadata
+            {
+                Name = group.Key,
+                // A composite index arrives as one row whose column_name is the joined column list.
+                Columns = [.. group
+                    .SelectMany(static row => row.Column.Split(
+                        ',',
+                        StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)],
+                Type = group.First().Type,
+                IsUnique = group.Any(static row => row.IsUnique),
+                IsPrimary = group.Any(static row => row.IsPrimary)
+            })
+            .OrderBy(static index => index.Name, StringComparer.OrdinalIgnoreCase)];
+    }
+
+    /// <summary>Maps the gRPC <c>GetSchema</c> index messages into the same definition shape.</summary>
+    private static IReadOnlyList<TableIndexMetadata> ReadServerIndexDefinitions(
+        Proto.SchemaResponse schema,
+        Proto.TableSchema table) =>
+        [.. schema.Indexes
+            .Where(index => string.Equals(index.TableName, table.Name, StringComparison.OrdinalIgnoreCase))
+            .Where(static index => !string.IsNullOrWhiteSpace(index.Name))
+            .Select(static index => new TableIndexMetadata
+            {
+                Name = index.Name,
+                Columns = [.. index.Columns.Where(static column => !string.IsNullOrWhiteSpace(column))],
+                Type = index.Type.ToString(),
+                IsUnique = index.IsUnique
+            })
+            .OrderBy(static index => index.Name, StringComparer.OrdinalIgnoreCase)];
+
+    private static string CellText(object?[] values, int index) =>
+        index < values.Length && values[index] is { } value ? value.ToString() ?? string.Empty : string.Empty;
+
+    private static bool IsYesCell(object?[] values, int index) =>
+        string.Equals(CellText(values, index), "YES", StringComparison.OrdinalIgnoreCase);
 }

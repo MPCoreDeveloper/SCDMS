@@ -58,6 +58,9 @@ returns instead of guessing:
   (`ViewInfo.IsMaterialized` → `isMaterialized`), not a runtime promise: the engine re-runs the
   definition for every query, so no result is cached and there is no `REFRESH`. The inspector says so
   in as many words instead of implying precomputed rows.
+- **Indexes carry their definition.** The inspector prints `ix_orders_customer (customer, amount BTREE)`
+  from the persisted definition (columns, engine kind, uniqueness) instead of a bare name; the engine
+  reports it through `information_schema.indexes` locally and `GetSchema` over gRPC.
 
 ## Open Anything
 

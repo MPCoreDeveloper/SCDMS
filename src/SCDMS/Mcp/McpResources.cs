@@ -86,6 +86,7 @@ public sealed class McpResources
                 kind = info.IsView ? "view" : "table",
                 materialized = info.IsMaterialized,
                 definition = info.Definition,
+                indexes = info.IndexDefinitions,
                 primaryKey = info.PrimaryKeyColumns,
                 rowId = info.RowIdColumn,
                 columns = info.Columns.Select(column => new
@@ -197,6 +198,7 @@ public sealed class McpResources
                 uniqueConstraints = details.UniqueConstraints,
                 constraints = details.Constraints,
                 indexes = details.Indexes,
+            indexDefinitions = details.IndexDefinitions,
                 triggers = details.Triggers,
                 ddl = details.Ddl,
                 ddlApproximate = details.DdlIsApproximate

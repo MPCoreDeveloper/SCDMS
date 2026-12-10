@@ -68,6 +68,7 @@ public sealed class CatalogService(IMetadataService metadataService) : ICatalogS
             UniqueConstraints = metadata.UniqueConstraints,
             RowIdColumn = metadata.RowIdColumn,
             Indexes = metadata.Indexes,
+            IndexDefinitions = metadata.IndexDefinitions,
             Triggers = metadata.Triggers,
             Constraints = metadata.Constraints,
             Ddl = metadata.Ddl,

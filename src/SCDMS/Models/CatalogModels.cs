@@ -39,6 +39,9 @@ public sealed record class CatalogTableDetails
 
     public IReadOnlyList<string> Indexes { get; init; } = [];
 
+    /// <summary>Declared index definitions (columns, kind, uniqueness) behind <see cref="Indexes"/>.</summary>
+    public IReadOnlyList<TableIndexMetadata> IndexDefinitions { get; init; } = [];
+
     public IReadOnlyList<string> Triggers { get; init; } = [];
 
     /// <summary>Every constraint the engine publishes, including foreign keys and CHECK constraints.</summary>

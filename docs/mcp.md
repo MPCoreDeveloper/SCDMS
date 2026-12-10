@@ -58,7 +58,7 @@ CLI overrides for the stdio server:
 | `get_active_database` | Active target, mode, storage and read-only/safe-mode flags. |
 | `list_tables` | Tables **and views** (optional name filter); each item is tagged `kind=table`/`kind=view`. |
 | `list_database_users` | Database user names of the active local connection (names only, no credential) and whether the master password can be rotated. |
-| `describe_schema` | Columns, keys, constraints (foreign keys with their target and referential actions, CHECK with its expression), indexes and DDL for one table or view. |
+| `describe_schema` | Columns, keys, constraints (foreign keys with their target and referential actions, CHECK with its expression), indexes (with `indexDefinitions`: columns, engine kind, uniqueness) and DDL for one table or view. |
 | `validate_sql` | Parses SQL and reports destructive/read-only classification without executing. |
 | `execute_readonly_query` | Runs SELECT/VALUES/EXPLAIN/PRAGMA and returns typed rows. |
 | `execute_write_query` | Runs INSERT/UPDATE/DELETE/DDL — read-only mode or Safe Mode confirm required. |
@@ -81,7 +81,7 @@ credential-free JSON resolved from the live connection on each read (never cache
 | Saved queries | `scdms://queries/saved` | Saved queries visible for the active target (name + SQL, without bound values). |
 | Query history | `scdms://history` | The 25 most recent executions (SQL, success, target, timestamp). |
 | Saved query | `scdms://queries/saved/{id}` *(template)* | One saved query by id: name, SQL, target and timestamps. |
-| Table indexes | `scdms://schema/{table}/indexes` *(template)* | Indexes, constraints, triggers, view definition, DDL and the approximate flag for one object. |
+| Table indexes | `scdms://schema/{table}/indexes` *(template)* | Declared indexes with their columns, engine kind and uniqueness, constraints, triggers, view definition, DDL and the approximate flag for one object. |
 
 The five static resources appear in `resources/list`; the templates `scdms://table/{name}`,
 `scdms://schema/{table}/indexes` and `scdms://queries/saved/{id}` appear in `resources/templates/list` and
@@ -102,6 +102,10 @@ can rely on:
 - The user store travels with the database (`users.json` for a directory, a `sys:users` block inside a
   `.scdb`), so `scdms://database/accounts` works on both layouts. The gRPC contract has no
   user-management RPC, so a server connection returns `{ "error": … }` instead of pretending.
+- **Indexes are described, not just named.** SharpCoreDB persists the declared definition (columns, kind,
+  uniqueness) and reports it through `information_schema.indexes` locally and `GetSchema` over gRPC, so
+  `describe_schema` and the inspector show `ix_orders_customer (customer BTREE)` instead of a bare name —
+  and an index an agent proposes can be checked against the ones that already exist.
 - `execute_write_query` invalidates the subscribed schema resources, and since the catalogue is persisted
   the follow-up read reflects the change immediately.
 

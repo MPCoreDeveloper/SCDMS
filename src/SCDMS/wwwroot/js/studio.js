@@ -1040,9 +1040,7 @@
 
     /** Renders indexes, unique constraints, triggers, notable constraints and the materialized flag. */
     function appendCatalogDetails(inspectorBody, details) {
-        if ((details.indexes?.length ?? 0) > 0) {
-            inspectorBody.appendChild(element('div', 'studio-inspector__meta', `Indexes: ${details.indexes.join(', ')}`));
-        }
+        appendIndexSummary(inspectorBody, details);
         const uniqueConstraints = Array.isArray(details.uniqueConstraints) ? details.uniqueConstraints : [];
         if (uniqueConstraints.length > 0) {
             const formatted = uniqueConstraints.map(constraint => `(${constraint.join(', ')})`).join(', ');
@@ -1080,6 +1078,30 @@
             list.appendChild(element('li', '', describeConstraint(constraint)));
         });
         inspectorBody.appendChild(list);
+    }
+
+    /** Renders the declared indexes with their columns, engine kind and uniqueness (SharpCoreDB 2.3.9+). */
+    function appendIndexSummary(inspectorBody, details) {
+        const definitions = Array.isArray(details.indexDefinitions) ? details.indexDefinitions : [];
+        if (definitions.length > 0) {
+            const formatted = definitions.map(describeIndex).join('; ');
+            inspectorBody.appendChild(element('div', 'studio-inspector__meta', `Indexes: ${formatted}`));
+            return;
+        }
+        if ((details.indexes?.length ?? 0) > 0) {
+            inspectorBody.appendChild(element('div', 'studio-inspector__meta', `Indexes: ${details.indexes.join(', ')}`));
+        }
+    }
+
+    /** Formats one index definition, e.g. "ix_orders_amount (amount BTREE)". */
+    function describeIndex(index) {
+        const columns = Array.isArray(index.columns) ? index.columns.join(', ') : '';
+        const kind = index.type ? ` ${index.type}` : '';
+        const unique = index.isUnique ? ', unique' : '';
+        const primary = index.isPrimary ? ', primary key' : '';
+        return columns.length > 0
+            ? `${index.name} (${columns}${kind}${unique}${primary})`
+            : `${index.name}${kind}${unique}${primary}`;
     }
 
     /**
