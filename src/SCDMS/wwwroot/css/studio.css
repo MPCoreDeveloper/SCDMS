@@ -1215,3 +1215,29 @@ body.studio-shell {
 }
 
 
+
+/* -- Database accounts dialog (SharpCoreDB 2.3.9) ------------------------- */
+.studio-accounts-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 180px;
+    overflow-y: auto;
+}
+
+.studio-accounts-list__item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--scdb-font-mono, monospace);
+    font-size: 12px;
+}
+
+.studio-accounts-list__item > span:first-child {
+    flex: 1 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}

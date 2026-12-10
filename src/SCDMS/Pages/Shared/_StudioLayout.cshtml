@@ -57,6 +57,11 @@
                     aria-haspopup="dialog" aria-controls="scdb-capabilities-dialog">
                 Capabilities
             </button>
+            <button type="button" id="studio-accounts-open" class="studio-header__link"
+                    title="Database users and the master password (local connections)"
+                    aria-haspopup="dialog" aria-controls="studio-accounts-dialog">
+                Accounts
+            </button>
             <a class="studio-header__link" href="/">Classic UI</a>
             <button type="button" id="studio-theme-toggle" class="studio-theme-toggle"
                     title="Toggle theme" aria-label="Toggle theme">Theme</button>
@@ -74,6 +79,49 @@
                placeholder="Search commands, tables and saved queries…" autocomplete="off" aria-label="Search Studio commands" />
         <ul id="studio-command-list" class="scdb-command-palette__list" aria-label="Studio commands"></ul>
         <div class="scdb-command-palette__hint">Enter: run · Esc: close · ↑↓: navigate</div>
+    </dialog>
+
+    <dialog id="studio-accounts-dialog" class="scdb-snippet-dialog" aria-label="Database accounts">
+        <div class="scdb-snippet-dialog__header">
+            <h3 class="scdb-no-margin">Database accounts</h3>
+            <button type="button" class="scdb-snippet-dialog__close" id="studio-accounts-close" aria-label="Close">✕</button>
+        </div>
+        <div class="scdb-snippet-dialog__body">
+            <p id="studio-accounts-summary" class="scdb-text-muted scdb-text-12"></p>
+            <div class="scdb-form-group">
+                <label class="scdb-label">Users</label>
+                <ul id="studio-accounts-users" class="studio-accounts-list" aria-label="Database users"></ul>
+            </div>
+            <div class="scdb-alert scdb-alert--warn" id="studio-accounts-note" hidden>
+                <span>ℹ</span>
+                <span id="studio-accounts-note-text"></span>
+            </div>
+            <div class="scdb-form-group">
+                <label class="scdb-label" for="studio-account-user">Change a user's password</label>
+                <input type="text" class="scdb-input scdb-mono" id="studio-account-user"
+                       placeholder="user name" autocomplete="off" />
+                <input type="password" class="scdb-input" id="studio-account-current"
+                       placeholder="current password" autocomplete="off" />
+                <input type="password" class="scdb-input" id="studio-account-next"
+                       placeholder="new password" autocomplete="new-password" />
+            </div>
+            <div class="scdb-form-group">
+                <label class="scdb-label" for="studio-master-current">Change the database master password</label>
+                <input type="password" class="scdb-input" id="studio-master-current"
+                       placeholder="current master password" autocomplete="off" />
+                <input type="password" class="scdb-input" id="studio-master-next"
+                       placeholder="new master password" autocomplete="new-password" />
+                <small class="scdb-text-muted scdb-text-12">
+                    A successful rotation closes this session: reconnect with the new password.
+                </small>
+            </div>
+            <output id="studio-accounts-status" class="studio-data-status" aria-live="polite"></output>
+        </div>
+        <div class="scdb-snippet-dialog__footer">
+            <button type="button" class="scdb-btn scdb-btn--secondary" id="studio-accounts-cancel">Close</button>
+            <button type="button" class="scdb-btn scdb-btn--secondary" id="studio-account-apply">Change user password</button>
+            <button type="button" class="scdb-btn scdb-btn--primary" id="studio-master-apply">Change master password</button>
+        </div>
     </dialog>
 
     <script src="~/js/sql-editor.js" asp-append-version="true" nonce="@cspNonce"></script>

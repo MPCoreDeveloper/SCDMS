@@ -2437,6 +2437,191 @@
             applyTheme(next);
         });
     }
+
+    // ── Database accounts and the master password (SharpCoreDB 2.3.9) ────────
+    const accountsDialog = document.getElementById('studio-accounts-dialog');
+    const accountsSummary = document.getElementById('studio-accounts-summary');
+    const accountsUsers = document.getElementById('studio-accounts-users');
+    const accountsNote = document.getElementById('studio-accounts-note');
+    const accountsNoteText = document.getElementById('studio-accounts-note-text');
+    const accountsStatus = document.getElementById('studio-accounts-status');
+    const accountUserInput = document.getElementById('studio-account-user');
+    const accountCurrentInput = document.getElementById('studio-account-current');
+    const accountNextInput = document.getElementById('studio-account-next');
+    const masterCurrentInput = document.getElementById('studio-master-current');
+    const masterNextInput = document.getElementById('studio-master-next');
+
+    function setAccountsStatus(message, kind) {
+        if (!accountsStatus) {
+            return;
+        }
+        accountsStatus.textContent = message || '';
+        accountsStatus.dataset.kind = kind || '';
+    }
+
+    async function accountsError(response) {
+        try {
+            const body = await response.json();
+            if (body && typeof body.error === 'string' && body.error.length > 0) {
+                return body.error;
+            }
+        } catch (error) {
+            void error;
+        }
+        return `Request failed (${response.status}).`;
+    }
+
+    function renderAccounts(accounts) {
+        if (accountsSummary) {
+            const count = Array.isArray(accounts.users) ? accounts.users.length : 0;
+            accountsSummary.textContent = `${accounts.database} · ${accounts.storageMode} · ${count} user(s)`;
+        }
+        if (accountsNote && accountsNoteText) {
+            accountsNote.hidden = !accounts.unavailableReason;
+            accountsNoteText.textContent = accounts.unavailableReason || '';
+        }
+        if (!accountsUsers) {
+            return;
+        }
+        accountsUsers.replaceChildren();
+        const users = Array.isArray(accounts.users) ? accounts.users : [];
+        if (users.length === 0) {
+            const empty = document.createElement('li');
+            empty.className = 'studio-accounts-list__item';
+            empty.textContent = 'No database users.';
+            accountsUsers.appendChild(empty);
+            return;
+        }
+        users.forEach(name => {
+            const item = document.createElement('li');
+            item.className = 'studio-accounts-list__item';
+            const label = document.createElement('span');
+            label.textContent = name;
+            const use = document.createElement('button');
+            use.type = 'button';
+            use.className = 'studio-button';
+            use.textContent = 'Use';
+            use.title = `Fill the password form with ${name}`;
+            use.addEventListener('click', () => {
+                if (accountUserInput) {
+                    accountUserInput.value = name;
+                    accountCurrentInput?.focus();
+                }
+            });
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'studio-button studio-button--danger';
+            remove.textContent = 'Remove';
+            remove.addEventListener('click', () => { void deleteAccount(name); });
+            item.append(label, use, remove);
+            accountsUsers.appendChild(item);
+        });
+    }
+
+    async function refreshAccounts() {
+        setAccountsStatus('Loading accounts…', '');
+        try {
+            const response = await fetch('/api/database/accounts', { headers: { Accept: 'application/json' } });
+            if (!response.ok) {
+                setAccountsStatus(await accountsError(response), 'error');
+                return;
+            }
+            renderAccounts(await response.json());
+            setAccountsStatus('', '');
+        } catch (error) {
+            setAccountsStatus(`Could not load the accounts: ${error.message}`, 'error');
+        }
+    }
+
+    async function deleteAccount(name) {
+        if (!antiforgeryToken) {
+            setAccountsStatus('Missing antiforgery token. Reload the page.', 'error');
+            return;
+        }
+        if (!window.confirm(`Remove the database user "${name}"?`)) {
+            return;
+        }
+        try {
+            const response = await fetch(`/api/database/users/${encodeURIComponent(name)}`, {
+                method: 'DELETE',
+                headers: { RequestVerificationToken: antiforgeryToken }
+            });
+            if (!response.ok) {
+                setAccountsStatus(await accountsError(response), 'error');
+                return;
+            }
+            setAccountsStatus(`Removed "${name}".`, 'ok');
+            await refreshAccounts();
+        } catch (error) {
+            setAccountsStatus(`Could not remove the user: ${error.message}`, 'error');
+        }
+    }
+
+    async function postAccountAction(path, payload, successMessage) {
+        if (!antiforgeryToken) {
+            setAccountsStatus('Missing antiforgery token. Reload the page.', 'error');
+            return null;
+        }
+        try {
+            const response = await fetch(path, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    RequestVerificationToken: antiforgeryToken
+                },
+                body: JSON.stringify(payload)
+            });
+            if (!response.ok) {
+                setAccountsStatus(await accountsError(response), 'error');
+                return null;
+            }
+            setAccountsStatus(successMessage, 'ok');
+            return response.status === 204 ? {} : await response.json();
+        } catch (error) {
+            setAccountsStatus(`Request failed: ${error.message}`, 'error');
+            return null;
+        }
+    }
+
+    async function changeAccountPassword() {
+        const user = accountUserInput?.value.trim() || '';
+        if (!user) {
+            setAccountsStatus('Enter the user whose password changes.', 'error');
+            return;
+        }
+        const result = await postAccountAction(
+            `/api/database/users/${encodeURIComponent(user)}/password`,
+            { currentPassword: accountCurrentInput?.value || '', newPassword: accountNextInput?.value || '' },
+            `Password changed for "${user}".`);
+        if (result && accountCurrentInput && accountNextInput) {
+            accountCurrentInput.value = '';
+            accountNextInput.value = '';
+        }
+    }
+
+    async function changeMasterPassword() {
+        const result = await postAccountAction(
+            '/api/database/password',
+            { currentPassword: masterCurrentInput?.value || '', newPassword: masterNextInput?.value || '' },
+            'Master password changed. Reconnect with the new password.');
+        if (!result) {
+            return;
+        }
+        // The endpoint closed this session on purpose (SCDMS only ever held the old password), so the only
+        // honest next step is a reconnect.
+        window.setTimeout(() => window.location.assign('/studio'), 1500);
+    }
+
+    document.getElementById('studio-accounts-open')?.addEventListener('click', () => {
+        if (typeof accountsDialog?.showModal === 'function') {
+            accountsDialog.showModal();
+        }
+        void refreshAccounts();
+    });
+    document.getElementById('studio-accounts-close')?.addEventListener('click', () => accountsDialog?.close());
+    document.getElementById('studio-accounts-cancel')?.addEventListener('click', () => accountsDialog?.close());
+    document.getElementById('studio-account-apply')?.addEventListener('click', () => { void changeAccountPassword(); });
+    document.getElementById('studio-master-apply')?.addEventListener('click', () => { void changeMasterPassword(); });
 })();
 
 

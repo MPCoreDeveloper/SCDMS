@@ -211,7 +211,9 @@ Three rules are deliberate:
   swapped in — that copy carries rows, CHECK constraints, indexes, views, procedures and the user store.
 
 The `list_database_users` MCP tool exposes the same read-only view to agents; no credential is ever
-returned.
+returned. In the Studio, **Accounts** in the header opens the same surface: it lists the users, removes
+one, changes a user's password, and rotates the master password (with the reconnect note spelled out
+before you press the button).
 
 
 Supported JSON-to-parameter conversions include:
