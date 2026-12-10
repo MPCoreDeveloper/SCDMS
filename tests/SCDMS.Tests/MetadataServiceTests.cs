@@ -15,6 +15,8 @@ public sealed class MetadataServiceTests
 {
     private const string Password = "metadata-test-password";
 
+    private const string AmountColumn = "amount";
+
     [Fact]
     public async Task LocalMetadata_ReportsKeysForeignKeysChecksAndExactDdl()
     {
@@ -68,8 +70,8 @@ public sealed class MetadataServiceTests
             TableConstraintMetadata check = Assert.Single(
                 orders.Constraints,
                 constraint => constraint.Kind == "CHECK");
-            Assert.Equal(["amount"], check.Columns);
-            Assert.Contains("amount", check.Expression, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal([AmountColumn], check.Columns);
+            Assert.Contains(AmountColumn, check.Expression, StringComparison.OrdinalIgnoreCase);
             Assert.Contains(orders.Constraints, constraint => constraint.Kind == "PRIMARY KEY");
             Assert.Contains(orders.Constraints, constraint => constraint.Kind == "NOT NULL");
 
@@ -121,14 +123,14 @@ public sealed class MetadataServiceTests
             TableIndexMetadata composite = Assert.Single(
                 invoices.IndexDefinitions,
                 index => index.Name == "ix_invoices_customer");
-            Assert.Equal(["customer", "amount"], composite.Columns);
+            Assert.Equal(["customer", AmountColumn], composite.Columns);
             Assert.False(composite.IsUnique);
             Assert.False(string.IsNullOrWhiteSpace(composite.Type));
 
             TableIndexMetadata unique = Assert.Single(
                 invoices.IndexDefinitions,
                 index => index.Name == "ux_invoices_amount");
-            Assert.Equal(["amount"], unique.Columns);
+            Assert.Equal([AmountColumn], unique.Columns);
             Assert.True(unique.IsUnique);
 
             Assert.Contains("ix_invoices_customer", invoices.Indexes);

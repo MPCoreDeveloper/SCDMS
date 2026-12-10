@@ -62,6 +62,11 @@
                     aria-haspopup="dialog" aria-controls="studio-accounts-dialog">
                 Accounts
             </button>
+            <button type="button" id="studio-convert-open" class="studio-header__link"
+                    title="Convert the local database between the directory and single-file layouts"
+                    aria-haspopup="dialog" aria-controls="studio-convert-dialog">
+                Convert
+            </button>
             <a class="studio-header__link" href="/">Classic UI</a>
             <button type="button" id="studio-theme-toggle" class="studio-theme-toggle"
                     title="Toggle theme" aria-label="Toggle theme">Theme</button>
@@ -124,6 +129,34 @@
             <button type="button" class="scdb-btn scdb-btn--secondary" id="studio-accounts-cancel">Close</button>
             <button type="button" class="scdb-btn scdb-btn--secondary" id="studio-account-apply">Change user password</button>
             <button type="button" class="scdb-btn scdb-btn--primary" id="studio-master-apply">Change master password</button>
+        </div>
+    </dialog>
+
+    <dialog id="studio-convert-dialog" class="scdb-snippet-dialog" aria-label="Convert storage layout">
+        <div class="scdb-snippet-dialog__header">
+            <h3 class="scdb-no-margin">Convert storage layout</h3>
+            <button type="button" class="scdb-snippet-dialog__close" id="studio-convert-close" aria-label="Close">✕</button>
+        </div>
+        <div class="scdb-snippet-dialog__body">
+            <p class="scdb-text-muted scdb-text-12">
+                A logical copy into a new database — schema as DDL, rows as SQL — so constraints, indexes,
+                views, procedures and database users travel with it. The current database is not modified:
+                connect to the new path with the password you set here.
+            </p>
+            <div class="scdb-form-group">
+                <label class="scdb-label" for="studio-convert-target">
+                    Target path (a <code>.scdb</code> suffix means single-file)
+                </label>
+                <input type="text" class="scdb-input scdb-mono" id="studio-convert-target"
+                       placeholder="C:\data\copy.scdb" autocomplete="off" />
+                <label class="scdb-label" for="studio-convert-password">Master password for the new database</label>
+                <input type="password" class="scdb-input" id="studio-convert-password" autocomplete="new-password" />
+            </div>
+            <output id="studio-convert-status" class="studio-data-status" aria-live="polite"></output>
+        </div>
+        <div class="scdb-snippet-dialog__footer">
+            <button type="button" class="scdb-btn scdb-btn--secondary" id="studio-convert-cancel">Close</button>
+            <button type="button" class="scdb-btn scdb-btn--primary" id="studio-convert-apply">Convert</button>
         </div>
     </dialog>
 

@@ -2659,6 +2659,78 @@
     document.getElementById('studio-accounts-cancel')?.addEventListener('click', () => accountsDialog?.close());
     document.getElementById('studio-account-apply')?.addEventListener('click', () => { void changeAccountPassword(); });
     document.getElementById('studio-master-apply')?.addEventListener('click', () => { void changeMasterPassword(); });
+
+    // ── Storage-layout conversion (SharpCoreDB 2.3.9 logical copy) ───────────
+    const convertDialog = document.getElementById('studio-convert-dialog');
+    const convertTargetInput = document.getElementById('studio-convert-target');
+    const convertPasswordInput = document.getElementById('studio-convert-password');
+    const convertStatus = document.getElementById('studio-convert-status');
+
+    function setConvertStatus(message, kind) {
+        if (!convertStatus) {
+            return;
+        }
+        convertStatus.textContent = message || '';
+        convertStatus.dataset.kind = kind || '';
+    }
+
+    async function convertStorage() {
+        if (!antiforgeryToken) {
+            setConvertStatus('Missing antiforgery token. Reload the page.', 'error');
+            return;
+        }
+        const targetPath = convertTargetInput?.value.trim() || '';
+        const targetPassword = convertPasswordInput?.value || '';
+        if (!targetPath || !targetPassword) {
+            setConvertStatus('Enter a target path and the master password for the new database.', 'error');
+            return;
+        }
+
+        setConvertStatus('Converting… the copy runs through the engine and can take a while for a large database.', '');
+        try {
+            const response = await fetch('/api/database/convert', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    RequestVerificationToken: antiforgeryToken
+                },
+                body: JSON.stringify({ targetPath, targetPassword })
+            });
+            if (!response.ok) {
+                let message = `Request failed (${response.status}).`;
+                try {
+                    const body = await response.json();
+                    if (body && typeof body.error === 'string' && body.error.length > 0) {
+                        message = body.error;
+                    }
+                } catch {
+                    // A non-JSON error body is fine: the status line above already says what happened.
+                }
+                setConvertStatus(message, 'error');
+                return;
+            }
+
+            const outcome = await response.json();
+            setConvertStatus(
+                `Converted ${outcome.tablesCopied} table(s) and ${outcome.rowsCopied} row(s) into ${outcome.target}. `
+                + 'Connect to that path with the new password to use the copy.',
+                'ok');
+            if (convertPasswordInput) {
+                convertPasswordInput.value = '';
+            }
+        } catch (error) {
+            setConvertStatus(`Could not convert the database: ${error.message}`, 'error');
+        }
+    }
+
+    document.getElementById('studio-convert-open')?.addEventListener('click', () => {
+        if (typeof convertDialog?.showModal === 'function') {
+            convertDialog.showModal();
+        }
+    });
+    document.getElementById('studio-convert-close')?.addEventListener('click', () => convertDialog?.close());
+    document.getElementById('studio-convert-cancel')?.addEventListener('click', () => convertDialog?.close());
+    document.getElementById('studio-convert-apply')?.addEventListener('click', () => { void convertStorage(); });
 })();
 
 
