@@ -94,7 +94,7 @@ rows as arrays aligned with `columns`.
 ## Transactions
 
 SCDMS wires async executions to the same session transaction connection and serializes execution
-against commit/rollback with a per-transaction gate. SharpCoreDB **2.3.6** includes the local ADO.NET
+against commit/rollback with a per-transaction gate. SharpCoreDB **2.3.10** includes the local ADO.NET
 provider commit defect from issue #546 and the real server transactions from 2.3.3; the former canary
 `TransactionScope_RunsOnTheLiveConnectionUntilCommit` now runs in CI.
 

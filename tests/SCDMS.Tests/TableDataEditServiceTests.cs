@@ -699,6 +699,14 @@ public sealed class TableDataEditServiceTests
         public Task<IReadOnlyList<string>> GetTableNamesAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<string>>(["people", "typed", "notes"]);
 
+        public Task<IReadOnlyList<DatabaseObjectMetadata>> GetObjectsAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<DatabaseObjectMetadata>>(
+            [
+                new() { Name = "notes" },
+                new() { Name = "people" },
+                new() { Name = "typed" }
+            ]);
+
         public Task<TableMetadata?> GetTableMetadataAsync(
             string tableName,
             CancellationToken cancellationToken = default) =>

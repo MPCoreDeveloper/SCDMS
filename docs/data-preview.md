@@ -1,7 +1,7 @@
 # Data activity and staged editing
 
 Studio's **Data** activity is a bounded table browser with staged cell and row editing. It is the
-first end-to-end data workflow built on SharpCoreDB 2.3.6 row identity and local provider
+first end-to-end data workflow built on SharpCoreDB 2.3.10 row identity and local provider
 transactions.
 
 ## Using it
@@ -112,14 +112,17 @@ concurrent row change produces a `409` and the whole transaction rolls back.
 
 ## Engine contract
 
-SharpCoreDB 2.3.6 (issue #546 fixes, the 2.3.3 server work, the #563 session release and the #566
-graceful close) provides:
+SharpCoreDB 2.3.10 (issue #546 fixes, the 2.3.3 server work, the #563 session release, the #566
+graceful close, the #570/#574 metadata work and the 2.3.9 catalog persistence) provides:
 
 - `ColumnInfo.IsPrimaryKey`, `IsUnique`, `IsAutoIncrement`, `DefaultValue`, `DefaultExpression`;
-- `TableInfo.PrimaryKeyColumns`, `UniqueConstraints` and `RowIdColumn`;
+- `TableInfo.PrimaryKeyColumns`, `UniqueConstraints`, `RowIdColumn` and `Type` (`TABLE`/`VIEW`);
+- `IMetadataProvider.GetConstraints` (PK/UNIQUE/NOT NULL/FOREIGN KEY/CHECK) and
+  `GetCreateTableScript` (round-trip `CREATE TABLE`), plus `GetViews`;
 - working local provider transaction commit/rollback, and real server transactions over gRPC;
 - `LIMIT … OFFSET`, quoted `ORDER BY … DESC` and local `PRAGMA table_info`;
-- `GetSchema` on the client (columns with types, keys, constraints, indexes, row locator).
+- `GetSchema` on the client (columns with types, keys, constraints, indexes, row locator, object type
+  and an opt-in `create_table_script`).
 
 SCDMS uses the primary key, or the documented `_rowid` locator for a keyless directory table, and
 passes it to the changeset API. The UI still requests a bounded first page; offset paging can be
@@ -130,8 +133,12 @@ added on top of the same contract later.
 - The Studio UI stages updates and deletes; the changeset API also accepts inserts.
 - No filters yet; use a query tab for arbitrary predicates.
 - No offset paging in the UI yet; the preview is the first N rows for a chosen order.
-- Only tables are listed; views are not exposed by the current metadata route.
+- The Data activity lists tables only: a view is previewable from the object tree, but it has no key
+  or row locator, so staged editing is refused for it.
 - Sorting is single-column and always server-side.
+- Editing works on local *and* server connections; only a read-only local connection, or a table
+  without a primary key or documented row locator, is refused — with the reason shown in the UI
+  ([`tools/ServerProbe`](../tools/ServerProbe/Program.cs) verifies the server path per image).
 - Editing works on local *and* server connections; only a read-only local connection, or a table
   without a primary key or documented row locator, is refused — with the reason shown in the UI
   ([`tools/ServerProbe`](../tools/ServerProbe/Program.cs) verifies the server path per image).

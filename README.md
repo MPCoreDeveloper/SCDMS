@@ -113,17 +113,21 @@ Browser E2E tests use Playwright with xUnit.net v3; see [tests/SCDMS.E2E](tests/
 
 SCDMS is container-ready and talks to SharpCoreDB **exclusively over gRPC** in server mode.
 
-> **Server-mode status:** verified against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.6`. Server mode is
+> **Server-mode status:** verified against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.10`. Server mode is
 > feature-complete for a database studio: `Connect` issues the JWT the client sends as `Bearer`, queries,
 > parameter binding, result metadata (names *and* types, also for zero-row results), `sqlite_master`,
-> `rowsAffected`, `GetSchema`, and **real server transactions** work — `Begin/Commit/Rollback` enlist the
+> `rowsAffected`, `GetSchema` (including views, foreign keys and an opt-in round-trip `CREATE TABLE`),
+> and **real server transactions** work — `Begin/Commit/Rollback` enlist the
 > statements, so staged editing runs in one server transaction. SharpCoreDB 2.3.5 rolls a session's storage
 > transaction back on every removal path and runs the 30-minute expiry sweep, so a client that vanishes
 > without disconnecting can no longer block transactions for the life of the process — at worst until its
 > session is reaped ([#563](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/563) is fixed); 2.3.6
 > additionally ends the session on `CloseAsync`/`DisposeAsync`, so a closed connection releases the
 > transaction immediately instead of waiting for the sweep
-> ([#566](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/566) is fixed). The engine assembly also
+> ([#566](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/566) is fixed), and 2.3.7 reports views,
+> constraints and the DDL script (issues #570/#574); 2.3.9 persists that catalog — CHECK constraints and
+> views survive a reopen on both storage layouts — so the metadata a table was created with is still there
+> on the next session. The engine assembly also
 > reports its real version again. The image
 > ships the development accounts `admin`/`writer`/`reader`; supply the password through
 > `SCDMS__DefaultServerUsername` / `SCDMS__DefaultServerPassword`. Verify any deployment with

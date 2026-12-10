@@ -10,10 +10,24 @@ public sealed record class CatalogObjectInfo
     public string? Detail { get; init; }
 }
 
-/// <summary>Inspector payload for one table.</summary>
+/// <summary>Inspector payload for one table or view.</summary>
 public sealed record class CatalogTableDetails
 {
     public required string Name { get; init; }
+
+    /// <summary><see cref="DatabaseObjectKinds.Table"/> or <see cref="DatabaseObjectKinds.View"/>.</summary>
+    public string Kind { get; init; } = DatabaseObjectKinds.Table;
+
+    public bool IsView => string.Equals(Kind, DatabaseObjectKinds.View, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Defining <c>SELECT</c> of a view, when the active engine exposes it.</summary>
+    public string? Definition { get; init; }
+
+    /// <summary>
+    /// Whether a view was declared <c>CREATE MATERIALIZED VIEW</c> (see
+    /// <see cref="TableMetadata.IsMaterialized"/> — declared, not cached).
+    /// </summary>
+    public bool IsMaterialized { get; init; }
 
     public IReadOnlyList<CatalogColumnInfo> Columns { get; init; } = [];
 
@@ -26,6 +40,9 @@ public sealed record class CatalogTableDetails
     public IReadOnlyList<string> Indexes { get; init; } = [];
 
     public IReadOnlyList<string> Triggers { get; init; } = [];
+
+    /// <summary>Every constraint the engine publishes, including foreign keys and CHECK constraints.</summary>
+    public IReadOnlyList<TableConstraintMetadata> Constraints { get; init; } = [];
 
     public required string Ddl { get; init; }
 

@@ -29,23 +29,31 @@ Al het SCDMS ⇄ SharpCoreDB-dataverkeer loopt over **gRPC**. Browser-URL in de 
 
 1. ✅ **Server-image gepubliceerd** → `ghcr.io/mpcoredeveloper/sharpcoredb-server`
    (`linux/amd64` + `linux/arm64`, getagd op elke `v*`-tag én via `workflow_dispatch` met een
-   `version`-input). Sinds 2026-12-05 staan `2.3.6` en `latest` in het register; vóór 2026-12-04 was
+   `version`-input). Sinds 2026-12-05 staan `2.3.6` en `latest` in het register (2.3.7 sinds 2026-12-09,
+   2.3.9 en 2.3.10 sinds 2026-12-10); vóór 2026-12-04 was
    `latest` nog `2.1.4`, omdat geen enkele release sinds 2.1.4 een `v*`-tag had gemaakt en de
    Docker-workflow dus nooit draaide.
-2. ✅ **`SharpCoreDB.Aspire.Hosting`-pakket gepubliceerd** → versie `2.3.6`
+2. ✅ **`SharpCoreDB.Aspire.Hosting`-pakket gepubliceerd** → versie `2.3.10`
    (dependency: `Aspire.Hosting` 17.0.0+, net11.0; SCDMS pint 17.0.1).
 
 > **Versies:** de lokale embedded engine, de ADO.NET-provider én de netwerkclient gebruiken SharpCoreDB
-> **2.3.6** (de #546-fixes, de serverfixes uit #550, de serveruitbreidingen uit 2.3.3: echte transacties,
+> **2.3.10**. Die release bundelt de #546-fixes, de serverfixes uit #550/2.3.3 (echte transacties,
 > `sqlite_master`-projectie, `rowsAffected`, getypeerde/lege resultaatmetadata, client-`GetSchema` en
-> monitoring, de #563-fix uit 2.3.5: een sessie geeft haar opslagtransactie vrij op elk verwijderpad en de
-> 30-minuten-expiry draait nu echt, plus de #566-fix uit 2.3.6: de client beëindigt haar sessie bij
-> `CloseAsync`/`DisposeAsync`, zodat netjes sluiten de transactie direct vrijgeeft; de engine-assembly
-> meldt bovendien weer haar echte versie). Ook de **`SharpCoreDB.Aspire.Hosting`-integratie staat op
-> 2.3.6**: sinds 2.2.0 hangt dat pakket aan `Aspire.Hosting` 17.0.0 (nuspec), dus SCDMS en de AppHost
+> monitoring), de #563-fix uit 2.3.5 (een sessie geeft haar opslagtransactie vrij op elk verwijderpad en de
+> 30-minuten-expiry draait echt), de #566-fix uit 2.3.6 (de client beëindigt haar sessie bij
+> `CloseAsync`/`DisposeAsync`), de studio-parity uit 2.3.7 (views in de metadata-route (#570),
+> FK/CHECK-constraints en een round-trip `CREATE TABLE` (#574)) en de catalogus-persistentie uit 2.3.9:
+> beide opslaglayouts bewaren de volledige constraintset plus de catalogus, views en procedures reizen mee
+> en worden lui herladen, gedeclareerde indexen overleven een heropen, en single-file mode dwingt CHECK voor
+> het eerst af — precies wat de metadata-route nodig heeft, die per call een verse handle opent.
+> **2.3.10** zelf is de log-hygiënepatch: een debugregel schreef een resultaatwaarde in het batchlog
+> (CodeQL 156/157), zonder API-wijziging. Engine, provider, client, `Aspire.Hosting` én de serverimage zijn
+> nu alle op 2.3.10 gepubliceerd, dus de hele trein staat op 2.3.10; 2.3.9 blijft de release die de
+> catalogus persisteert. Ook de **`SharpCoreDB.Aspire.Hosting`-integratie staat op
+> 2.3.10**: sinds 2.2.0 hangt dat pakket aan `Aspire.Hosting` 17.0.0 (nuspec), dus SCDMS en de AppHost
 > zijn van 13.6.5 naar **17.0.1** gegaan. De AppHost gebruikt daarbij de nieuwe SDK-vorm
 > (`Microsoft.NET.Sdk` + expliciete `Aspire.Hosting.AppHost`/`Aspire.Hosting.Dotnet`-referenties), omdat
-> `Aspire.AppHost.Sdk` in Aspire 17 obsolete is (ASPIRE012). De **serverimage is 2.3.6** en wordt
+> `Aspire.AppHost.Sdk` in Aspire 17 obsolete is (ASPIRE012). De **serverimage is 2.3.10** en wordt
 > expliciet gepind; de image-tag is geen pakketafhankelijkheid.
 >
 > **Servermode is compleet:** `Connect` levert een JWT dat de client als `Bearer` meestuurt; queries,

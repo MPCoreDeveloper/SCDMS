@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using SharpCoreDB;
 using SharpCoreDB.Client;
+using SharpCoreDB.DataStructures;
 using SharpCoreDB.Interfaces;
 using Scdms.Models;
 using Proto = SharpCoreDB.Server.Protocol;
@@ -30,6 +31,19 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
     }
 
     /// <inheritdoc />
+    public async Task<IReadOnlyList<DatabaseObjectMetadata>> GetObjectsAsync(CancellationToken cancellationToken = default)
+    {
+        var session = _connectionService.GetCurrentSession()
+            ?? throw new InvalidOperationException("No active database connection is available.");
+
+        return session.ConnectionMode switch
+        {
+            ViewerConnectionMode.Server => await GetServerObjectsAsync(session, cancellationToken).ConfigureAwait(false),
+            _ => await GetLocalObjectsAsync(session, cancellationToken).ConfigureAwait(false)
+        };
+    }
+
+    /// <inheritdoc />
     public async Task<TableMetadata?> GetTableMetadataAsync(string tableName, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
@@ -52,9 +66,30 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
             throw new InvalidOperationException("The active database does not expose schema metadata.");
         }
 
+        // Views are reported by GetTables() too (since SharpCoreDB 2.3.7, issue #570); the data grid
+        // lists tables only, because a view has no key or row locator to edit rows by.
         return [.. metadataProvider.GetTables()
+            .Where(static table => !IsViewType(table.Type))
             .Select(static table => table.Name)
             .OrderBy(static tableName => tableName, StringComparer.OrdinalIgnoreCase)];
+    }
+
+    private async Task<IReadOnlyList<DatabaseObjectMetadata>> GetLocalObjectsAsync(ViewerSessionState session, CancellationToken cancellationToken)
+    {
+        await using var database = await OpenLocalDatabaseAsync(session, cancellationToken).ConfigureAwait(false);
+        if (database is not IMetadataProvider metadataProvider)
+        {
+            throw new InvalidOperationException("The active database does not expose schema metadata.");
+        }
+
+        return [.. metadataProvider.GetTables()
+            .Select(static table => new DatabaseObjectMetadata
+            {
+                Name = table.Name,
+                Kind = IsViewType(table.Type) ? DatabaseObjectKinds.View : DatabaseObjectKinds.Table
+            })
+            .Distinct()
+            .OrderBy(static item => item.Name, StringComparer.OrdinalIgnoreCase)];
     }
 
     private async Task<TableMetadata?> GetLocalTableMetadataAsync(ViewerSessionState session, string tableName, CancellationToken cancellationToken)
@@ -65,15 +100,22 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
             throw new InvalidOperationException("The active database does not expose schema metadata.");
         }
 
-        if (!database.TryGetTable(tableName, out _))
+        // Since SharpCoreDB 2.3.7 GetTables() also reports views (issue #570), so this lookup is the
+        // existence check for both object kinds; IDatabase.TryGetTable would reject a view outright.
+        TableInfo? tableInfo = metadataProvider.GetTables()
+            .FirstOrDefault(table => string.Equals(table.Name, tableName, StringComparison.OrdinalIgnoreCase));
+        if (tableInfo is null)
         {
             return null;
         }
 
-        var tableInfo = metadataProvider.GetTables()
-            .FirstOrDefault(table => string.Equals(table.Name, tableName, StringComparison.OrdinalIgnoreCase));
+        bool isView = IsViewType(tableInfo.Type);
+        ViewInfo? view = isView
+            ? metadataProvider.GetViews().FirstOrDefault(candidate =>
+                string.Equals(candidate.Name, tableInfo.Name, StringComparison.OrdinalIgnoreCase))
+            : null;
 
-        var columns = metadataProvider.GetColumns(tableName)
+        var columns = metadataProvider.GetColumns(tableInfo.Name)
             .Select(static column => new TableColumnMetadata
             {
                 Name = column.Name,
@@ -88,27 +130,67 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
             })
             .ToArray();
 
-        IReadOnlyList<string> primaryKeyColumns = tableInfo?.PrimaryKeyColumns ?? [];
+        IReadOnlyList<string> primaryKeyColumns = tableInfo.PrimaryKeyColumns;
         IReadOnlyList<IReadOnlyList<string>> uniqueConstraints =
-            tableInfo?.UniqueConstraints is { } constraints
+            tableInfo.UniqueConstraints is { } constraints
                 ? [.. constraints.Select(static constraint => (IReadOnlyList<string>)[.. constraint])]
                 : [];
+        IReadOnlyList<TableConstraintMetadata> tableConstraints =
+            MapConstraints(metadataProvider.GetConstraints(tableInfo.Name));
 
-        var escapedTableName = tableName.Replace("'", "''", StringComparison.Ordinal);
+        var escapedTableName = tableInfo.Name.Replace("'", "''", StringComparison.Ordinal);
         var indexes = TryGetLocalObjectNames(database, $"SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='{escapedTableName}' ORDER BY name");
         var triggers = TryGetLocalObjectNames(database, $"SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='{escapedTableName}' ORDER BY name");
+        (string ddl, bool ddlIsApproximate) = ResolveLocalDdl(
+            tableInfo,
+            view,
+            metadataProvider,
+            columns,
+            primaryKeyColumns,
+            uniqueConstraints,
+            tableConstraints);
 
         return new TableMetadata
         {
-            Name = tableInfo?.Name ?? tableName,
+            Name = tableInfo.Name,
+            Kind = isView ? DatabaseObjectKinds.View : DatabaseObjectKinds.Table,
+            Definition = view?.Definition,
+            IsMaterialized = view?.IsMaterialized == true,
             Columns = columns,
             PrimaryKeyColumns = primaryKeyColumns,
             UniqueConstraints = uniqueConstraints,
-            RowIdColumn = tableInfo?.RowIdColumn,
+            RowIdColumn = tableInfo.RowIdColumn,
             Indexes = indexes,
             Triggers = triggers,
-            Ddl = BuildDdl(tableInfo?.Name ?? tableName, columns, primaryKeyColumns, uniqueConstraints)
+            Constraints = tableConstraints,
+            Ddl = ddl,
+            DdlIsApproximate = ddlIsApproximate
         };
+    }
+
+    /// <summary>
+    /// Prefers the engine's own round-trip <c>CREATE TABLE</c> script (SharpCoreDB 2.3.7+, issue #574),
+    /// which preserves PK/UNIQUE/FK/CHECK/DEFAULT. Only when the engine has no script does SCDMS
+    /// reconstruct one from the published metadata and mark it approximate.
+    /// </summary>
+    private static (string Ddl, bool IsApproximate) ResolveLocalDdl(
+        TableInfo tableInfo,
+        ViewInfo? view,
+        IMetadataProvider metadataProvider,
+        IReadOnlyList<TableColumnMetadata> columns,
+        IReadOnlyList<string> primaryKeyColumns,
+        IReadOnlyList<IReadOnlyList<string>> uniqueConstraints,
+        IReadOnlyList<TableConstraintMetadata> constraints)
+    {
+        if (IsViewType(tableInfo.Type))
+        {
+            return BuildViewDdl(tableInfo.Name, view);
+        }
+
+        string? script = metadataProvider.GetCreateTableScript(tableInfo.Name);
+        return string.IsNullOrWhiteSpace(script)
+            ? (BuildDdl(tableInfo.Name, columns, primaryKeyColumns, uniqueConstraints, constraints), true)
+            : (script.Trim(), false);
     }
 
     private async Task<IReadOnlyList<string>> GetServerTableNamesAsync(ViewerSessionState session, CancellationToken cancellationToken)
@@ -122,11 +204,33 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
             .GetSchemaAsync(tableName: null, includeIndexes: false, includeConstraints: false, cancellationToken)
             .ConfigureAwait(false);
 
+        // Views are part of the schema since 2.3.7 (issue #570); the data grid keeps listing tables only.
         return [.. schema.Tables
+            .Where(static table => !IsViewType(table.Type))
             .Select(static table => table.Name)
             .Where(static name => !string.IsNullOrWhiteSpace(name))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(static name => name, StringComparer.OrdinalIgnoreCase)];
+    }
+
+    private async Task<IReadOnlyList<DatabaseObjectMetadata>> GetServerObjectsAsync(ViewerSessionState session, CancellationToken cancellationToken)
+    {
+        await using var connection = CreateServerConnection(session);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+
+        Proto.SchemaResponse schema = await connection
+            .GetSchemaAsync(tableName: null, includeIndexes: false, includeConstraints: false, cancellationToken)
+            .ConfigureAwait(false);
+
+        return [.. schema.Tables
+            .Where(static table => !string.IsNullOrWhiteSpace(table.Name))
+            .Select(static table => new DatabaseObjectMetadata
+            {
+                Name = table.Name,
+                Kind = IsViewType(table.Type) ? DatabaseObjectKinds.View : DatabaseObjectKinds.Table
+            })
+            .Distinct()
+            .OrderBy(static item => item.Name, StringComparer.OrdinalIgnoreCase)];
     }
 
     private SharpCoreDB.Client.SharpCoreDBConnection CreateServerConnection(ViewerSessionState session) =>
@@ -138,7 +242,14 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
         Proto.SchemaResponse schema = await connection
-            .GetSchemaAsync(tableName, includeIndexes: true, includeConstraints: true, cancellationToken)
+            .GetSchemaAsync(
+                tableName,
+                includeIndexes: true,
+                includeConstraints: true,
+                cancellationToken,
+                // The server can script a table from its own model since 2.3.7 (issue #574); it is opt-in
+                // because the script is built per table.
+                includeCreateTableScript: true)
             .ConfigureAwait(false);
 
         Proto.TableSchema? table = schema.Tables.FirstOrDefault(candidate =>
@@ -148,6 +259,7 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
             return null;
         }
 
+        bool isView = IsViewType(table.Type);
         IReadOnlyList<string> primaryKeyColumns = ReadConstraintColumns(table, Proto.ConstraintType.PrimaryKey);
         TableColumnMetadata[] columns = [.. table.Columns
             .OrderBy(static column => column.Ordinal)
@@ -167,6 +279,7 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
             })];
 
         IReadOnlyList<IReadOnlyList<string>> uniqueConstraints = ReadUniqueConstraints(table, primaryKeyColumns);
+        IReadOnlyList<TableConstraintMetadata> constraints = ReadConstraints(table);
         IReadOnlyList<string> indexes = [.. schema.Indexes
             .Where(index => string.Equals(index.TableName, table.Name, StringComparison.OrdinalIgnoreCase))
             .Select(static index => index.Name)
@@ -176,16 +289,36 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
         IReadOnlyList<string> triggers = await ReadServerTriggerNamesAsync(connection, table.Name, cancellationToken)
             .ConfigureAwait(false);
 
+        string ddl;
+        bool ddlIsApproximate;
+        if (!string.IsNullOrWhiteSpace(table.CreateTableScript))
+        {
+            ddl = table.CreateTableScript.Trim();
+            ddlIsApproximate = false;
+        }
+        else if (isView)
+        {
+            // The gRPC route reports a view but not its defining SELECT, so SCDMS cannot script it.
+            (ddl, ddlIsApproximate) = BuildViewDdl(table.Name, view: null);
+        }
+        else
+        {
+            (ddl, ddlIsApproximate) = (BuildDdl(table.Name, columns, primaryKeyColumns, uniqueConstraints, constraints), true);
+        }
+
         return new TableMetadata
         {
             Name = table.Name,
+            Kind = isView ? DatabaseObjectKinds.View : DatabaseObjectKinds.Table,
             Columns = columns,
             PrimaryKeyColumns = primaryKeyColumns,
             UniqueConstraints = uniqueConstraints,
             RowIdColumn = string.IsNullOrWhiteSpace(table.RowIdColumn) ? null : table.RowIdColumn,
             Indexes = indexes,
             Triggers = triggers,
-            Ddl = BuildDdl(table.Name, columns, primaryKeyColumns, uniqueConstraints)
+            Constraints = constraints,
+            Ddl = ddl,
+            DdlIsApproximate = ddlIsApproximate
         };
     }
 
@@ -204,6 +337,84 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
             .Select(static constraint => (IReadOnlyList<string>)[.. constraint.Columns])
             .Where(static constraint => constraint.Count > 1)
             .Where(constraint => !constraint.SequenceEqual(primaryKeyColumns, StringComparer.OrdinalIgnoreCase))];
+
+    /// <summary>
+    /// Maps the engine's constraint records (embedded provider, SharpCoreDB 2.3.7 issue #574) into the
+    /// credential-free shape the inspector and MCP resources publish.
+    /// </summary>
+    private static IReadOnlyList<TableConstraintMetadata> MapConstraints(IReadOnlyList<ConstraintDescriptor> constraints) =>
+        [.. constraints.Select(static constraint => new TableConstraintMetadata
+        {
+            Name = constraint.Name,
+            Kind = constraint.SqlName,
+            Columns = [.. constraint.Columns],
+            Expression = string.IsNullOrWhiteSpace(constraint.Expression) ? null : constraint.Expression,
+            ReferencedTable = string.IsNullOrWhiteSpace(constraint.ReferencedTable) ? null : constraint.ReferencedTable,
+            ReferencedColumns = string.IsNullOrWhiteSpace(constraint.ReferencedColumn)
+                ? []
+                : [constraint.ReferencedColumn],
+            ReferencedConstraint = string.IsNullOrWhiteSpace(constraint.ReferencedConstraint)
+                ? null
+                : constraint.ReferencedConstraint,
+            OnUpdate = NormalizeReferentialAction(constraint.OnUpdate),
+            OnDelete = NormalizeReferentialAction(constraint.OnDelete)
+        })];
+
+    /// <summary>Maps the gRPC <c>GetSchema</c> constraint messages into the same shape.</summary>
+    private static IReadOnlyList<TableConstraintMetadata> ReadConstraints(Proto.TableSchema table) =>
+        [.. table.Constraints.Select(static constraint => new TableConstraintMetadata
+        {
+            Name = string.IsNullOrWhiteSpace(constraint.Name) ? ConstraintKindName(constraint.Type) : constraint.Name,
+            Kind = ConstraintKindName(constraint.Type),
+            Columns = [.. constraint.Columns.Where(static name => !string.IsNullOrWhiteSpace(name))],
+            Expression = string.IsNullOrWhiteSpace(constraint.Expression) ? null : constraint.Expression,
+            ReferencedTable = string.IsNullOrWhiteSpace(constraint.ReferencedTable) ? null : constraint.ReferencedTable,
+            ReferencedColumns = [.. constraint.ReferencedColumns.Where(static name => !string.IsNullOrWhiteSpace(name))],
+            ReferencedConstraint = string.IsNullOrWhiteSpace(constraint.ReferencedConstraint)
+                ? null
+                : constraint.ReferencedConstraint,
+            OnUpdate = NormalizeReferentialAction(constraint.OnUpdate),
+            OnDelete = NormalizeReferentialAction(constraint.OnDelete)
+        })];
+
+    private static string ConstraintKindName(Proto.ConstraintType type) => type switch
+    {
+        Proto.ConstraintType.PrimaryKey => "PRIMARY KEY",
+        Proto.ConstraintType.Unique => "UNIQUE",
+        Proto.ConstraintType.ForeignKey => "FOREIGN KEY",
+        Proto.ConstraintType.Check => "CHECK",
+        _ => "NOT NULL"
+    };
+
+    private static string NormalizeReferentialAction(string? action) =>
+        string.IsNullOrWhiteSpace(action) ? "NO ACTION" : action.Trim().ToUpperInvariant();
+
+    private static bool IsViewType(string? objectType) =>
+        string.Equals(objectType, DatabaseObjectKinds.View, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Rebuilds a view's CREATE statement from its definition. The embedded engine reports the
+    /// defining <c>SELECT</c>; the gRPC route reports the view but not its definition, so that case
+    /// stays explicitly approximate instead of inventing a script.
+    /// </summary>
+    private static (string Ddl, bool IsApproximate) BuildViewDdl(string viewName, ViewInfo? view)
+    {
+        if (view is null || string.IsNullOrWhiteSpace(view.Definition))
+        {
+            return (
+                string.Concat(
+                    "-- The active metadata route lists view ",
+                    QuoteIdentifier(viewName),
+                    " but does not expose its defining SELECT.\n",
+                    "-- Recreate it from source control or the script that created it."),
+                true);
+        }
+
+        string keyword = view.IsMaterialized ? "CREATE MATERIALIZED VIEW " : "CREATE VIEW ";
+        return (
+            string.Concat(keyword, QuoteIdentifier(viewName), " AS ", view.Definition.Trim().TrimEnd(';'), ";"),
+            false);
+    }
 
     /// <summary>Maps the protocol's column type to the SQL type name SCDMS displays and reconstructs.</summary>
     private static string ToSqlTypeName(Proto.DataType dataType) => dataType switch
@@ -302,19 +513,20 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
     }
 
     /// <summary>
-    /// Reconstructs a CREATE TABLE statement from live column and key metadata.
-    /// Foreign keys, checks and triggers are not fully represented, so callers still mark the
-    /// script as approximate before offering it for execution.
+    /// Reconstructs a CREATE TABLE statement from live column, key and constraint metadata. It is only
+    /// used when the engine cannot script the object itself (an older engine, or a view without a
+    /// definition), so callers keep marking the result as approximate.
     /// </summary>
     private static string BuildDdl(
         string tableName,
         IReadOnlyList<TableColumnMetadata> columns,
         IReadOnlyList<string> primaryKeyColumns,
-        IReadOnlyList<IReadOnlyList<string>> uniqueConstraints)
+        IReadOnlyList<IReadOnlyList<string>> uniqueConstraints,
+        IReadOnlyList<TableConstraintMetadata> constraints)
     {
         var builder = new StringBuilder();
         AppendDdlPreamble(builder, tableName);
-        List<string> tableConstraints = BuildTableConstraints(primaryKeyColumns, uniqueConstraints);
+        List<string> tableConstraints = BuildTableConstraints(primaryKeyColumns, uniqueConstraints, constraints);
 
         for (var index = 0; index < columns.Count; index++)
         {
@@ -330,13 +542,14 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
     private static void AppendDdlPreamble(StringBuilder builder, string tableName)
     {
         builder.AppendLine("-- DDL reconstructed from live table metadata.");
-        builder.AppendLine("-- Foreign keys, checks and triggers may be incomplete; review before executing.");
+        builder.AppendLine("-- Triggers and engine-specific options are not part of table metadata; review before executing.");
         builder.Append("CREATE TABLE ").Append(QuoteIdentifier(tableName)).AppendLine(" (");
     }
 
     private static List<string> BuildTableConstraints(
         IReadOnlyList<string> primaryKeyColumns,
-        IReadOnlyList<IReadOnlyList<string>> uniqueConstraints)
+        IReadOnlyList<IReadOnlyList<string>> uniqueConstraints,
+        IReadOnlyList<TableConstraintMetadata> constraints)
     {
         var tableConstraints = new List<string>();
         if (primaryKeyColumns.Count > 1)
@@ -352,7 +565,51 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
             }
         }
 
+        // Foreign keys and CHECK constraints are table constraints here: the builder is a fallback and
+        // does not know which column declared them, but the constraint itself is preserved verbatim.
+        foreach (TableConstraintMetadata constraint in constraints)
+        {
+            if (string.Equals(constraint.Kind, "FOREIGN KEY", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(constraint.ReferencedTable))
+            {
+                tableConstraints.Add(BuildForeignKeyClause(constraint, constraint.ReferencedTable));
+            }
+            else if (string.Equals(constraint.Kind, "CHECK", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(constraint.Expression))
+            {
+                tableConstraints.Add($"CHECK ({constraint.Expression})");
+            }
+        }
+
         return tableConstraints;
+    }
+
+    private static string BuildForeignKeyClause(TableConstraintMetadata constraint, string referencedTable)
+    {
+        var builder = new StringBuilder("FOREIGN KEY");
+        if (constraint.Columns.Count > 0)
+        {
+            builder.Append(" (").Append(string.Join(", ", constraint.Columns.Select(QuoteIdentifier))).Append(')');
+        }
+
+        builder.Append(" REFERENCES ").Append(QuoteIdentifier(referencedTable));
+        if (constraint.ReferencedColumns.Count > 0)
+        {
+            builder.Append(" (").Append(string.Join(", ", constraint.ReferencedColumns.Select(QuoteIdentifier))).Append(')');
+        }
+
+        AppendReferentialAction(builder, "ON UPDATE", constraint.OnUpdate);
+        AppendReferentialAction(builder, "ON DELETE", constraint.OnDelete);
+        return builder.ToString();
+    }
+
+    private static void AppendReferentialAction(StringBuilder builder, string clause, string action)
+    {
+        if (!string.IsNullOrWhiteSpace(action)
+            && !string.Equals(action, "NO ACTION", StringComparison.OrdinalIgnoreCase))
+        {
+            builder.Append(' ').Append(clause).Append(' ').Append(action.ToUpperInvariant());
+        }
     }
 
     private static void AppendColumnDefinition(

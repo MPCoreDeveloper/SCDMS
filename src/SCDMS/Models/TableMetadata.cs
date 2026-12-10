@@ -1,11 +1,54 @@
 namespace Scdms.Models;
 
 /// <summary>
-/// Describes explorer metadata for a selected table.
+/// Object kinds the metadata route reports. The spelling matches SharpCoreDB's
+/// <c>TableInfo.Type</c> and the protocol's <c>TableSchema.type</c> so nothing has to be re-mapped.
+/// </summary>
+public static class DatabaseObjectKinds
+{
+    public const string Table = "TABLE";
+
+    public const string View = "VIEW";
+}
+
+/// <summary>
+/// Identity of one catalog object (a table or a view) as used by the object explorer and Open Anything.
+/// </summary>
+public sealed record class DatabaseObjectMetadata
+{
+    public required string Name { get; init; }
+
+    public string Kind { get; init; } = DatabaseObjectKinds.Table;
+
+    public bool IsView => string.Equals(Kind, DatabaseObjectKinds.View, StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>
+/// Describes explorer metadata for a selected table or view.
 /// </summary>
 public sealed record class TableMetadata
 {
     public required string Name { get; init; }
+
+    /// <summary><see cref="DatabaseObjectKinds.Table"/> or <see cref="DatabaseObjectKinds.View"/>.</summary>
+    public string Kind { get; init; } = DatabaseObjectKinds.Table;
+
+    public bool IsView => string.Equals(Kind, DatabaseObjectKinds.View, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The defining <c>SELECT</c> of a view. Only the embedded engine reports it; the gRPC
+    /// <c>GetSchema</c> route exposes views but not their definition.
+    /// </summary>
+    public string? Definition { get; init; }
+
+    /// <summary>
+    /// <see langword="true"/> when the object is a view declared with <c>CREATE MATERIALIZED VIEW</c>.
+    /// A declared flag, not a runtime promise: SharpCoreDB re-executes the definition on every query, so
+    /// nothing is cached and there is no <c>REFRESH</c>. Reported by the embedded provider since 2.3.9
+    /// (<c>ViewInfo.IsMaterialized</c>); the gRPC route does not carry it, so a server connection reports
+    /// <see langword="false"/>.
+    /// </summary>
+    public bool IsMaterialized { get; init; }
 
     public IReadOnlyList<TableColumnMetadata> Columns { get; init; } = [];
 
@@ -26,10 +69,22 @@ public sealed record class TableMetadata
     public IReadOnlyList<string> Triggers { get; init; } = [];
 
     /// <summary>
-    /// CREATE TABLE statement reconstructed from live metadata. Constraints are included when the
-    /// active engine exposes them; the inspector marks rows that could not be represented exactly.
+    /// Every constraint the engine publishes for this object: primary key, unique, NOT NULL,
+    /// CHECK and FOREIGN KEY (with the referenced table/columns and its referential actions).
+    /// </summary>
+    public IReadOnlyList<TableConstraintMetadata> Constraints { get; init; } = [];
+
+    /// <summary>
+    /// CREATE statement for this object. For a table this is the engine's round-trip script when it
+    /// provides one; for a view it is rebuilt from the view definition.
     /// </summary>
     public string Ddl { get; init; } = string.Empty;
+
+    /// <summary>
+    /// <see langword="true"/> when <see cref="Ddl"/> was reconstructed from partial metadata and must be
+    /// reviewed before execution (an older engine, or a view whose definition is not exposed).
+    /// </summary>
+    public bool DdlIsApproximate { get; init; } = true;
 }
 
 /// <summary>
@@ -55,3 +110,30 @@ public sealed record class TableColumnMetadata
 
     public string? DefaultExpression { get; init; }
 }
+
+/// <summary>
+/// One constraint of a table, in the SQL spelling SharpCoreDB reports. Foreign keys carry their
+/// target columns and referential actions, CHECK constraints carry their expression.
+/// </summary>
+public sealed record class TableConstraintMetadata
+{
+    public required string Name { get; init; }
+
+    /// <summary>SQL spelling of the kind: <c>PRIMARY KEY</c>, <c>UNIQUE</c>, <c>FOREIGN KEY</c>, <c>CHECK</c> or <c>NOT NULL</c>.</summary>
+    public required string Kind { get; init; }
+
+    public IReadOnlyList<string> Columns { get; init; } = [];
+
+    public string? Expression { get; init; }
+
+    public string? ReferencedTable { get; init; }
+
+    public IReadOnlyList<string> ReferencedColumns { get; init; } = [];
+
+    public string? ReferencedConstraint { get; init; }
+
+    public string OnUpdate { get; init; } = "NO ACTION";
+
+    public string OnDelete { get; init; } = "NO ACTION";
+}
+

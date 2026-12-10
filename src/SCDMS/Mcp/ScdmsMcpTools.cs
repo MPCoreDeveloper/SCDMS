@@ -66,25 +66,46 @@ public sealed class ScdmsMcpTools
             });
     }
 
-    [McpServerTool(Name = "list_tables"), Description("Lists tables in the active database, optionally filtered by name.")]
-    public async Task<string> ListTablesAsync([Description("Optional case-insensitive table-name filter.")] string? filter = null)
+    [McpServerTool(Name = "list_tables"), Description("Lists tables and views in the active database, optionally filtered by name. Each item is tagged kind=table or kind=view.")]
+    public async Task<string> ListTablesAsync([Description("Optional case-insensitive name filter.")] string? filter = null)
     {
         using IServiceScope scope = _services.CreateScope();
         ICatalogService catalog = scope.ServiceProvider.GetRequiredService<ICatalogService>();
         IReadOnlyList<CatalogObjectInfo> objects = await catalog.SearchAsync(filter).ConfigureAwait(false);
-        return Serialize(new { count = objects.Count, tables = objects });
+        return Serialize(new { count = objects.Count, objects });
     }
 
-    [McpServerTool(Name = "describe_schema"), Description("Returns columns, keys, indexes and approximate DDL for one table.")]
-    public async Task<string> DescribeSchemaAsync([Description("The table name.")] string table)
+    [McpServerTool(Name = "describe_schema"), Description("Returns columns, keys, constraints (including foreign keys and CHECK constraints with their referenced table/columns and referential actions), indexes and DDL for one table or view. Set includeDdl=true to build the CREATE script. DDL is reliable when the engine scripts the object (SharpCoreDB 2.3.7+); otherwise the response says ddlIsApproximate=true. For a view, isMaterialized reports whether it was declared CREATE MATERIALIZED VIEW (a declared flag: no cached results, no REFRESH).")]
+    public async Task<string> DescribeSchemaAsync(
+        [Description("The table or view name.")] string table,
+        [Description("Whether to include the CREATE script (default true).")] bool includeDdl = true)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(table);
         using IServiceScope scope = _services.CreateScope();
         ICatalogService catalog = scope.ServiceProvider.GetRequiredService<ICatalogService>();
         CatalogTableDetails? details = await catalog.InspectAsync(table).ConfigureAwait(false);
-        return details is null
-            ? Serialize(new { error = $"Table '{table}' was not found." })
-            : Serialize(details);
+        if (details is null)
+        {
+            return Serialize(new { error = $"Table or view '{table}' was not found." });
+        }
+
+        return Serialize(includeDdl ? details : details with { Ddl = string.Empty });
+    }
+
+    [McpServerTool(Name = "list_database_users"), Description("Lists the SharpCoreDB database user accounts of the active local connection (names only, never a credential). A server connection reports that the gRPC contract exposes no user-management RPC.")]
+    public async Task<string> ListDatabaseUsersAsync()
+    {
+        using IServiceScope scope = _services.CreateScope();
+        IDatabaseAccountService accounts = scope.ServiceProvider.GetRequiredService<IDatabaseAccountService>();
+        try
+        {
+            DatabaseAccountsInfo info = await accounts.GetAccountsAsync().ConfigureAwait(false);
+            return Serialize(info);
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Serialize(new { error = exception.Message });
+        }
     }
 
     [McpServerTool(Name = "validate_sql"), Description("Parses SQL and reports destructive/read-only classification WITHOUT executing it.")]

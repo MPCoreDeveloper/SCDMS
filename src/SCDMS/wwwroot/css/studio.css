@@ -561,6 +561,30 @@ body.studio-shell {
     white-space: nowrap;
 }
 
+.studio-tree__kind {
+    margin-left: auto;
+    padding: 0 4px;
+    border: 1px solid var(--scdb-panel-border);
+    border-radius: 3px;
+    color: var(--scdb-chrome-text-mute);
+    font-size: 8px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.studio-inspector__constraints {
+    margin: 0 0 7px;
+    padding-left: 14px;
+    color: var(--scdb-chrome-text-mute);
+    font-family: var(--scdb-editor-font);
+    font-size: 9px;
+}
+
+.studio-inspector__constraints li {
+    margin-bottom: 2px;
+    overflow-wrap: anywhere;
+}
+
 .studio-status-dot {
     width: 7px;
     height: 7px;

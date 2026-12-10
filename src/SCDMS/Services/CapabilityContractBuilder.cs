@@ -12,12 +12,13 @@ public sealed class CapabilityContractBuilder
         "SharpCoreDB single-file mode does not support all advanced SQL features available in directory mode.";
 
     private const string ServerMetadataReason =
-        "Columns, types, defaults, primary/unique keys, indexes and row locators come from the server's GetSchema; " +
-        "generated DDL remains approximate for foreign keys and checks.";
+        "Columns, types, defaults, primary/unique keys, foreign keys, CHECK constraints, indexes, views and " +
+        "row locators come from the server's GetSchema, including the engine's round-trip CREATE TABLE script " +
+        "(SharpCoreDB 2.3.7+).";
 
     private const string ServerEditReason =
         "Double-click a cell to stage an update, or use × to stage a row delete; Save applies the set in one " +
-        "server transaction, and SharpCoreDB 2.3.6 rolls it back as soon as the session closes or expires.";
+        "server transaction, and SharpCoreDB rolls it back as soon as the session closes or expires.";
 
     public CapabilityContract Build(ViewerSessionState? session)
     {
@@ -97,8 +98,43 @@ public sealed class CapabilityContractBuilder
         Feature("graph.traversal", CapabilityState.Unknown, CapabilityState.Unavailable, "Graph is an optional package and not yet wired into this SCDMS build."),
         Feature("admin.vacuum", CapabilityState.Unknown, CapabilityState.Unavailable, "No safe SCDMS maintenance workflow is exposed yet."),
         Feature("admin.backup", CapabilityState.Unknown, CapabilityState.Unavailable, "No safe SCDMS backup/restore workflow is exposed yet."),
+        Feature(
+            "admin.users",
+            AccountAdminEngineState(isServer),
+            AccountAdminStudioState(session, isServer),
+            AccountAdminReason(isServer, session.LocalReadOnly)),
+        Feature(
+            "admin.password",
+            AccountAdminEngineState(isServer),
+            AccountAdminStudioState(session, isServer),
+            AccountAdminReason(isServer, session.LocalReadOnly)),
         Feature("server.metrics", ServerMetricsEngineState(isServer), CapabilityState.Unavailable, ServerMetricsReason(isServer))
     ];
+
+    /// <summary>
+    /// User management and the master password are engine operations on the embedded engine (SharpCoreDB
+    /// 2.3.9) and have no gRPC counterpart, so the engine side is only available on a local connection.
+    /// </summary>
+    private static CapabilityState AccountAdminEngineState(bool isServer) =>
+        isServer ? CapabilityState.Unavailable : CapabilityState.Available;
+
+    private static CapabilityState AccountAdminStudioState(ViewerSessionState session, bool isServer) =>
+        !isServer && session.LocalReadOnly ? CapabilityState.Unavailable : CapabilityState.Available;
+
+    private static string AccountAdminReason(bool isServer, bool localReadOnly)
+    {
+        if (isServer)
+        {
+            return "The SharpCoreDB gRPC contract exposes no user-management RPC, so accounts and the master "
+                + "password are managed on the server itself.";
+        }
+
+        return localReadOnly
+            ? "This local connection is read-only, so user accounts and the master password cannot be changed."
+            : "SharpCoreDB 2.3.9 manages database users on both storage layouts (GetUsers/DeleteUser/"
+                + "ChangeUserPassword) and rotates the master password through DatabaseFactory.ChangePassword; "
+                + "SCDMS drops the session after a rotation, so reconnect with the new password.";
+    }
 
     private static CapabilityState TransactionStudioState(ViewerSessionState session, bool isServer) =>
         !isServer && session.LocalReadOnly ? CapabilityState.Limited : CapabilityState.Available;
@@ -126,7 +162,8 @@ public sealed class CapabilityContractBuilder
     private static string MetadataReason(bool isServer) =>
         isServer
             ? ServerMetadataReason
-            : "Columns, primary/unique keys and row locators are available; generated DDL remains approximate for foreign keys and checks.";
+            : "Columns, primary/unique keys, foreign keys, CHECK constraints and row locators come from the embedded " +
+              "provider, together with the engine's round-trip CREATE TABLE script (SharpCoreDB 2.3.7+).";
 
     private static CapabilityState EditStudioState(ViewerSessionState session, bool isServer) =>
         !isServer && session.LocalReadOnly ? CapabilityState.Unavailable : CapabilityState.Available;

@@ -19,6 +19,7 @@ internal static class ScdmsEndpoints
         MapHealthAndCatalog(app);
         MapDataPreview(app);
         MapDataChanges(app);
+        MapDatabaseAccounts(app);
         MapAntiforgery(app);
         MapExecutionStart(app);
         MapExecutionRead(app);
@@ -31,6 +32,111 @@ internal static class ScdmsEndpoints
         MapWorkspaceDelete(app);
         MapTransactionsRead(app);
         MapTransactionsWrite(app);
+    }
+
+    private static void MapDatabaseAccounts(WebApplication app)
+    {
+        // Database user accounts and the master password: engine operations rather than SQL (SharpCoreDB
+        // 2.3.9 manages users on both storage layouts and rotates the master password through
+        // DatabaseFactory.ChangePassword). Local connections only — the gRPC contract exposes no
+        // user-management RPC, so server mode answers 409 with that reason instead of pretending.
+        app.MapGet("/api/database/accounts", async (
+            HttpContext context,
+            IDatabaseAccountService accountService,
+            CancellationToken cancellationToken) =>
+        {
+            try
+            {
+                DatabaseAccountsInfo accounts = await accountService
+                    .GetAccountsAsync(cancellationToken)
+                    .ConfigureAwait(false);
+                context.Response.Headers.CacheControl = NoStore;
+                return Results.Json(accounts);
+            }
+            catch (InvalidOperationException exception)
+            {
+                return Results.Conflict(new { error = exception.Message });
+            }
+        });
+
+        app.MapDelete("/api/database/users/{name}", async (
+            string name,
+            IDatabaseAccountService accountService,
+            CancellationToken cancellationToken) =>
+        {
+            try
+            {
+                bool deleted = await accountService.DeleteUserAsync(name, cancellationToken).ConfigureAwait(false);
+                return deleted
+                    ? Results.NoContent()
+                    : Results.NotFound(new { error = $"Database user '{name}' does not exist." });
+            }
+            catch (InvalidOperationException exception)
+            {
+                return Results.Conflict(new { error = exception.Message });
+            }
+            catch (ArgumentException exception)
+            {
+                return Results.BadRequest(new { error = exception.Message });
+            }
+        });
+
+        app.MapPost("/api/database/users/{name}/password", async (
+            string name,
+            DatabaseUserPasswordChangeRequest request,
+            IDatabaseAccountService accountService,
+            CancellationToken cancellationToken) =>
+        {
+            try
+            {
+                bool changed = await accountService
+                    .ChangeUserPasswordAsync(name, request.CurrentPassword, request.NewPassword, cancellationToken)
+                    .ConfigureAwait(false);
+                return changed
+                    ? Results.NoContent()
+                    : Results.Conflict(new { error = "The current password does not match, or the user does not exist." });
+            }
+            catch (InvalidOperationException exception)
+            {
+                return Results.Conflict(new { error = exception.Message });
+            }
+            catch (ArgumentException exception)
+            {
+                return Results.BadRequest(new { error = exception.Message });
+            }
+        });
+
+        // The master password, not a user's: a wrong current password leaves the database untouched, and a
+        // successful rotation ends the session on purpose — SCDMS stored the old password, so reconnecting is
+        // the only honest next step.
+        app.MapPost("/api/database/password", async (
+            MasterPasswordChangeRequest request,
+            IDatabaseAccountService accountService,
+            IViewerConnectionService connectionService,
+            CancellationToken cancellationToken) =>
+        {
+            try
+            {
+                MasterPasswordChangeOutcome outcome = await accountService
+                    .ChangeMasterPasswordAsync(request.CurrentPassword, request.NewPassword, cancellationToken)
+                    .ConfigureAwait(false);
+                if (!outcome.Success)
+                {
+                    return Results.Conflict(new { error = outcome.Error ?? "The master password could not be changed." });
+                }
+
+                await connectionService.DisconnectAsync(cancellationToken).ConfigureAwait(false);
+                return Results.Json(outcome);
+            }
+            catch (InvalidOperationException exception)
+            {
+                return Results.Conflict(new { error = exception.Message });
+            }
+            catch (ArgumentException exception)
+            {
+                return Results.BadRequest(new { error = exception.Message });
+            }
+        });
     }
 
     private static void MapHealthAndCatalog(WebApplication app)

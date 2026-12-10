@@ -15,20 +15,20 @@ public sealed class CatalogService(IMetadataService metadataService) : ICatalogS
         string? query,
         CancellationToken cancellationToken = default)
     {
-        IReadOnlyList<string> tables = await _metadataService
-            .GetTableNamesAsync(cancellationToken)
+        IReadOnlyList<DatabaseObjectMetadata> objects = await _metadataService
+            .GetObjectsAsync(cancellationToken)
             .ConfigureAwait(false);
         string? normalized = string.IsNullOrWhiteSpace(query) ? null : query.Trim();
 
-        return [.. tables
-            .Where(table => normalized is null
-                || table.Contains(normalized, StringComparison.OrdinalIgnoreCase))
+        return [.. objects
+            .Where(item => normalized is null
+                || item.Name.Contains(normalized, StringComparison.OrdinalIgnoreCase))
             .Take(MaxSearchResults)
-            .Select(table => new CatalogObjectInfo
+            .Select(item => new CatalogObjectInfo
             {
-                Kind = "table",
-                Name = table,
-                Detail = "Table"
+                Kind = item.IsView ? "view" : "table",
+                Name = item.Name,
+                Detail = item.IsView ? "View" : "Table"
             })];
     }
 
@@ -49,6 +49,9 @@ public sealed class CatalogService(IMetadataService metadataService) : ICatalogS
         return new CatalogTableDetails
         {
             Name = metadata.Name,
+            Kind = metadata.Kind,
+            Definition = metadata.Definition,
+            IsMaterialized = metadata.IsMaterialized,
             Columns = [.. metadata.Columns.Select(column => new CatalogColumnInfo
             {
                 Name = column.Name,
@@ -66,8 +69,9 @@ public sealed class CatalogService(IMetadataService metadataService) : ICatalogS
             RowIdColumn = metadata.RowIdColumn,
             Indexes = metadata.Indexes,
             Triggers = metadata.Triggers,
+            Constraints = metadata.Constraints,
             Ddl = metadata.Ddl,
-            DdlIsApproximate = true
+            DdlIsApproximate = metadata.DdlIsApproximate
         };
     }
 }

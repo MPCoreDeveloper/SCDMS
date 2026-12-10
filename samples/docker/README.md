@@ -19,8 +19,9 @@ to the server's internal certificate, so no custom CA is needed inside SCDMS.
 4. `docker compose up -d`
 5. Open `https://<SCDMS_DOMAIN>` — the UI loads and auto-connects to the server. `.env.example`
    sets `SDB_USERNAME=admin`/`SDB_PASSWORD=admin123` (the development account the image ships — change
-   it before exposing the stack); an empty password fails with `InvalidCredentials`. Against 2.3.6
-   queries, `GetSchema` metadata, staged editing and transactions all work over gRPC.
+   it before exposing the stack); an empty password fails with `InvalidCredentials`. Against 2.3.10
+   queries, `GetSchema` metadata (including views, foreign keys and the round-trip DDL), staged editing
+   and transactions all work over gRPC.
 
 ## Container images
 
@@ -28,11 +29,14 @@ The compose file references published images by default:
 
 - `ghcr.io/mpcoredeveloper/scdms:latest` — built by the `docker-publish.yml` workflow on every
   `v*` tag. Until it is published, build it locally (see below).
-- `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.6` — **published** (`latest` follows the newest
+- `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.10` — **published** (`latest` follows the newest
   release; 2.3.3 added real server transactions, `GetSchema` on the client, typed/zero-row result
   metadata and the client-shaped release probe, 2.3.4 carries those binaries, 2.3.5 releases a
-  session's storage transaction on every removal path — SharpCoreDB #563 — and 2.3.6 ends the session
-  on `CloseAsync`/`DisposeAsync`, so a graceful close releases it immediately — SharpCoreDB #566).
+  session's storage transaction on every removal path — SharpCoreDB #563 — 2.3.6 ends the session
+  on `CloseAsync`/`DisposeAsync`, so a graceful close releases it immediately — SharpCoreDB #566 —
+  2.3.7 adds views, foreign-key/CHECK metadata and a round-trip `CREATE TABLE` — SharpCoreDB #570/#574 —
+  2.3.9 persists that catalog, so CHECK constraints and views survive a reopen, and 2.3.10 is the
+  log-hygiene patch on top of it — the tag the samples pin).
 
 To build the SCDMS image locally, uncomment the SCDMS `build:` block in `docker-compose.yml`:
 

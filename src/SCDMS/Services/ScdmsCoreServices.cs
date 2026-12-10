@@ -30,6 +30,7 @@ public static class ScdmsCoreServices
         services.AddScoped<IViewerQueryService, ViewerQueryService>();
         services.AddScoped<ITableDataService, TableDataService>();
         services.AddScoped<ITableDataEditService, TableDataEditService>();
+    services.AddScoped<IDatabaseAccountService, DatabaseAccountService>();
         services.AddSingleton<CapabilityContractBuilder>();
         services.AddScoped<IStudioCapabilityService, StudioCapabilityService>();
         services.AddScoped<IStudioConnectionService, StudioConnectionService>();

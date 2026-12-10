@@ -48,16 +48,16 @@ public sealed class McpResources
     }
 
     [McpServerResource(UriTemplate = McpResourceUris.Schema, Name = "Database schema", MimeType = "application/json")]
-    [Description("A JSON snapshot of all tables and their columns in the active database.")]
+    [Description("A JSON snapshot of all tables and views in the active database, with their columns, constraints and key metadata.")]
     public async Task<string> Schema()
     {
         using IServiceScope scope = _services.CreateScope();
         IMetadataService metadata = scope.ServiceProvider.GetRequiredService<IMetadataService>();
-        IReadOnlyList<string> tables = await metadata.GetTableNamesAsync().ConfigureAwait(false);
+        IReadOnlyList<DatabaseObjectMetadata> objects = await metadata.GetObjectsAsync().ConfigureAwait(false);
         List<object> snapshot = [];
-        foreach (string table in tables)
+        foreach (DatabaseObjectMetadata item in objects)
         {
-            TableMetadata? info = await metadata.GetTableMetadataAsync(table).ConfigureAwait(false);
+            TableMetadata? info = await metadata.GetTableMetadataAsync(item.Name).ConfigureAwait(false);
             if (info is null)
             {
                 continue;
@@ -66,6 +66,8 @@ public sealed class McpResources
             snapshot.Add(new
             {
                 name = info.Name,
+                kind = info.IsView ? "view" : "table",
+                definition = info.Definition,
                 primaryKey = info.PrimaryKeyColumns,
                 rowId = info.RowIdColumn,
                 columns = info.Columns.Select(column => new
@@ -75,22 +77,33 @@ public sealed class McpResources
                     nullable = column.IsNullable,
                     primaryKey = column.IsPrimaryKey,
                     unique = column.IsUnique
+                }),
+                constraints = info.Constraints.Select(constraint => new
+                {
+                    name = constraint.Name,
+                    kind = constraint.Kind,
+                    columns = constraint.Columns,
+                    expression = constraint.Expression,
+                    referencedTable = constraint.ReferencedTable,
+                    referencedColumns = constraint.ReferencedColumns,
+                    onUpdate = constraint.OnUpdate,
+                    onDelete = constraint.OnDelete
                 })
             });
         }
 
-        return JsonSerializer.Serialize(new { tableCount = snapshot.Count, tables = snapshot }, JsonOptions);
+        return JsonSerializer.Serialize(new { objectCount = snapshot.Count, objects = snapshot }, JsonOptions);
     }
 
     [McpServerResource(UriTemplate = McpResourceUris.TableTemplate, Name = "Table schema", MimeType = "application/json")]
-    [Description("Columns, keys, indexes, triggers and approximate DDL for one table (e.g. scdms://table/welcome).")]
+    [Description("Columns, keys, constraints, indexes, triggers and DDL for one table or view (e.g. scdms://table/welcome).")]
     public async Task<ResourceContents> TableSchema(RequestContext<ReadResourceRequestParams> requestContext, string name)
     {
         using IServiceScope scope = _services.CreateScope();
         ICatalogService catalog = scope.ServiceProvider.GetRequiredService<ICatalogService>();
         CatalogTableDetails? details = await catalog.InspectAsync(name).ConfigureAwait(false);
         return TextResource(
-            details is null ? ErrorPayload($"Table '{name}' was not found.") : JsonSerializer.Serialize(details, JsonOptions),
+            details is null ? ErrorPayload($"Table or view '{name}' was not found.") : JsonSerializer.Serialize(details, JsonOptions),
             requestContext);
     }
 
@@ -143,20 +156,23 @@ public sealed class McpResources
     }
 
     [McpServerResource(UriTemplate = McpResourceUris.TableIndexesTemplate, Name = "Table indexes", MimeType = "application/json")]
-    [Description("Indexes, unique constraints, triggers, DDL and the approximate flag for one table (e.g. scdms://schema/welcome/indexes).")]
+    [Description("Indexes, constraints, triggers, DDL and the approximate flag for one table or view (e.g. scdms://schema/welcome/indexes).")]
     public async Task<ResourceContents> TableIndexes(RequestContext<ReadResourceRequestParams> requestContext, string table)
     {
         using IServiceScope scope = _services.CreateScope();
         ICatalogService catalog = scope.ServiceProvider.GetRequiredService<ICatalogService>();
         CatalogTableDetails? details = await catalog.InspectAsync(table).ConfigureAwait(false);
         string json = details is null
-            ? ErrorPayload($"Table '{table}' was not found.")
+            ? ErrorPayload($"Table or view '{table}' was not found.")
             : JsonSerializer.Serialize(new
             {
                 table = details.Name,
+                kind = details.IsView ? "view" : "table",
+                definition = details.Definition,
                 primaryKey = details.PrimaryKeyColumns,
                 rowId = details.RowIdColumn,
                 uniqueConstraints = details.UniqueConstraints,
+                constraints = details.Constraints,
                 indexes = details.Indexes,
                 triggers = details.Triggers,
                 ddl = details.Ddl,

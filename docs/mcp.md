@@ -56,8 +56,8 @@ CLI overrides for the stdio server:
 |---|---|
 | `list_connections` | Open connections with credential-free targets. |
 | `get_active_database` | Active target, mode, storage and read-only/safe-mode flags. |
-| `list_tables` | Tables (optional name filter). |
-| `describe_schema` | Columns, keys, indexes and approximate DDL for one table. |
+| `list_tables` | Tables **and views** (optional name filter); each item is tagged `kind=table`/`kind=view`. |
+| `describe_schema` | Columns, keys, constraints (foreign keys with their target and referential actions, CHECK with its expression), indexes and DDL for one table or view. |
 | `validate_sql` | Parses SQL and reports destructive/read-only classification without executing. |
 | `execute_readonly_query` | Runs SELECT/VALUES/EXPLAIN/PRAGMA and returns typed rows. |
 | `execute_write_query` | Runs INSERT/UPDATE/DELETE/DDL — read-only mode or Safe Mode confirm required. |
@@ -74,12 +74,12 @@ credential-free JSON resolved from the live connection on each read (never cache
 | Resource | URI | Contents |
 |---|---|---|
 | Active connection | `scdms://connection` | Active target, mode, storage mode, read-only and Safe-Mode flags. |
-| Database schema | `scdms://schema` | Every table with its columns (type, nullability, primary key, unique). |
-| Table schema | `scdms://table/{name}` *(template)* | Columns, keys, indexes, triggers and approximate DDL for one table. |
+| Database schema | `scdms://schema` | Every table and view with its columns, constraints and key metadata. |
+| Table schema | `scdms://table/{name}` *(template)* | Columns, keys, constraints, indexes, triggers, view definition and DDL for one object. |
 | Saved queries | `scdms://queries/saved` | Saved queries visible for the active target (name + SQL, without bound values). |
 | Query history | `scdms://history` | The 25 most recent executions (SQL, success, target, timestamp). |
 | Saved query | `scdms://queries/saved/{id}` *(template)* | One saved query by id: name, SQL, target and timestamps. |
-| Table indexes | `scdms://schema/{table}/indexes` *(template)* | Indexes, unique constraints, triggers, DDL and the approximate flag for one table. |
+| Table indexes | `scdms://schema/{table}/indexes` *(template)* | Indexes, constraints, triggers, view definition, DDL and the approximate flag for one object. |
 
 The four static resources appear in `resources/list`; the templates `scdms://table/{name}`,
 `scdms://schema/{table}/indexes` and `scdms://queries/saved/{id}` appear in `resources/templates/list` and
@@ -220,7 +220,17 @@ studio with `SCDMS__Mcp__EnableHttp=true`.
   endpoint (`/mcp`) does not advertise `resources.subscribe`.
 - The HTTP `/mcp` endpoint uses its **own** MCP connection (seeded from config), not the browser
   session's ad-hoc connection. For shared single-handle access prefer stdio or server mode.
-- Richer `describe_schema` (foreign keys / checks) and `list_tables` (views) improve automatically
-  once the upstream SharpCoreDB metadata issues land ([#574](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/574),
-  [#570](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/570)); the current tools already work
-  without them.
+- Richer `describe_schema` and `list_tables` no longer wait on upstream work: SharpCoreDB 2.3.10
+  exposes views (issue [#570](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/570)) and
+  foreign-key/CHECK constraints plus a round-trip `CREATE TABLE` script (issue
+  [#574](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/574)) over both the embedded provider
+  and gRPC `GetSchema`, and persists them in the catalog. `describe_schema` also reports
+  `isMaterialized` for a view — a declared flag only: the engine re-runs the definition per query, so no
+  result is cached and there is no `REFRESH`.
+- **The two former engine limits are gone since 2.3.9.** CHECK expressions, views and stored
+  procedures were session-scoped and are now persisted on both storage layouts (single-file mode
+  enforces `CHECK` for the first time), so a reopened local database reports the same constraints and
+  views a fresh session sees; a declared index persists too, so the `sqlite_master` index list no
+  longer changes between handles. SCDMS still reports `ddlIsApproximate` and `kind` honestly when an
+  older engine returns nothing.
+

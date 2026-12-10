@@ -71,6 +71,7 @@ public sealed class McpSurfaceTests
                 "export_result",
                 "get_active_database",
                 "list_connections",
+                "list_database_users",
                 "list_tables",
                 "run_saved_query",
                 "save_query",

@@ -33,7 +33,7 @@ deployed option and supports advanced LB features (health checks, stickiness, ro
    ```bash
    cd <repo-root>/SCDMS
    docker build -t ghcr.io/mpcoredeveloper/scdms:latest .   # until the official image is published
-   docker pull ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.6
+   docker pull ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.10
    ```
 
 2. Configure and create the TLS certificate. HAProxy needs a **PEM** (key + certificate);

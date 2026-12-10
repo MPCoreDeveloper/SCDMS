@@ -126,7 +126,7 @@ public sealed class TableDataService(
             DurationMs = result.ExecutionTimeMs,
             Truncated = result.Truncated,
             EditingSupported = editingSupported,
-            EditingReason = editingSupported ? null : BuildEditingReason(session, identityColumns)
+            EditingReason = editingSupported ? null : BuildEditingReason(session, identityColumns, metadata.IsView)
         };
     }
 
@@ -145,8 +145,16 @@ public sealed class TableDataService(
             : [metadata.RowIdColumn];
     }
 
-    private static string BuildEditingReason(ViewerSessionState session, IReadOnlyList<string> identityColumns)
+    private static string BuildEditingReason(
+        ViewerSessionState session,
+        IReadOnlyList<string> identityColumns,
+        bool isView)
     {
+        if (isView)
+        {
+            return "A view is read-only; edit the underlying table instead.";
+        }
+
         if (identityColumns.Count == 0)
         {
             return "This table has no primary key or documented row locator, so a row cannot be identified safely.";

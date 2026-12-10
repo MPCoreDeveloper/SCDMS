@@ -122,14 +122,18 @@ Use this when connecting to SharpCoreDB server:
 - `ServerPreferHttp3`
 - `Password`
 
-Server mode against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.6` is complete: connecting, running
+Server mode against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.10` is complete: connecting, running
 queries, binding parameters, result metadata (names and types, also for zero-row results), schema
 metadata via the server's `GetSchema`, the bounded table preview, staged editing and transactions all
 work. The server rejects an empty password (`InvalidCredentials`); the image ships the development
 accounts `admin`, `writer` and `reader`.
 
 - **Metadata** comes from `GetSchema`: columns with real types, defaults, `UNIQUE`/`AUTO` flags,
-  primary/unique constraints, indexes and the documented row locator — no `sqlite_master` scraping.
+  primary/unique/foreign-key constraints with their referential actions, CHECK expressions, indexes,
+  views, the documented row locator and an opt-in round-trip `CREATE TABLE`
+  (`include_create_table_script`) — no `sqlite_master` scraping. Since SharpCoreDB 2.3.9 the engine
+  persists CHECK expressions, views, procedures and declared indexes, so this metadata survives a
+  reopen on both storage layouts.
 - **Transactions** are real since SharpCoreDB 2.3.3: `Begin`, `Commit` and `Rollback` open and settle a
   storage transaction, and statements executed through the SCDMS session are enlisted.
 - **Staged editing** therefore works on server connections too: a changeset commits or rolls back as
@@ -140,8 +144,9 @@ accounts `admin`, `writer` and `reader`.
 transaction immediately, and an abandoned session whose transaction must be released before the next one
 may begin).
 
-Upstream work this depends on — closed by SharpCoreDB 2.3.3 (#553–#560), 2.3.5 (#563) and 2.3.6 (#566),
-all carried by the 2.3.6 packages and image:
+Upstream work this depends on — closed by SharpCoreDB 2.3.3 (#553–#560), 2.3.5 (#563), 2.3.6 (#566),
+2.3.7 (#570 views, #574 constraints and round-trip DDL) and 2.3.9 (persisted catalog), all carried by
+the 2.3.10 packages and image:
 
 | Issue | What it fixed for server mode | Status |
 |---|---|---|
@@ -178,6 +183,36 @@ Use the **Parameters (JSON object)** field for named parameters:
   "@name": "Alice"
 }
 ```
+
+## Database users and the master password
+
+SharpCoreDB 2.3.9 made the user store manageable on both storage layouts and added a master-password
+rotation, so SCDMS exposes them as engine operations next to SQL (they are not statements, so Safe Mode
+does not gate them — the connection's own read-only flag does):
+
+| Endpoint | What it does |
+|---|---|
+| `GET /api/database/accounts` | Lists the database users (names only) plus whether this connection may rotate the master password. |
+| `DELETE /api/database/users/{name}` | Deletes one user; `404` when it does not exist. |
+| `POST /api/database/users/{name}/password` | Changes one user's password given the current one; the engine rotates that user's salt, so a captured salt+hash pair cannot be reused. |
+| `POST /api/database/password` | Rotates the database **master** password. |
+
+Three rules are deliberate:
+
+- **Local connections only.** The gRPC contract exposes no user-management RPC, so server mode answers
+  `409` with that reason (the capability contract reports `admin.users`/`admin.password` as engine
+  unavailable for a server session) instead of pretending.
+- **A read-only connection changes nothing.** `GET` still reports the reason so the studio can explain it.
+- **A successful rotation drops the session.** SCDMS stored the *old* password, so the endpoint
+  disconnects after the engine reports success; reconnect with the new password. A wrong current password
+  leaves the database exactly as it was.
+- **The cost differs per layout:** a `.scdb` file only re-wraps its data key (O(1), nothing rewritten),
+  while a directory database is rewritten through the engine's logical copy into a sibling directory and
+  swapped in — that copy carries rows, CHECK constraints, indexes, views, procedures and the user store.
+
+The `list_database_users` MCP tool exposes the same read-only view to agents; no credential is ever
+returned.
+
 
 Supported JSON-to-parameter conversions include:
 

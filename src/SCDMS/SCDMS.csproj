@@ -21,7 +21,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- SharpCoreDB 2.3.6 finally ships real version metadata; 2.3.4 and 2.3.5 reported
+    <!-- SharpCoreDB 2.3.6+ (today 2.3.10) finally ships real version metadata; 2.3.4 and 2.3.5 reported
          FileVersion 0.0.0.0. The build still embeds the centrally pinned package version so an older
          engine binary cannot leave the capability contract without a version;
          CapabilityContractBuilder prefers real assembly metadata and falls back to this value. -->

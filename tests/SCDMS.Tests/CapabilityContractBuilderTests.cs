@@ -55,6 +55,8 @@ public sealed class CapabilityContractBuilderTests
                 "graph.traversal",
                 "admin.vacuum",
                 "admin.backup",
+                "admin.users",
+                "admin.password",
                 "server.metrics"
             ],
             contract.Features.Select(feature => feature.Id));

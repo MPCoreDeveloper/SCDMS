@@ -658,10 +658,11 @@
             commands.push({ label: 'Cycle Theme', hint: '', action: () => themeToggle.click() });
         }
         catalogObjects.forEach(objectInfo => {
+            const kindLabel = objectInfo.kind === 'view' ? 'View' : 'Table';
             commands.push(
                 {
-                    label: `Open Table: ${objectInfo.name}`,
-                    hint: 'Table',
+                    label: `Open ${kindLabel}: ${objectInfo.name}`,
+                    hint: kindLabel,
                     action: () => inspectTable(objectInfo.name)
                 },
                 {
@@ -886,28 +887,37 @@
 
         tableList.replaceChildren();
         catalogObjects.forEach(objectInfo => {
+            const isView = objectInfo.kind === 'view';
             const item = element('li', '');
             const button = element('button', '');
             button.type = 'button';
             button.dataset.studioTable = objectInfo.name;
-            button.title = objectInfo.name;
+            button.title = isView ? `${objectInfo.name} (view)` : objectInfo.name;
 
             const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
             icon.setAttribute('viewBox', '0 0 14 14');
             icon.setAttribute('aria-hidden', 'true');
-            const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-            rect.setAttribute('x', '1');
-            rect.setAttribute('y', '2');
-            rect.setAttribute('width', '12');
-            rect.setAttribute('height', '10');
-            rect.setAttribute('rx', '1');
+            const shape = document.createElementNS('http://www.w3.org/2000/svg', isView ? 'path' : 'rect');
+            if (isView) {
+                // A view is drawn as an eye-lid arc so the tree distinguishes it from a table at a glance.
+                shape.setAttribute('d', 'M1 7s2.4-4 6-4 6 4 6 4-2.4 4-6 4-6-4-6-4Z');
+            } else {
+                shape.setAttribute('x', '1');
+                shape.setAttribute('y', '2');
+                shape.setAttribute('width', '12');
+                shape.setAttribute('height', '10');
+                shape.setAttribute('rx', '1');
+            }
             const vertical = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-            vertical.setAttribute('d', 'M1 5h12M4 2v10');
-            icon.appendChild(rect);
+            vertical.setAttribute('d', isView ? 'M4.5 7a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0' : 'M1 5h12M4 2v10');
+            icon.appendChild(shape);
             icon.appendChild(vertical);
 
             button.appendChild(icon);
             button.appendChild(element('span', 'studio-truncate', objectInfo.name));
+            if (isView) {
+                button.appendChild(element('span', 'studio-tree__kind', 'view'));
+            }
             item.appendChild(button);
             tableList.appendChild(item);
         });
@@ -948,7 +958,12 @@
         }
         inspector.hidden = false;
         inspectorBody.replaceChildren();
-        inspectorBody.appendChild(element('h3', 'studio-inspector__title', details.name));
+        const isView = details.kind === 'view' || details.isView === true;
+        const title = element('h3', 'studio-inspector__title', details.name);
+        if (isView) {
+            title.appendChild(element('span', 'studio-tree__kind', 'view'));
+        }
+        inspectorBody.appendChild(title);
         const primaryKeyColumns = Array.isArray(details.primaryKeyColumns) ? details.primaryKeyColumns : [];
         let keySummary = 'no declared key';
         if (primaryKeyColumns.length > 0) {
@@ -959,7 +974,17 @@
         inspectorBody.appendChild(element(
             'div',
             'studio-inspector__meta',
-            `${details.columns?.length ?? 0} columns · ${details.indexes?.length ?? 0} indexes · ${details.triggers?.length ?? 0} triggers · ${keySummary}`));
+            `${isView ? 'view' : 'table'} · ${details.columns?.length ?? 0} columns · ${details.indexes?.length ?? 0} indexes · ${details.triggers?.length ?? 0} triggers · ${keySummary}`));
+
+        if (isView) {
+            inspectorBody.appendChild(element(
+                'div',
+                'studio-inspector__meta',
+                details.definition ? 'Definition' : 'Definition is not exposed by the active metadata route.'));
+            if (details.definition) {
+                inspectorBody.appendChild(element('pre', 'studio-inspector__ddl', details.definition));
+            }
+        }
 
         const actions = element('div', 'studio-inspector__actions');
         actions.appendChild(addInspectorAction('Preview 100', 'studio-button--primary', () => previewTable(details.name, 100)));
@@ -1016,13 +1041,57 @@
         if ((details.triggers?.length ?? 0) > 0) {
             inspectorBody.appendChild(element('div', 'studio-inspector__meta', `Triggers: ${details.triggers.join(', ')}`));
         }
+        const constraints = Array.isArray(details.constraints) ? details.constraints : [];
+        const notableConstraints = constraints.filter(constraint =>
+            constraint.kind !== 'PRIMARY KEY' && constraint.kind !== 'UNIQUE' && constraint.kind !== 'NOT NULL');
+        if (notableConstraints.length > 0) {
+            inspectorBody.appendChild(element('div', 'studio-inspector__meta', 'Constraints:'));
+            const list = element('ul', 'studio-inspector__constraints');
+            notableConstraints.forEach(constraint => {
+                list.appendChild(element('li', '', describeConstraint(constraint)));
+            });
+            inspectorBody.appendChild(list);
+        }
+        if (details.isMaterialized) {
+            inspectorBody.appendChild(element(
+                'div',
+                'studio-inspector__meta',
+                'Declared CREATE MATERIALIZED VIEW: the engine keeps the definition and re-runs it per query, so no result is cached and there is no REFRESH.'));
+        }
         if (details.ddlIsApproximate) {
             inspectorBody.appendChild(element(
                 'div',
                 'studio-inspector__warning',
-                'DDL is approximate: foreign keys and checks are not exposed by the current metadata route.'));
+                'DDL is approximate: the engine returned no complete CREATE script for this object.'));
         }
         inspectorBody.appendChild(element('pre', 'studio-inspector__ddl', details.ddl || 'No DDL available.'));
+    }
+
+    /**
+     * Formats one engine constraint for the inspector: foreign keys keep their target and referential
+     * actions, checks keep their expression. Both come from SharpCoreDB 2.3.7 (issue #574).
+     */
+    function describeConstraint(constraint) {
+        const columns = Array.isArray(constraint.columns) ? constraint.columns : [];
+        if (constraint.kind === 'FOREIGN KEY') {
+            const referencedColumns = Array.isArray(constraint.referencedColumns) ? constraint.referencedColumns : [];
+            const actions = [];
+            if (constraint.onUpdate && constraint.onUpdate !== 'NO ACTION') {
+                actions.push(`ON UPDATE ${constraint.onUpdate}`);
+            }
+            if (constraint.onDelete && constraint.onDelete !== 'NO ACTION') {
+                actions.push(`ON DELETE ${constraint.onDelete}`);
+            }
+            const clause = [
+                `FOREIGN KEY (${columns.join(', ')})`,
+                `REFERENCES ${constraint.referencedTable || '?'}(${referencedColumns.join(', ')})`
+            ].join(' ');
+            return actions.length > 0 ? `${clause} ${actions.join(' ')}` : clause;
+        }
+        if (constraint.kind === 'CHECK') {
+            return `CHECK (${constraint.expression || ''})`;
+        }
+        return `${constraint.kind} (${columns.join(', ')})`;
     }
 
     async function inspectTable(tableName, focusedColumn) {

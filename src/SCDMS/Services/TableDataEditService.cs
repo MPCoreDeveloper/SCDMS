@@ -65,6 +65,12 @@ public sealed class TableDataEditService(
             .ConfigureAwait(false)
             ?? throw new ArgumentException($"Table '{tableName}' was not found.", nameof(tableName));
 
+        if (metadata.IsView)
+        {
+            throw new InvalidOperationException(
+                "A view is read-only. Edit the underlying table instead.");
+        }
+
         IReadOnlyList<string> identityColumns = ResolveIdentityColumns(metadata);
         if (identityColumns.Count == 0)
         {

@@ -216,8 +216,38 @@ public sealed class ConnectionRegistryTests
         string json = JsonSerializer.Serialize(descriptor, JsonOptions);
 
         Assert.DoesNotContain("super-secret", json, StringComparison.Ordinal);
-        Assert.DoesNotContain("password", json, StringComparison.OrdinalIgnoreCase);
+
+        // The concept may be named in a capability reason ("…DeleteUser/ChangeUserPassword…"); what must
+        // never travel is a credential, so the assertion is structural: no property is called password and
+        // the session value above is absent.
+        AssertNoPasswordProperty(JsonDocument.Parse(json).RootElement);
         Assert.Contains("demo.db", json, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void AssertNoPasswordProperty(JsonElement element)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                foreach (JsonProperty property in element.EnumerateObject())
+                {
+                    Assert.DoesNotContain("password", property.Name, StringComparison.OrdinalIgnoreCase);
+                    AssertNoPasswordProperty(property.Value);
+                }
+
+                break;
+
+            case JsonValueKind.Array:
+                foreach (JsonElement item in element.EnumerateArray())
+                {
+                    AssertNoPasswordProperty(item);
+                }
+
+                break;
+
+            default:
+                break;
+        }
     }
 
     private static ConnectionRegistry CreateRegistry(RecordingSession session)
