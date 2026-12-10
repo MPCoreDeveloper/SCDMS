@@ -45,9 +45,10 @@ engine limits are documented in [docs/data-preview.md](docs/data-preview.md).
 
 SCDMS includes a built-in MCP server so AI coding agents (Claude Code, Cursor, JetBrains AI, …) can
 inspect schemas, validate SQL and query databases through SCDMS instead of opening the database file
-again. It exposes **11 tools** (including workspace `save_query`/`run_saved_query`/`delete_saved_query`
-and `export_result`), **7 resources** (4 static + 3 templates: live schema, table indexes, saved queries by
-id, history), **6 prompts** (diagnostics, explanation, safety review, scaffolding) and **live resource
+again. It exposes **12 tools** (including workspace `save_query`/`run_saved_query`/`delete_saved_query`,
+`export_result` and `list_database_users`), **8 resources** (5 static + 3 templates: live schema, table
+indexes, database accounts, saved queries by id, history), **6 prompts** (diagnostics, explanation, safety
+review, scaffolding) and **live resource
 updates** over stdio (classic `resources/subscribe` and 2026-07-28 `subscriptions/listen`). Launch it with
 `scdms --mcp` (stdio) for IDE/CLI agents, or expose the optional HTTP endpoint with
 `SCDMS__Mcp__EnableHttp=true` (`/mcp`). It is **read-only by default** and needs **no SharpCoreDB engine

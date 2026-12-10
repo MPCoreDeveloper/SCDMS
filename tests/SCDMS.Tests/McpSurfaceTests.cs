@@ -22,6 +22,7 @@ public sealed class McpSurfaceTests
         Assert.Equal(
             [
                 "scdms://connection",
+                "scdms://database/accounts",
                 "scdms://history",
                 "scdms://queries/saved",
                 "scdms://queries/saved/{id}",

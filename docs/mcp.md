@@ -57,6 +57,7 @@ CLI overrides for the stdio server:
 | `list_connections` | Open connections with credential-free targets. |
 | `get_active_database` | Active target, mode, storage and read-only/safe-mode flags. |
 | `list_tables` | Tables **and views** (optional name filter); each item is tagged `kind=table`/`kind=view`. |
+| `list_database_users` | Database user names of the active local connection (names only, no credential) and whether the master password can be rotated. |
 | `describe_schema` | Columns, keys, constraints (foreign keys with their target and referential actions, CHECK with its expression), indexes and DDL for one table or view. |
 | `validate_sql` | Parses SQL and reports destructive/read-only classification without executing. |
 | `execute_readonly_query` | Runs SELECT/VALUES/EXPLAIN/PRAGMA and returns typed rows. |
@@ -75,17 +76,34 @@ credential-free JSON resolved from the live connection on each read (never cache
 |---|---|---|
 | Active connection | `scdms://connection` | Active target, mode, storage mode, read-only and Safe-Mode flags. |
 | Database schema | `scdms://schema` | Every table and view with its columns, constraints and key metadata. |
+| Database accounts | `scdms://database/accounts` | Database user names (no credential) and whether the master password can be rotated on the active local connection. |
 | Table schema | `scdms://table/{name}` *(template)* | Columns, keys, constraints, indexes, triggers, view definition and DDL for one object. |
 | Saved queries | `scdms://queries/saved` | Saved queries visible for the active target (name + SQL, without bound values). |
 | Query history | `scdms://history` | The 25 most recent executions (SQL, success, target, timestamp). |
 | Saved query | `scdms://queries/saved/{id}` *(template)* | One saved query by id: name, SQL, target and timestamps. |
 | Table indexes | `scdms://schema/{table}/indexes` *(template)* | Indexes, constraints, triggers, view definition, DDL and the approximate flag for one object. |
 
-The four static resources appear in `resources/list`; the templates `scdms://table/{name}`,
+The five static resources appear in `resources/list`; the templates `scdms://table/{name}`,
 `scdms://schema/{table}/indexes` and `scdms://queries/saved/{id}` appear in `resources/templates/list` and
 are instantiated per table or saved-query id (e.g. `scdms://table/welcome`,
 `scdms://schema/welcome/indexes`, `scdms://queries/saved/6f1c0b7e-…`). A missing table or id returns a JSON
 `{ "error": … }` payload rather than failing the request.
+
+### What the engine guarantees (2.3.9+, packages on 2.3.10)
+
+The MCP surface reads the same catalogue the Studio shows, so these engine guarantees are what an agent
+can rely on:
+
+- A CHECK constraint, a view, a stored procedure and a declared index survive a reopen on both storage
+  layouts, so `scdms://schema`, `scdms://table/{name}` and `describe_schema` describe the same object on
+  the next session — the shape an agent caches is not silently stale.
+- `materialized` / `isMaterialized` reports what the DDL declared, **not** cached rows: the engine re-runs
+  a view's definition for every query and has no `REFRESH`.
+- The user store travels with the database (`users.json` for a directory, a `sys:users` block inside a
+  `.scdb`), so `scdms://database/accounts` works on both layouts. The gRPC contract has no
+  user-management RPC, so a server connection returns `{ "error": … }` instead of pretending.
+- `execute_write_query` invalidates the subscribed schema resources, and since the catalogue is persisted
+  the follow-up read reflects the change immediately.
 
 ### Live updates (subscriptions)
 

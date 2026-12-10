@@ -8,6 +8,7 @@ namespace Scdms.Mcp;
 public static class McpResourceUris
 {
     public const string Connection = "scdms://connection"; // NOSONAR(S1075): MCP resource identifier
+    public const string Accounts = "scdms://database/accounts"; // NOSONAR(S1075): MCP resource identifier
     public const string Schema = "scdms://schema"; // NOSONAR(S1075): MCP resource identifier
     public const string SavedQueries = "scdms://queries/saved"; // NOSONAR(S1075): MCP resource identifier
     public const string SavedQueryTemplate = "scdms://queries/saved/{id}"; // NOSONAR(S1075): MCP resource template

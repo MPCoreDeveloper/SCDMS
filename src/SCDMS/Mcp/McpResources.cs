@@ -47,6 +47,23 @@ public sealed class McpResources
         }, JsonOptions);
     }
 
+    [McpServerResource(UriTemplate = McpResourceUris.Accounts, Name = "Database accounts", MimeType = "application/json")]
+    [Description("The database user names of the active local connection plus whether the master password can be rotated (SharpCoreDB 2.3.9 persists the user store on both storage layouts). Names only, never a credential; a server connection returns an error payload because the gRPC contract exposes no user-management RPC.")]
+    public async Task<string> Accounts()
+    {
+        using IServiceScope scope = _services.CreateScope();
+        IDatabaseAccountService accounts = scope.ServiceProvider.GetRequiredService<IDatabaseAccountService>();
+        try
+        {
+            DatabaseAccountsInfo info = await accounts.GetAccountsAsync().ConfigureAwait(false);
+            return JsonSerializer.Serialize(info, JsonOptions);
+        }
+        catch (InvalidOperationException exception)
+        {
+            return ErrorPayload(exception.Message);
+        }
+    }
+
     [McpServerResource(UriTemplate = McpResourceUris.Schema, Name = "Database schema", MimeType = "application/json")]
     [Description("A JSON snapshot of all tables and views in the active database, with their columns, constraints and key metadata.")]
     public async Task<string> Schema()
@@ -67,6 +84,7 @@ public sealed class McpResources
             {
                 name = info.Name,
                 kind = info.IsView ? "view" : "table",
+                materialized = info.IsMaterialized,
                 definition = info.Definition,
                 primaryKey = info.PrimaryKeyColumns,
                 rowId = info.RowIdColumn,
@@ -172,6 +190,7 @@ public sealed class McpResources
         {
             table = details.Name,
             kind,
+            materialized = details.IsMaterialized,
             definition = details.Definition,
                 primaryKey = details.PrimaryKeyColumns,
                 rowId = details.RowIdColumn,
