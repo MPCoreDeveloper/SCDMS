@@ -41,6 +41,10 @@ installing that Playwright browser.
 - CSV and JSON exports download the full 150-row result through the server-side spooler;
 - the command palette opens with Ctrl+K / Ctrl+Shift+P, filters token-wise and switches Studio panes;
 - the object tree refreshes after DDL, and Open Anything opens the table inspector with column metadata;
+- a stored procedure is created in one batch (its `BEGIN … END` body survives the splitter), appears in
+  the tree as `kind=procedure`, is never offered by the Data activity, and its inspector shows the
+  parameters and the `CREATE PROCEDURE` script; the Backups dialog then takes a local backup and the
+  endpoint reports the file on disk;
 - the Data activity shows a bounded preview with row identity, sorts by a column, stages an inline cell
   update, saves it through the changeset API and returns to the query workspace without a page reload;
 - no browser console or page errors occur.

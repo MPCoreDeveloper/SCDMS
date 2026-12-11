@@ -12,8 +12,10 @@ dotnet test tests/SCDMS.Tests/SCDMS.Tests.csproj
 - `CapabilityContractBuilderTests`: capability states, target metadata and transaction gating reasons.
 - `EngineVersionResolverTests`: engine-version precedence, build-metadata stripping and the `0.0.0`
   placeholder rejection that keeps the contract from reporting a versionless SharpCoreDB assembly.
-- `CatalogServiceTests`: table search and inspector mapping for columns, indexes, triggers and DDL.
-- `SqlParsingTests`: batch splitting, comments/literals and parameter parsing.
+- `CatalogServiceTests`: table search and inspector mapping for columns, indexes, triggers, DDL and the
+  `table`/`view`/`procedure` kinds Open Anything reports.
+- `SqlParsingTests`: batch splitting (including a stored-procedure `BEGIN … END` body), comments/literals
+  and parameter parsing.
 - `SqlSafetyClassifierTests`: Safe Mode top-level keyword/WHERE classification, quoted text/comment
   spoofing and unknown-statement handling.
 - `ExecutionCoordinatorTests`: real SharpCoreDB execution, cancellation, limits, Safe Mode and the skipped
@@ -26,14 +28,21 @@ dotnet test tests/SCDMS.Tests/SCDMS.Tests.csproj
   row limits and cleanup.
 - `TableDataServiceTests`: bounded read-only previews, identifier validation/quoting, sort directions,
   limit clamping, `hasMore` semantics and explicit editing-unavailable metadata.
-- `SchemaProbeTests`: SharpCoreDB 2.3.10 SQL contract for quoted identifiers, `LIMIT`/`OFFSET` and descending sorts.
+- `SchemaProbeTests`: SharpCoreDB 2.3.11 SQL contract for quoted identifiers, `LIMIT`/`OFFSET` and descending sorts.
 - `ViewerSessionStateTests`: connection display semantics and password non-disclosure.
-- `MetadataServiceTests`: the embedded metadata route against a real 2.3.10 database — constraints, foreign
-  keys, the engine's round-trip `CREATE TABLE` and the `ddlIsApproximate` flag.
-- `SharpCoreDbIntegrationTests`: real SharpCoreDB 2.3.10 directory database write/read/reopen cycle.
+- `MetadataServiceTests`: the embedded metadata route against a real 2.3.11 database — constraints, foreign
+  keys, the engine's round-trip `CREATE TABLE`, the `ddlIsApproximate` flag, declared index definitions and
+  stored procedures with their parameters and `CREATE PROCEDURE` script (issue #658).
+- `DatabaseBackupServiceTests`: the local backup route against the real engine (issue #660) — a backup opens
+  with its password and carries the rows, an existing target is refused, a read-only session is refused, and
+  a local restore is refused because a backup *is* a database.
+- `DatabaseStorageConversionServiceTests`: directory ⇄ single-file conversion through the engine's logical
+  copy, an existing target is refused, and server/read-only sessions are refused.
+- `SharpCoreDbIntegrationTests`: real SharpCoreDB 2.3.11 directory database write/read/reopen cycle.
 
-Server mode is verified against a running `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.10` container with
-[`tools/ServerProbe`](../../tools/ServerProbe/Program.cs) and the recipe in
+Server mode is verified against a running `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.11` container with
+[`tools/ServerProbe`](../../tools/ServerProbe/Program.cs) — 21 checks, including procedures and the backup
+surface — and the recipe in
 [`docs/container-and-aspire-guide.md`](../../docs/container-and-aspire-guide.md) — it needs Docker, so it is
 not part of this suite.
 

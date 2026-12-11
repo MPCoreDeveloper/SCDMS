@@ -41,7 +41,7 @@ Consequences for testing:
 | Compose/Aspire with `localhost` + self-signed dev cert | ✅ Works | ⚠️ Fails certificate validation; the browser also warns |
 | Server container + SCDMS **run on the host** with a **trusted** dev cert | ✅ Works | ✅ Works — this is the recipe in §5 |
 
-The recipes below verify the container and the wiring. Server mode is complete against the 2.3.10 image:
+The recipes below verify the container and the wiring. Server mode is complete against the 2.3.11 image:
 `Connect` issues a JWT, and queries, parameters, schema metadata (`GetSchema`), the table preview and
 **real transactions** all run over gRPC — provided SCDMS trusts the certificate the gRPC endpoint serves
 and the credentials match a server account. Because transactions truly enlist statements, server-side
@@ -57,14 +57,14 @@ staged editing works too: a changeset is applied in one server transaction and a
   plus dynamically allocated Aspire ports.
 - Container images:
 
-  - `ghcr.io/mpcoredeveloper/sharpcoredb-server` — **published** (`2.3.10` / `latest` since
+  - `ghcr.io/mpcoredeveloper/sharpcoredb-server` — **published** (`2.3.11` / `latest` since
     2026-12-10; `2.3.9` and `2.3.7` are the earlier tags; `latest` pointed at `2.1.4` before 2026-12-04
-    because no `v*` tag made the Docker workflow run). SCDMS pins the image to `2.3.10`, matching the
+    because no `v*` tag made the Docker workflow run). SCDMS pins the image to `2.3.11`, matching the
     local embedded engine/provider, the network client and the `SharpCoreDB.Aspire.Hosting` package —
     that package requires `Aspire.Hosting` 17.0.0+ since 2.2.0, so SCDMS and the AppHost pin Aspire
     **17.0.1**.
 
-  > **2.3.10 image notes:** SCDMS defaults to HTTP/2 (`SCDMS__DefaultServerPreferHttp3=false`) because
+  > **2.3.11 image notes:** SCDMS defaults to HTTP/2 (`SCDMS__DefaultServerPreferHttp3=false`) because
   > the samples publish TCP only (no UDP/QUIC). The image starts from its shipped configuration — the
   > duplicate-`master` startup failure of 2.3.1 is fixed, so no `Server__SystemDatabases__*` override
   > is needed. It ships the development accounts `admin`, `writer` and `reader`, and it rejects an
@@ -240,7 +240,7 @@ cd <repo-root>/SCDMS
 docker build -t ghcr.io/mpcoredeveloper/scdms:latest .
 
 # 2) Pull the published server image
-docker pull ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.10
+docker pull ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.11
 
 # 3) Development certificate for the server container
 cd examples/Aspire/SCDMS.AppHost
@@ -311,7 +311,7 @@ docker run -d --name scdb-test \
   -e Server__Security__TlsCertificatePath=/certs/server.pfx \
   -e Server__Security__TlsCertificatePassword=devonly \
   -v "$(pwd)/server-certs:/certs:ro" \
-  ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.10
+  ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.11
 
 # 2) Health check the server
 curl -fsk https://localhost:8443/api/v1/health
@@ -323,11 +323,27 @@ dotnet dev-certs https --trust
 SCDB_SERVER_PASSWORD=admin123 dotnet run --project tools/ServerProbe
 ```
 
-`ServerProbe` prints one line per check and ends with `SERVER PROBE: ALL 15 CHECKS PASSED`: the Connect
+`ServerProbe` prints one line per check and ends with `SERVER PROBE: ALL 21 CHECKS PASSED`: the Connect
 token, the `sqlite_master` projection, zero-row and typed result metadata, multi-row `rowsAffected`, the
 bounded preview, parameter binding, a transaction that really rolls back, a gracefully closed client that
 must release its transaction (#566), an abandoned session that must release its transaction before the
-next one may begin (#563), and `GetSchema`.
+next one may begin (#563), `GetSchema`, **stored procedures** through `GetSchema(includeProcedures)` and
+`information_schema.routines` (#658), and the **backup surface** — list, `StartBackupAsync(Full)`, the
+client-side differential rule, and a restore that brings a dropped table back (#659).
+
+> **Self-signed certificates.** The recipe above trusts the dev certificate on the host, and the probe
+> then validates the chain exactly as SCDMS does. For a throw-away container you would rather not trust
+> anything from, both steps can be skipped: `SCDB_SERVER_ACCEPT_ANY_CERT=true` makes the probe own the
+> channel with a permissive handler. It is off by default on purpose — the default path is the one SCDMS
+> uses.
+>
+> **Restore tears the caller's connection down.** A server restore unregisters and re-registers the
+> database instance, so the gRPC session that issued it dies with the old instance; over a long-lived
+> connection the RPC then answers `Unknown` even though the files were replaced. SCDMS opens a connection
+> per call, which is why its restore reports the server's real facts (`validated`, `rolledBack`,
+> `bytesRestored`) and the studio keeps working afterwards. The probe does the same: it restores over a
+> dedicated connection and verifies the restored rows through a fresh one. Restoring over a connection
+> you want to keep using is not supported by the server today.
 
 Then start SCDMS from source with the default-server settings pointing at the container:
 
@@ -397,10 +413,12 @@ accept an optional `imageTag` and a fixed host `port` for the HTTP endpoint.
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | `sharpcoredb` restarts / never healthy | No certificate or no JWT secret | Check `docker compose logs sharpcoredb`. Generate the PFX (`dotnet dev-certs https -ep server-certs/server.pfx -p devonly`), keep `SERVER_JWT_SECRET` ≥ 32 chars. If the PFX cannot be loaded, see the server certificate docs (password/format). |
-| `sharpcoredb` exits with `Database 'master' is already registered` | Only the 2.3.1 image had this defect (fixed in 2.3.2) | Pin `:2.3.10` or newer; the samples no longer pass `Server__SystemDatabases__Enabled`. |
+| `sharpcoredb` exits with `Database 'master' is already registered` | Only the 2.3.1 image had this defect (fixed in 2.3.2) | Pin `:2.3.11` or newer; the samples no longer pass `Server__SystemDatabases__Enabled`. |
+| `sharpcoredb` exits with `TLS must be enabled. Plain HTTP is not supported.` | The image ships **no** certificate and Kestrel refuses cleartext HTTP/2, so `Server__Security__TlsEnabled=false` is not a way out | Mount a certificate and set `Server__Security__TlsCertificatePath` (plus `TlsCertificatePassword` for a PFX). For a throw-away local run, `dotnet dev-certs https -ep server.pfx -p <pw>` produces one; the SCDMS client then has to trust it. |
+| A server restore answers `Unknown: Exception was thrown by handler` | The restore unregisters and re-registers the database instance, so the gRPC session that issued it dies with the old instance — even though the files were replaced | Restore over a dedicated connection (SCDMS opens one per call, so its endpoint reports `validated`/`rolledBack` correctly). Reconnect the long-lived session instead of reusing it. |
 | SCDMS server connection returns `InvalidCredentials` | No server account matches the username/password, or the password is empty | Set `SDB_USERNAME`/`SDB_PASSWORD` (compose) or `SCDMS__DefaultServerUsername`/`SCDMS__DefaultServerPassword` to a server account — the image ships `admin`/`writer`/`reader` for development. |
-| SCDMS server connection returns `Unauthenticated` | Pre-2.3.2 image (its public-method list rejected `Connect`), or the issued JWT is no longer valid | Use the `:2.3.10` image or newer; the client sends the token `Connect` returns as `authorization: Bearer`. |
-| Transactions/staged editing fail with `Batch update already active` | A client vanished without `Disconnect` while the server still ran a **pre-2.3.5** image, so its storage transaction stayed open ([#563](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/563)) | Upgrade to `:2.3.10`: every session-removal path rolls the transaction back, the 30-minute sweep runs, and a closed client ends its session immediately ([#566](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/566)), so the next `BeginTransaction` recovers. On an older image, restart the `sharpcoredb` container (plain queries and DDL keep working meanwhile). |
+| SCDMS server connection returns `Unauthenticated` | Pre-2.3.2 image (its public-method list rejected `Connect`), or the issued JWT is no longer valid | Use the `:2.3.11` image or newer; the client sends the token `Connect` returns as `authorization: Bearer`. |
+| Transactions/staged editing fail with `Batch update already active` | A client vanished without `Disconnect` while the server still ran a **pre-2.3.5** image, so its storage transaction stayed open ([#563](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/563)) | Upgrade to `:2.3.11`: every session-removal path rolls the transaction back, the 30-minute sweep runs, and a closed client ends its session immediately ([#566](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/566)), so the next `BeginTransaction` recovers. On an older image, restart the `sharpcoredb` container (plain queries and DDL keep working meanwhile). |
 | `scdms` unhealthy | Wrong container env or data volume permissions | Check `docker compose logs scdms`. Required: `SCDMS__EnableHttps=false`, `SCDMS__BindAddress=0.0.0.0`, writable `/app/data` (container runs as uid 1000). |
 | Caddy logs certificate errors | Domain does not resolve publicly, or ports 80/443 blocked | Use real public DNS + open ports for Let's Encrypt, or switch to the local `localhost` smoke test (§3.4). |
 | SCDMS UI opens but shows a server connection error | SCDMS cannot validate a self-signed server certificate | Expected with self-signed dev certs. Use a public-domain proxy (Option A) or the trusted local recipe (§5). |

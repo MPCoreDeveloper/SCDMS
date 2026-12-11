@@ -27,7 +27,7 @@ The palette is dynamically rebuilt on every open from the current state:
 - Toggle Safe Mode
 - Show Objects, Saved Queries or Query History; refresh workspace
 - Show the Data activity or return to the query workspace
-- Show Capabilities
+- Show Capabilities, Backups, Database Accounts and the storage-layout conversion
 - Cycle theme
 - Open the classic UI
 - Switch to any other open connection, with its display target as the hint

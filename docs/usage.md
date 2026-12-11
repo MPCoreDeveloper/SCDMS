@@ -122,7 +122,7 @@ Use this when connecting to SharpCoreDB server:
 - `ServerPreferHttp3`
 - `Password`
 
-Server mode against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.10` is complete: connecting, running
+Server mode against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.11` is complete: connecting, running
 queries, binding parameters, result metadata (names and types, also for zero-row results), schema
 metadata via the server's `GetSchema`, the bounded table preview, staged editing and transactions all
 work. The server rejects an empty password (`InvalidCredentials`); the image ships the development
@@ -140,13 +140,15 @@ accounts `admin`, `writer` and `reader`.
   one unit, with the server's `rowsAffected` driving the concurrency check.
 
 [`tools/ServerProbe`](../tools/ServerProbe/Program.cs) asserts all of this against a running image
-(15 checks, including a rollback that must leave no row, a gracefully closed client that must release its
-transaction immediately, and an abandoned session whose transaction must be released before the next one
-may begin).
+(21 checks, including a rollback that must leave no row, a gracefully closed client that must release its
+transaction immediately, an abandoned session whose transaction must be released before the next one may
+begin, stored procedures through `GetSchema(includeProcedures)`/`information_schema.routines`, and the
+backup surface: list, a full backup, the client-side differential rule and a restore that brings a dropped
+table back).
 
 Upstream work this depends on — closed by SharpCoreDB 2.3.3 (#553–#560), 2.3.5 (#563), 2.3.6 (#566),
-2.3.7 (#570 views, #574 constraints and round-trip DDL) and 2.3.9 (persisted catalog), all carried by
-the 2.3.10 packages and image:
+2.3.7 (#570 views, #574 constraints and round-trip DDL), 2.3.9 (persisted catalog) and 2.3.11 (#564,
+#658, #659, #660), all carried by the 2.3.11 packages and image:
 
 | Issue | What it fixed for server mode | Status |
 |---|---|---|
@@ -160,16 +162,43 @@ the 2.3.10 packages and image:
 | [#553](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/553) | No client-shaped release gate | ✅ 2.3.3 (`tools/SharpCoreDB.ServerProbe`) |
 | [#563](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/563) | A client that vanished without disconnecting kept the storage transaction open, blocking every later `BeginTransaction` | ✅ 2.3.5 (rolled back on every session-removal path; the 30-minute sweep now runs) |
 | [#566](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/566) | A gracefully closed client never sent `Disconnect`, so its transaction stayed open until the 30-minute sweep | ✅ 2.3.6 (the client ends its session on `CloseAsync`/`DisposeAsync`) |
+| [#564](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/564) | Two sessions could not hold independent transactions (one storage transaction per database) | ✅ 2.3.11 (per-session logical transaction; the write transaction is owned for the duration of a commit) |
+| [#658](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/658) | Stored procedures were persisted but invisible to every metadata consumer | ✅ 2.3.11 (`IMetadataProvider.GetProcedures`, `information_schema.routines`, `GetSchema` procedures) |
+| [#659](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/659) | `SharpCoreDB.Client` wrapped none of the server's backup RPCs, so every consumer rebuilt the transport | ✅ 2.3.11 (`ListBackupsAsync`/`StartBackupAsync`/`RestoreBackupAsync`) |
+| [#660](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/660) | No public embedded backup API — "close the app and copy the folder" | ✅ 2.3.11 (`DatabaseFactory.CreateBackup`, `BackupMode.LogicalCopy`/`Snapshot`) |
 
-`tools/ServerProbe` pins both guarantees against the running image: a gracefully closed client releases
-its transaction immediately (2.3.6) and a removed session releases an open one (2.3.5). The 30-minute
-expiry sweep itself is pinned upstream in `SessionAbandonmentTests`, because waiting out a session
-timeout does not belong in a release gate.
+`tools/ServerProbe` pins both transaction guarantees against the running image: a gracefully closed
+client releases its transaction immediately (2.3.6) and a removed session releases an open one (2.3.5).
+The 30-minute expiry sweep itself is pinned upstream in `SessionAbandonmentTests`, because waiting out a
+session timeout does not belong in a release gate.
 
-Two sessions still share one storage transaction: concurrently held per-session transactions require an
-engine redesign and remain open upstream
-([#564](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/564)), so SCDMS keeps one transaction per
-connection.
+Since 2.3.11 each server session can hold its own logical transaction, and commits are serialized. SCDMS
+still keeps **one transaction per connection**: a query tab is bound to a single connection, so a second
+transaction on the same tab would be ambiguous. Use a second connection when you need one.
+
+## Stored procedures
+
+SharpCoreDB 2.3.11 publishes procedures from the engine's own registry, so they are part of the catalog
+instead of a script you have to re-read:
+
+- **Object explorer** lists them beside tables and views (badge `procedure`); the inspector shows the
+  declared parameters (`IN`/`OUT`/`INOUT`) and the rebuilt `CREATE PROCEDURE` script.
+- `GET /api/catalog/procedure?name=…` returns that payload; `GET /api/catalog/objects` tags every entry
+  with `kind` = `table`, `view` or `procedure`.
+- `scdms://schema` includes procedures, and the `list_procedures` MCP tool returns name, parameters,
+  body and script.
+- The batch splitter keeps `BEGIN … END` together, so a procedure body with its own semicolons executes
+  as one statement (`CREATE PROCEDURE name @p TYPE [MODE] BEGIN … END`).
+
+The data grid deliberately never offers a procedure: it has no columns, key or row locator.
+
+## Backups
+
+`admin.backup` is available on both routes since SharpCoreDB 2.3.11: a local database is copied through
+the engine (`DatabaseFactory.CreateBackup`) and a server database through the typed client wrapper. The
+two behave differently on purpose — a local backup is a new database you connect to, a server backup is
+restored in place after the server validates it. See [backups.md](backups.md) for the modes, the
+endpoints, the MCP tools and the destructive-restore rules.
 
 ## SQL editor and parameters
 

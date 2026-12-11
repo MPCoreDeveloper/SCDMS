@@ -56,8 +56,12 @@ CLI overrides for the stdio server:
 |---|---|
 | `list_connections` | Open connections with credential-free targets. |
 | `get_active_database` | Active target, mode, storage and read-only/safe-mode flags. |
-| `list_tables` | Tables **and views** (optional name filter); each item is tagged `kind=table`/`kind=view`. |
+| `list_tables` | Tables, views **and stored procedures** (optional name filter); each item is tagged `kind=table`/`kind=view`/`kind=procedure`. |
+| `list_procedures` | Stored procedures with their declared parameters (`IN`/`OUT`/`INOUT`), body and `CREATE PROCEDURE` script (optional name filter). |
 | `list_database_users` | Database user names of the active local connection (names only, no credential) and whether the master password can be rotated. |
+| `list_backups` | The active connection's backups plus `canCreate`/`canRestore`; a non-administrator server account reports the permission reason. |
+| `create_backup` | Local: `targetPath`/`targetPassword`/`mode` (logicalCopy or snapshot). Server: `kind` plus `baseId`. Never modifies the live database. |
+| `restore_backup` | Restores a **server** backup in place; needs `confirmDestructive` and read-write mode. The server validates the result and rolls it back when validation fails. |
 | `describe_schema` | Columns, keys, constraints (foreign keys with their target and referential actions, CHECK with its expression), indexes (with `indexDefinitions`: columns, engine kind, uniqueness) and DDL for one table or view. |
 | `validate_sql` | Parses SQL and reports destructive/read-only classification without executing. |
 | `execute_readonly_query` | Runs SELECT/VALUES/EXPLAIN/PRAGMA and returns typed rows. |
@@ -75,21 +79,22 @@ credential-free JSON resolved from the live connection on each read (never cache
 | Resource | URI | Contents |
 |---|---|---|
 | Active connection | `scdms://connection` | Active target, mode, storage mode, read-only and Safe-Mode flags. |
-| Database schema | `scdms://schema` | Every table and view with its columns, constraints and key metadata. |
+| Database schema | `scdms://schema` | Every table, view and stored procedure with its columns, constraints and key metadata (a procedure carries parameters, body and script). |
 | Database accounts | `scdms://database/accounts` | Database user names (no credential) and whether the master password can be rotated on the active local connection. |
+| Database backups | `scdms://database/backups` | The active connection's backups plus whether it may create or restore one. |
 | Table schema | `scdms://table/{name}` *(template)* | Columns, keys, constraints, indexes, triggers, view definition and DDL for one object. |
 | Saved queries | `scdms://queries/saved` | Saved queries visible for the active target (name + SQL, without bound values). |
 | Query history | `scdms://history` | The 25 most recent executions (SQL, success, target, timestamp). |
 | Saved query | `scdms://queries/saved/{id}` *(template)* | One saved query by id: name, SQL, target and timestamps. |
 | Table indexes | `scdms://schema/{table}/indexes` *(template)* | Declared indexes with their columns, engine kind and uniqueness, constraints, triggers, view definition, DDL and the approximate flag for one object. |
 
-The five static resources appear in `resources/list`; the templates `scdms://table/{name}`,
+The six static resources appear in `resources/list`; the templates `scdms://table/{name}`,
 `scdms://schema/{table}/indexes` and `scdms://queries/saved/{id}` appear in `resources/templates/list` and
 are instantiated per table or saved-query id (e.g. `scdms://table/welcome`,
 `scdms://schema/welcome/indexes`, `scdms://queries/saved/6f1c0b7e-…`). A missing table or id returns a JSON
 `{ "error": … }` payload rather than failing the request.
 
-### What the engine guarantees (2.3.9+, packages on 2.3.10)
+### What the engine guarantees (2.3.9+, packages on 2.3.11)
 
 The MCP surface reads the same catalogue the Studio shows, so these engine guarantees are what an agent
 can rely on:
@@ -242,7 +247,7 @@ studio with `SCDMS__Mcp__EnableHttp=true`.
   endpoint (`/mcp`) does not advertise `resources.subscribe`.
 - The HTTP `/mcp` endpoint uses its **own** MCP connection (seeded from config), not the browser
   session's ad-hoc connection. For shared single-handle access prefer stdio or server mode.
-- Richer `describe_schema` and `list_tables` no longer wait on upstream work: SharpCoreDB 2.3.10
+- Richer `describe_schema` and `list_tables` no longer wait on upstream work: SharpCoreDB 2.3.11
   exposes views (issue [#570](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/570)) and
   foreign-key/CHECK constraints plus a round-trip `CREATE TABLE` script (issue
   [#574](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/574)) over both the embedded provider
@@ -255,4 +260,15 @@ studio with `SCDMS__Mcp__EnableHttp=true`.
   views a fresh session sees; a declared index persists too, so the `sqlite_master` index list no
   longer changes between handles. SCDMS still reports `ddlIsApproximate` and `kind` honestly when an
   older engine returns nothing.
+- **Procedures and backups are part of the surface since SharpCoreDB 2.3.11.** Procedures reach every
+  metadata consumer (issue [#658](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/658)), so
+  `list_procedures`, `scdms://schema` and the Studio inspector describe them instead of guessing; the
+  backup trio uses the embedded API ([#660](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/660))
+  and the typed server wrapper ([#659](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/659)).
+  `restore_backup` is the one deliberately destructive tool: it needs read-write mode plus
+  `confirmDestructive`, and a local backup is never "restored" — the backup *is* a database, so the
+  answer points at its path.
+- **A profile/README claim still waits on you, not on upstream:** `SCDMS__Mcp__EnableHttp` exposes the
+  HTTP transport without authentication, so bind it behind a proxy or keep it off. Nothing in this
+  surface exposes a credential, but the endpoint itself is a network listener.
 

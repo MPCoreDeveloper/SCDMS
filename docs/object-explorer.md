@@ -5,10 +5,12 @@ Studio exposes a read-only catalog view of the active connection.
 ## Object tree
 
 - The tree is populated from `GET /api/catalog/objects` and refreshes after each terminal execution,
-  so tables and views created/dropped by the current session appear without a page reload.
-- Each item is tagged `kind` = `table` or `view`; views get their own icon and a `view` badge.
+  so tables, views and procedures created/dropped by the current session appear without a page reload.
+- Each item is tagged `kind` = `table`, `view` or `procedure`; views and procedures get their own icon
+  and a `view`/`procedure` badge.
 - The existing sidebar filter still applies after each refresh.
-- Clicking an object opens the inspector; double-clicking opens and runs a 100-row preview.
+- Clicking an object opens the inspector; double-clicking opens and runs a 100-row preview (a
+  procedure has no rows, so its inspector opens instead).
 - While the Data activity is active, clicking a table loads its bounded preview with staged editing instead.
 - The current selection is highlighted.
 
@@ -26,6 +28,10 @@ Studio exposes a read-only catalog view of the active connection.
 - index and trigger names;
 - a `CREATE` script plus `ddlIsApproximate`.
 
+A stored procedure is described by its own route, `GET /api/catalog/procedure?name=…`, because it has
+no columns, key or row locator: it returns the declared parameters (`IN`/`OUT`/`INOUT`), the engine's
+body and the rebuilt `CREATE PROCEDURE` script (SharpCoreDB 2.3.11, issue #658).
+
 The inspector offers:
 
 - **Preview 100** — opens a new tab and runs a bounded `SELECT`;
@@ -36,7 +42,7 @@ The inspector offers:
 
 ## DDL and constraints
 
-SharpCoreDB 2.3.10 publishes a round-trip script (`IMetadataProvider.GetCreateTableScript`, gRPC
+SharpCoreDB 2.3.11 publishes a round-trip script (`IMetadataProvider.GetCreateTableScript`, gRPC
 `GetSchema(include_create_table_script: true)`) and constraint metadata (issues #574/#570), so SCDMS
 shows the engine's own `CREATE TABLE` instead of reconstructing one. `ddlIsApproximate` is now only
 `true` when:
@@ -78,10 +84,12 @@ tab. Catalog search returns at most 200 objects; column discovery is performed b
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/api/catalog/objects?q=` | Search table and view names for Open Anything |
+| `GET` | `/api/catalog/objects?q=` | Search table, view and procedure names for Open Anything |
 | `GET` | `/api/catalog/inspect?name=` | Columns, constraints, indexes, triggers and DDL |
+| `GET` | `/api/catalog/procedure?name=` | Parameters, body and `CREATE PROCEDURE` script of a stored procedure |
+| `GET` | `/api/database/backups` | Backups of the active connection (see [backups.md](backups.md)) |
 
-Both endpoints are read-only, session-scoped and return no credentials. They use the existing
+These endpoints are read-only, session-scoped and return no credentials. They use the existing
 `IMetadataService`, so local and server connections share the same mapping.
 
 ## Limits

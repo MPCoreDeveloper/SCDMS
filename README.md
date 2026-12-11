@@ -2,10 +2,11 @@
 
 **SCDMS** is the official database studio for [SharpCoreDB](https://github.com/MPCoreDeveloper/SharpCoreDB) — like SSMS, but for SharpCoreDB. A local-first, cross-platform web UI that runs on your machine and opens in your browser.
 
-- 🔎 Table explorer & metadata browser (columns, primary/unique keys, `_rowid`, indexes, triggers)
+- 🔎 Table explorer & metadata browser (columns, primary/unique keys, `_rowid`, indexes, triggers, views and stored procedures)
 - 📊 Bounded data activity with sorting, staged cell/row editing and atomic local saves
 - ⚡ SQL editor with multi-statement execution, named parameters, saved queries & history
 - 🔀 Local databases (directory or single-file `.scdb`) **and** remote SharpCoreDB servers (gRPC)
+- 💾 Backups: local snapshots/logical copies through the engine and server backups over the typed client
 - 🛡️ Secure-by-default: HTTPS, SafeWebCore strict A+ headers, no password persistence
 - 🪟🐧🍎 Windows, Linux & macOS — no .NET installation required
 
@@ -45,13 +46,15 @@ engine limits are documented in [docs/data-preview.md](docs/data-preview.md).
 
 SCDMS includes a built-in MCP server so AI coding agents (Claude Code, Cursor, JetBrains AI, …) can
 inspect schemas, validate SQL and query databases through SCDMS instead of opening the database file
-again. It exposes **12 tools** (including workspace `save_query`/`run_saved_query`/`delete_saved_query`,
-`export_result` and `list_database_users`), **8 resources** (5 static + 3 templates: live schema, table
-indexes, database accounts, saved queries by id, history), **6 prompts** (diagnostics, explanation, safety
-review, scaffolding) and **live resource
+again. It exposes **16 tools** (including workspace `save_query`/`run_saved_query`/`delete_saved_query`,
+`export_result`, `list_database_users`, `list_procedures` and the backup trio
+`list_backups`/`create_backup`/`restore_backup`), **9 resources** (6 static + 3 templates: live schema,
+table indexes, database accounts, backups, saved queries by id, history), **6 prompts** (diagnostics,
+explanation, safety review, scaffolding) and **live resource
 updates** over stdio (classic `resources/subscribe` and 2026-07-28 `subscriptions/listen`). Launch it with
 `scdms --mcp` (stdio) for IDE/CLI agents, or expose the optional HTTP endpoint with
-`SCDMS__Mcp__EnableHttp=true` (`/mcp`). It is **read-only by default** and needs **no SharpCoreDB engine
+`SCDMS__Mcp__EnableHttp=true` (`/mcp`). It is **read-only by default** — only an explicit
+`restore_backup`/`execute_write_query` needs read-write mode — and needs **no SharpCoreDB engine
 changes**. See [docs/mcp.md](docs/mcp.md) and [samples/mcp/mcp.json](samples/mcp/mcp.json).
 
 > **First launch:** SCDMS serves HTTPS with a locally generated, self-signed `localhost` certificate (there is no .NET SDK to piggyback on). Accept the one-time browser warning, or trust the certificate via your OS certificate store. See [docs/usage.md](docs/usage.md).
@@ -114,27 +117,30 @@ Browser E2E tests use Playwright with xUnit.net v3; see [tests/SCDMS.E2E](tests/
 
 SCDMS is container-ready and talks to SharpCoreDB **exclusively over gRPC** in server mode.
 
-> **Server-mode status:** verified against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.10`. Server mode is
+> **Server-mode status:** verified against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.11`. Server mode is
 > feature-complete for a database studio: `Connect` issues the JWT the client sends as `Bearer`, queries,
 > parameter binding, result metadata (names *and* types, also for zero-row results), `sqlite_master`,
-> `rowsAffected`, `GetSchema` (including views, foreign keys and an opt-in round-trip `CREATE TABLE`),
-> and **real server transactions** work — `Begin/Commit/Rollback` enlist the
-> statements, so staged editing runs in one server transaction. SharpCoreDB 2.3.5 rolls a session's storage
-> transaction back on every removal path and runs the 30-minute expiry sweep, so a client that vanishes
-> without disconnecting can no longer block transactions for the life of the process — at worst until its
-> session is reaped ([#563](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/563) is fixed); 2.3.6
+> `rowsAffected`, `GetSchema` (including views, foreign keys, stored procedures and an opt-in round-trip
+> `CREATE TABLE`), **real server transactions** and **typed backups** work — `Begin/Commit/Rollback` enlist
+> the statements, so staged editing runs in one server transaction, and
+> `ListBackupsAsync`/`StartBackupAsync`/`RestoreBackupAsync` reuse the connection's own channel and token.
+> SharpCoreDB 2.3.5 rolls a session's storage transaction back on every removal path and runs the 30-minute
+> expiry sweep, so a client that vanishes without disconnecting can no longer block transactions for the life
+> of the process ([#563](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/563) is fixed); 2.3.6
 > additionally ends the session on `CloseAsync`/`DisposeAsync`, so a closed connection releases the
-> transaction immediately instead of waiting for the sweep
-> ([#566](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/566) is fixed), and 2.3.7 reports views,
-> constraints and the DDL script (issues #570/#574); 2.3.9 persists that catalog — CHECK constraints and
-> views survive a reopen on both storage layouts — so the metadata a table was created with is still there
-> on the next session. The engine assembly also
-> reports its real version again. The image
-> ships the development accounts `admin`/`writer`/`reader`; supply the password through
+> transaction immediately ([#566](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/566)); 2.3.7 reports
+> views, constraints and the DDL script (#570/#574) and 2.3.9 persists that catalog — CHECK constraints, views,
+> procedures and declared indexes survive a reopen on both storage layouts. 2.3.11 closes the last three gaps
+> SCDMS had parked on upstream: stored procedures reach metadata consumers
+> ([#658](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/658)), the server's backup RPCs get a typed
+> client wrapper ([#659](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/659)), the embedded engine gains
+> a public backup API ([#660](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/660)) and two sessions can
+> each hold their own logical transaction with a serialized commit
+> ([#564](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/564)) — SCDMS still keeps one transaction per
+> connection because a document is bound to a single connection. The engine assembly reports its real version
+> again. The image ships the development accounts `admin`/`writer`/`reader`; supply the password through
 > `SCDMS__DefaultServerUsername` / `SCDMS__DefaultServerPassword`. Verify any deployment with
-> [`tools/ServerProbe`](tools/ServerProbe/Program.cs). Two sessions still share one storage transaction —
-> concurrently held per-session transactions remain an open engine design issue
-> ([#564](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/564)).
+> [`tools/ServerProbe`](tools/ServerProbe/Program.cs).
 
 **Container defaults:** plain HTTP on `:8080`, bind `0.0.0.0`, data in `/app/data` — TLS is terminated by a reverse proxy that holds a publicly trusted certificate (e.g. Caddy + Let's Encrypt). The SCDMS gRPC client connects to the server through that proxy and validates the public certificate.
 
@@ -169,6 +175,7 @@ Requires the published images `ghcr.io/mpcoredeveloper/sharpcoredb-server` (publ
 
 - [Run & test guide — Docker Compose + .NET Aspire](docs/container-and-aspire-guide.md)
 - [Asynchronous execution API](docs/execution-api.md)
+- [Backups and restore](docs/backups.md)
 - [Model Context Protocol (MCP) server](docs/mcp.md)
 - [Performance baseline](docs/performance-baseline.md)
 - [Architecture decision records](docs/adr/README.md)
