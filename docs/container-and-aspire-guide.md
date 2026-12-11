@@ -333,8 +333,9 @@ client-side differential rule, and a restore that brings a dropped table back (#
 
 > **Self-signed certificates.** The recipe above trusts the dev certificate on the host, and the probe
 > then validates the chain exactly as SCDMS does. For a throw-away container you would rather not trust
-> anything from, both steps can be skipped: `SCDB_SERVER_ACCEPT_ANY_CERT=true` makes the probe own the
-> channel with a permissive handler. It is off by default on purpose — the default path is the one SCDMS
+> globally, point `SCDB_SERVER_PINNED_CERT_PATH` at the certificate (`.cer`/`.pem`) that container
+> serves: the probe then owns the channel and accepts **only that exact certificate** — an unexpected
+> one is rejected, so nothing is disabled. It is optional on purpose: the default path is the one SCDMS
 > uses.
 >
 > **Restore tears the caller's connection down.** A server restore unregisters and re-registers the

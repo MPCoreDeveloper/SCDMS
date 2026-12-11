@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.Net.Security;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using Grpc.Core;
 using Grpc.Net.Client;
 using SharpCoreDB.Client;
@@ -325,22 +328,38 @@ public static class ServerProbeRunner
     }
 
     /// <summary>
-    /// Builds the gRPC channel the probe dials. By default the client owns the channel and validates the
-    /// server certificate exactly as SCDMS does; <c>SCDB_SERVER_ACCEPT_ANY_CERT=true</c> swaps in a
-    /// permissive handler for a throw-away container with a self-signed certificate, which is why the
-    /// probe then has to own the channel and hand the connection an invoker.
+    /// Builds the gRPC channel the probe dials. Without a pinned certificate the client owns the channel
+    /// and validates the chain exactly as SCDMS does. With <c>SCDB_SERVER_PINNED_CERT_PATH</c> the probe
+    /// owns the channel and accepts the connection only when it presents that exact certificate — chain
+    /// errors are tolerated for a self-signed certificate, but nothing else is: an unexpected certificate
+    /// is rejected, which is what keeps a throw-away container verifiable without trusting it globally.
     /// </summary>
-    private static GrpcChannel CreateChannel(ServerProbeSettings settings) =>
-        settings.AcceptAnyServerCertificate
-            ? GrpcChannel.ForAddress(settings.Address, new GrpcChannelOptions
+    private static GrpcChannel CreateChannel(ServerProbeSettings settings)
+    {
+        if (settings.PinnedServerCertificatePath is not { } pinnedPath)
+        {
+            return GrpcChannel.ForAddress(settings.Address);
+        }
+
+        using X509Certificate2 pinned = X509CertificateLoader.LoadCertificateFromFile(pinnedPath);
+        byte[] pinnedBytes = pinned.RawData;
+        return GrpcChannel.ForAddress(settings.Address, new GrpcChannelOptions
+        {
+            HttpHandler = new HttpClientHandler
             {
-                HttpHandler = new HttpClientHandler
+                ServerCertificateCustomValidationCallback = (_, certificate, _, errors) =>
                 {
-                    ServerCertificateCustomValidationCallback =
-                        HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
+                    if (errors == SslPolicyErrors.None)
+                    {
+                        return true;
+                    }
+
+                    return certificate is not null
+                        && CryptographicOperations.FixedTimeEquals(certificate.RawData, pinnedBytes);
                 }
-            })
-            : GrpcChannel.ForAddress(settings.Address);
+            }
+        });
+    }
 
     /// <summary>
     /// Opens a connection the way SCDMS does. The returned channel is <see langword="null"/> unless the
@@ -351,7 +370,7 @@ public static class ServerProbeRunner
     private static (SharpCoreDBConnection Connection, GrpcChannel? Channel) CreateConnection(
         ServerProbeSettings settings)
     {
-        if (!settings.AcceptAnyServerCertificate)
+        if (settings.PinnedServerCertificatePath is null)
         {
             return (new SharpCoreDBConnection(settings.ConnectionString), null);
         }

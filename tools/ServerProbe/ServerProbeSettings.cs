@@ -13,10 +13,11 @@ namespace ServerProbe;
 /// <param name="Username">Server user.</param>
 /// <param name="Password">Server password.</param>
 /// <param name="UseSsl">Whether the gRPC channel uses TLS.</param>
-/// <param name="AcceptAnyServerCertificate">
-/// Whether to accept the server's certificate without validating its chain. Off by default: the
-/// documented recipe trusts the dev certificate on the host instead. Turn it on
-/// (<c>SCDB_SERVER_ACCEPT_ANY_CERT=true</c>) for a throw-away container with a self-signed certificate.
+/// <param name="PinnedServerCertificatePath">
+/// Path to the server certificate (DER/PEM) the probe must trust. <see langword="null"/> validates the
+/// chain exactly as SCDMS does; a path pins the connection to that one certificate, which is how a
+/// throw-away container with a self-signed certificate is verified without touching the host's trust
+/// store and without accepting an arbitrary certificate.
 /// </param>
 public sealed record class ServerProbeSettings(
     string Host,
@@ -25,7 +26,7 @@ public sealed record class ServerProbeSettings(
     string Username,
     string Password,
     bool UseSsl,
-    bool AcceptAnyServerCertificate)
+    string? PinnedServerCertificatePath)
 {
     /// <summary>Gets the connection string SCDMS builds for the same server.</summary>
     public string ConnectionString =>
@@ -54,8 +55,10 @@ public sealed record class ServerProbeSettings(
             : "admin";
         var password = Environment.GetEnvironmentVariable("SCDB_SERVER_PASSWORD");
         var useSsl = Environment.GetEnvironmentVariable("SCDB_SERVER_SSL") is not "false";
-        var acceptAnyServerCertificate =
-            string.Equals(Environment.GetEnvironmentVariable("SCDB_SERVER_ACCEPT_ANY_CERT"), "true", StringComparison.OrdinalIgnoreCase);
+        var pinnedCertificate =
+            Environment.GetEnvironmentVariable("SCDB_SERVER_PINNED_CERT_PATH") is { Length: > 0 } pinnedPath
+                ? Path.GetFullPath(pinnedPath)
+                : null;
         var portText = Environment.GetEnvironmentVariable("SCDB_SERVER_PORT") is { Length: > 0 } portValue
             ? portValue
             : "5001";
@@ -77,12 +80,19 @@ public sealed record class ServerProbeSettings(
             return false;
         }
 
-        settings = new ServerProbeSettings(host, port, database, username, password, useSsl, acceptAnyServerCertificate);
+        if (pinnedCertificate is not null && !File.Exists(pinnedCertificate))
+        {
+            settings = null;
+            error = $"SCDB_SERVER_PINNED_CERT_PATH '{pinnedCertificate}' does not exist.";
+            return false;
+        }
+
+        settings = new ServerProbeSettings(host, port, database, username, password, useSsl, pinnedCertificate);
         error = null;
         return true;
     }
 
     /// <inheritdoc />
     public override string ToString() =>
-        $"{Host}:{Port}/{Database} user={Username} ssl={UseSsl} acceptAnyCert={AcceptAnyServerCertificate}";
+        $"{Host}:{Port}/{Database} user={Username} ssl={UseSsl} pinnedCert={PinnedServerCertificatePath ?? "chain"}";
 }

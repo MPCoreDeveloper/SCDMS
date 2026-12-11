@@ -11,6 +11,6 @@ using ServerProbe;
 // Run with: dotnet run --project tools/ServerProbe
 // Configuration (environment): SCDB_SERVER_HOST (localhost), SCDB_SERVER_PORT (5001),
 // SCDB_SERVER_DATABASE (master), SCDB_SERVER_USERNAME (admin), SCDB_SERVER_PASSWORD (required),
-// SCDB_SERVER_SSL (true), SCDB_SERVER_ACCEPT_ANY_CERT (false; true lets the probe own the channel for a
-// throw-away container with a self-signed certificate).
+// SCDB_SERVER_SSL (true), SCDB_SERVER_PINNED_CERT_PATH (optional; pins the connection to that one
+// certificate, for a throw-away container with a self-signed certificate).
 return await ServerProbeRunner.RunAsync().ConfigureAwait(false);
