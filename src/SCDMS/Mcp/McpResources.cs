@@ -65,7 +65,7 @@ public sealed class McpResources
     }
 
     [McpServerResource(UriTemplate = McpResourceUris.Schema, Name = "Database schema", MimeType = "application/json")]
-    [Description("A JSON snapshot of all tables and views in the active database, with their columns, constraints and key metadata.")]
+    [Description("A JSON snapshot of all tables, views and stored procedures in the active database, with their columns, constraints and key metadata.")]
     public async Task<string> Schema()
     {
         using IServiceScope scope = _services.CreateScope();
@@ -74,6 +74,26 @@ public sealed class McpResources
         List<object> snapshot = [];
         foreach (DatabaseObjectMetadata item in objects)
         {
+            if (string.Equals(item.Kind, DatabaseObjectKinds.Procedure, StringComparison.OrdinalIgnoreCase))
+            {
+                // Procedures carry no columns: the engine's registry reports parameters and a body
+                // (SharpCoreDB 2.3.11, issue #658).
+                ProcedureMetadata? procedure = await metadata.GetProcedureAsync(item.Name).ConfigureAwait(false);
+                if (procedure is not null)
+                {
+                    snapshot.Add(new
+                    {
+                        name = procedure.Name,
+                        kind = "procedure",
+                        parameters = DescribeParameters(procedure.Parameters),
+                        body = procedure.Body,
+                        ddl = procedure.Ddl
+                    });
+                }
+
+                continue;
+            }
+
             TableMetadata? info = await metadata.GetTableMetadataAsync(item.Name).ConfigureAwait(false);
             if (info is null)
             {
@@ -113,6 +133,31 @@ public sealed class McpResources
 
         return JsonSerializer.Serialize(new { objectCount = snapshot.Count, objects = snapshot }, JsonOptions);
     }
+
+    [McpServerResource(UriTemplate = McpResourceUris.Backups, Name = "Database backups", MimeType = "application/json")]
+    [Description("The backups of the active connection plus which actions are possible. A local connection lists the databases in the SCDMS Backups folder; a server connection lists the server's own backups (administrator-only, so a non-admin account reports the permission reason instead).")]
+    public async Task<string> Backups()
+    {
+        using IServiceScope scope = _services.CreateScope();
+        IDatabaseBackupService backups = scope.ServiceProvider.GetRequiredService<IDatabaseBackupService>();
+        try
+        {
+            DatabaseBackupList list = await backups.ListAsync().ConfigureAwait(false);
+            return JsonSerializer.Serialize(list, JsonOptions);
+        }
+        catch (InvalidOperationException exception)
+        {
+            return ErrorPayload(exception.Message);
+        }
+    }
+
+    private static IEnumerable<object> DescribeParameters(IReadOnlyList<ProcedureParameterMetadata> parameters) =>
+        parameters.Select(parameter => new
+        {
+            name = parameter.Name,
+            type = parameter.TypeName,
+            mode = parameter.Mode
+        });
 
     [McpServerResource(UriTemplate = McpResourceUris.TableTemplate, Name = "Table schema", MimeType = "application/json")]
     [Description("Columns, keys, constraints, indexes, triggers and DDL for one table or view (e.g. scdms://table/welcome).")]

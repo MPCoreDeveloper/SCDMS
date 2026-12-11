@@ -66,7 +66,7 @@ public sealed class ScdmsMcpTools
             });
     }
 
-    [McpServerTool(Name = "list_tables"), Description("Lists tables and views in the active database, optionally filtered by name. Each item is tagged kind=table or kind=view.")]
+    [McpServerTool(Name = "list_tables"), Description("Lists tables, views and stored procedures in the active database, optionally filtered by name. Each item is tagged kind=table, kind=view or kind=procedure.")]
     public async Task<string> ListTablesAsync([Description("Optional case-insensitive name filter.")] string? filter = null)
     {
         using IServiceScope scope = _services.CreateScope();
@@ -106,6 +106,135 @@ public sealed class ScdmsMcpTools
         {
             return Serialize(new { error = exception.Message });
         }
+    }
+
+    [McpServerTool(Name = "list_procedures"), Description("Lists the stored procedures of the active database with their declared parameters, body and CREATE PROCEDURE script (SharpCoreDB 2.3.11 publishes them through the engine's own registry). Optionally filtered by name.")]
+    public async Task<string> ListProceduresAsync([Description("Optional case-insensitive name filter.")] string? filter = null)
+    {
+        using IServiceScope scope = _services.CreateScope();
+        IMetadataService metadata = scope.ServiceProvider.GetRequiredService<IMetadataService>();
+        try
+        {
+            IReadOnlyList<ProcedureMetadata> procedures = await metadata.GetProceduresAsync().ConfigureAwait(false);
+            string? normalized = string.IsNullOrWhiteSpace(filter) ? null : filter.Trim();
+            var items = procedures
+                .Where(procedure => normalized is null
+                    || procedure.Name.Contains(normalized, StringComparison.OrdinalIgnoreCase))
+                .Select(procedure => new
+                {
+                    name = procedure.Name,
+                    parameters = procedure.Parameters,
+                    body = procedure.Body,
+                    ddl = procedure.Ddl
+                })
+                .ToArray();
+            return Serialize(new { count = items.Length, procedures = items });
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Serialize(new { error = exception.Message });
+        }
+    }
+
+    [McpServerTool(Name = "list_backups"), Description("Lists the backups of the active connection (a local SCDMS backup folder or the server's own backups) plus whether this connection may create or restore one.")]
+    public async Task<string> ListBackupsAsync()
+    {
+        using IServiceScope scope = _services.CreateScope();
+        IDatabaseBackupService backups = scope.ServiceProvider.GetRequiredService<IDatabaseBackupService>();
+        try
+        {
+            DatabaseBackupList list = await backups.ListAsync().ConfigureAwait(false);
+            return Serialize(list);
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Serialize(new { error = exception.Message });
+        }
+    }
+
+    [McpServerTool(Name = "create_backup"), Description("Creates a backup of the active database. A local connection uses targetPath (optional: the SCDMS Backups folder) and mode logicalCopy|snapshot; a server connection uses kind full|incremental|differential plus an optional baseId (a differential requires a full backup). Does not modify the live database.")]
+    public async Task<string> CreateBackupAsync(
+        [Description("Local only: where the backup database goes. Omit to use the SCDMS Backups folder (single-file .scdb).")] string? targetPath = null,
+        [Description("Local only: master password for the backup; omit to reuse the connection's password so the backup opens the same way.")] string? targetPassword = null,
+        [Description("Local only: logicalCopy (default) or snapshot.")] string mode = "logicalCopy",
+        [Description("Server only: full (default), incremental or differential.")] string kind = "full",
+        [Description("Server only: the backup a delta is measured against. An incremental defaults to the newest backup; a differential requires a full backup.")] string? baseId = null)
+    {
+        if (!TryParseEnum(mode, DatabaseBackupMode.LogicalCopy, out DatabaseBackupMode backupMode))
+        {
+            return Serialize(new { error = $"'{mode}' is not a backup mode; use logicalCopy or snapshot." });
+        }
+
+        if (!TryParseEnum(kind, DatabaseBackupKind.Full, out DatabaseBackupKind backupKind))
+        {
+            return Serialize(new { error = $"'{kind}' is not a backup kind; use full, incremental or differential." });
+        }
+
+        using IServiceScope scope = _services.CreateScope();
+        IDatabaseBackupService backups = scope.ServiceProvider.GetRequiredService<IDatabaseBackupService>();
+        try
+        {
+            DatabaseBackupOutcome outcome = await backups
+                .CreateAsync(new DatabaseBackupRequest
+                {
+                    TargetPath = targetPath,
+                    TargetPassword = targetPassword,
+                    Mode = backupMode,
+                    Kind = backupKind,
+                    BaseId = baseId
+                })
+                .ConfigureAwait(false);
+            return Serialize(outcome);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or ArgumentException)
+        {
+            return Serialize(new { error = exception.Message });
+        }
+    }
+
+    [McpServerTool(Name = "restore_backup"), Description("Restores a server backup in place. Destructive: it replaces the database's files, so it requires confirmDestructive and is refused while the MCP server is read-only. The server validates the restored database and rolls the restore back when validation fails.")]
+    public async Task<string> RestoreBackupAsync(
+        [Description("The backup id from list_backups.")] string backupId,
+        [Description("Set true to confirm the destructive restore.")] bool confirmDestructive = false)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(backupId);
+        if (_mcp.ReadOnly)
+        {
+            return Serialize(new
+            {
+                error = "The MCP server is read-only (SCDMS:Mcp:ReadOnly=true), so a destructive restore is refused."
+            });
+        }
+
+        using IServiceScope scope = _services.CreateScope();
+        IDatabaseBackupService backups = scope.ServiceProvider.GetRequiredService<IDatabaseBackupService>();
+        try
+        {
+            DatabaseRestoreOutcome outcome = await backups
+                .RestoreAsync(new DatabaseRestoreRequest
+                {
+                    BackupId = backupId,
+                    ConfirmDestructive = confirmDestructive
+                })
+                .ConfigureAwait(false);
+            return Serialize(outcome);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or ArgumentException)
+        {
+            return Serialize(new { error = exception.Message });
+        }
+    }
+
+    private static bool TryParseEnum<TEnum>(string? value, TEnum fallback, out TEnum parsed)
+        where TEnum : struct, Enum
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            parsed = fallback;
+            return true;
+        }
+
+        return Enum.TryParse(value.Trim(), ignoreCase: true, out parsed) && Enum.IsDefined(parsed);
     }
 
     [McpServerTool(Name = "validate_sql"), Description("Parses SQL and reports destructive/read-only classification WITHOUT executing it.")]

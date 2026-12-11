@@ -23,6 +23,7 @@ public sealed class McpSurfaceTests
             [
                 "scdms://connection",
                 "scdms://database/accounts",
+                "scdms://database/backups",
                 "scdms://history",
                 "scdms://queries/saved",
                 "scdms://queries/saved/{id}",
@@ -65,15 +66,19 @@ public sealed class McpSurfaceTests
 
         Assert.Equal(
             [
+                "create_backup",
                 "delete_saved_query",
                 "describe_schema",
                 "execute_readonly_query",
                 "execute_write_query",
                 "export_result",
                 "get_active_database",
+                "list_backups",
                 "list_connections",
                 "list_database_users",
+                "list_procedures",
                 "list_tables",
+                "restore_backup",
                 "run_saved_query",
                 "save_query",
                 "validate_sql"
