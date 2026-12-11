@@ -28,7 +28,6 @@ public static class SqlStatementParser
         var current = new StringBuilder();
         int index = 0;
         int blockDepth = 0;
-        string? previousWord = null;
 
         while (index < sql.Length)
         {
@@ -56,12 +55,23 @@ public static class SqlStatementParser
 
                 string word = sql[start..index];
                 current.Append(word);
-                previousWord = TrackBlock(word, current, previousWord, ref blockDepth);
+                string wordUpper = word.ToUpperInvariant();
+                if (wordUpper == "END" && blockDepth > 0)
+                {
+                    blockDepth--;
+                    // `END IF`, `END LOOP`, … close a construct whose opener already counted, so the
+                    // keyword that follows END is consumed here instead of being counted again.
+                    index = AppendCloserSuffixIfPresent(current, sql, index);
+                }
+                else if (IsBlockOpener(wordUpper)
+                    && (blockDepth > 0 || (wordUpper == "BEGIN" && IsRoutineStatement(current))))
+                {
+                    blockDepth++;
+                }
             }
             else if (character == ';' && blockDepth == 0)
             {
                 FlushStatement(statements, current);
-                previousWord = null;
                 index++;
             }
             else
@@ -76,41 +86,46 @@ public static class SqlStatementParser
     }
 
     /// <summary>
-    /// Tracks the <c>BEGIN … END</c> nesting of a stored procedure so an inner semicolon does not split
-    /// the statement. SharpCoreDB declares a procedure as
-    /// <c>CREATE PROCEDURE name @p TYPE [MODE] BEGIN … END</c> (2.3.11, issue #658) and its body is
-    /// ordinary SQL with its own semicolons. Only a procedure body opens a block: elsewhere every
-    /// top-level semicolon keeps separating statements, exactly as before.
+    /// Consumes the keyword that closes a construct together with <c>END</c> (<c>END IF</c>, <c>END LOOP</c>,
+    /// <c>END WHILE</c>, <c>END REPEAT</c>, <c>END CASE</c>, <c>END FOR</c>), so it is not counted as an
+    /// opener of its own. Only whitespace may sit between the two words.
     /// </summary>
-    private static string TrackBlock(string word, StringBuilder statement, string? previousWord, ref int depth)
+    private static int AppendCloserSuffixIfPresent(StringBuilder builder, string sql, int index)
     {
-        string upper = word.ToUpperInvariant();
-        if (upper == "END")
+        int cursor = index;
+        while (cursor < sql.Length && char.IsWhiteSpace(sql[cursor]))
         {
-            if (depth > 0)
-            {
-                depth--;
-            }
-
-            return upper;
+            cursor++;
         }
 
-        // `END IF`, `END LOOP`, … close a construct whose opener already counted.
-        if (!IsBlockOpener(upper) || string.Equals(previousWord, "END", StringComparison.Ordinal))
+        int wordStart = cursor;
+        while (cursor < sql.Length && IsWordCharacter(sql[cursor]))
         {
-            return upper;
+            cursor++;
         }
 
-        if (depth > 0 || (upper == "BEGIN" && IsRoutineStatement(statement)))
+        if (cursor == wordStart)
         {
-            depth++;
+            return index;
         }
 
-        return upper;
+        string suffix = sql[wordStart..cursor].ToUpperInvariant();
+        if (suffix is not ("IF" or "LOOP" or "WHILE" or "REPEAT" or "CASE" or "FOR"))
+        {
+            return index;
+        }
+
+        builder.Append(sql[index..cursor]);
+        return cursor;
     }
 
+    /// <summary>
+    /// The keywords that open a construct which a later <c>END</c> closes. <c>FOR</c> is deliberately not
+    /// in this list: the engine's <c>FOR … IN … LOOP … END LOOP</c> is closed by the <c>LOOP</c> that
+    /// follows it, so counting both would leave the depth one too high and swallow the rest of the batch.
+    /// </summary>
     private static bool IsBlockOpener(string upperWord) =>
-        upperWord is "BEGIN" or "CASE" or "IF" or "LOOP" or "WHILE" or "REPEAT" or "FOR";
+        upperWord is "BEGIN" or "CASE" or "IF" or "LOOP" or "WHILE" or "REPEAT";
 
     private static bool IsRoutineStatement(StringBuilder statement)
     {

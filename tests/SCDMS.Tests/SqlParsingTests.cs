@@ -101,6 +101,61 @@ public sealed class SqlParsingTests
     }
 
     [Fact]
+    public void ParseBatch_RejectsNullSql()
+    {
+        Assert.Throws<ArgumentNullException>(() => SqlStatementParser.ParseBatch(null!));
+    }
+
+    [Fact]
+    public void ParseBatch_KeepsEveryLoopingConstructOfAProcedureTogether()
+    {
+        // Every construct that a later END closes (BEGIN, CASE, IF, LOOP, WHILE, REPEAT) participates in the
+        // depth count, and END IF / END LOOP / END WHILE / END REPEAT close a construct whose opener already
+        // counted. FOR is not an opener: `FOR … IN … LOOP … END LOOP` is closed by its LOOP.
+        IReadOnlyList<SqlStatement> statements = SqlStatementParser.ParseBatch(
+            "CREATE PROCEDURE mixed @i INTEGER BEGIN "
+            + "CASE @i WHEN 1 THEN UPDATE t SET a = 1; END; "
+            + "IF @i > 0 THEN BEGIN UPDATE t SET b = 2; END; END IF; "
+            + "WHILE @i > 0 DO BEGIN UPDATE t SET c = 3; END; END WHILE; "
+            + "REPEAT BEGIN UPDATE t SET d = 4; END; UNTIL @i = 0 END REPEAT; "
+            + "FOR @j IN 1..3 LOOP BEGIN UPDATE t SET e = 5; END; END LOOP; "
+            + "END; SELECT 1 AS done;");
+
+        Assert.Equal(2, statements.Count);
+        Assert.Contains("END REPEAT", statements[0].ExecutableSql, StringComparison.Ordinal);
+        Assert.EndsWith("END LOOP; END", statements[0].ExecutableSql, StringComparison.Ordinal);
+        Assert.Equal("SELECT 1 AS done", statements[1].ExecutableSql);
+    }
+
+    [Fact]
+    public void ParseBatch_EndsTheBatchOnAnUnterminatedLiteralOrComment()
+    {
+        // The scanner has to stop on the very last character, so these inputs pin its end-of-buffer
+        // boundaries (unterminated quote, line comment, block comment and an escaped quote at the end).
+        Assert.Equal(["SELECT 'abc"], Executable("SELECT 'abc"));
+        Assert.Equal(["SELECT 1"], Executable("SELECT 1 -- trailing"));
+        Assert.Equal(["SELECT 1"], Executable("SELECT 1 /* unterminated"));
+        Assert.Equal(["SELECT 'a''"], Executable("SELECT 'a''"));
+        Assert.Equal(["SELECT \"a\"\"b"], Executable("SELECT \"a\"\"b"));
+    }
+
+    [Fact]
+    public void ParseBatch_StillSplitsAfterAnEndOutsideARoutine()
+    {
+        // A bare END must not push the depth below zero, which would merge every later statement.
+        IReadOnlyList<SqlStatement> statements = SqlStatementParser.ParseBatch(
+            "SELECT 1; END; SELECT 2; SELECT 3;");
+
+        Assert.Equal(4, statements.Count);
+        Assert.Equal("SELECT 1", statements[0].ExecutableSql);
+        Assert.Equal("END", statements[1].ExecutableSql);
+        Assert.Equal("SELECT 3", statements[3].ExecutableSql);
+    }
+
+    private static IReadOnlyList<string> Executable(string sql) =>
+        [.. SqlStatementParser.ParseBatch(sql).Select(statement => statement.ExecutableSql)];
+
+    [Fact]
     public void ParseParameters_ConvertsSupportedJsonTypes()
     {
         IReadOnlyDictionary<string, object?> parameters = SqlParameterParser.Parse(

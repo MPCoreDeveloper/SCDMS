@@ -238,6 +238,41 @@ public sealed class TableDataEditServiceTests
         }
     }
 
+    [Fact]
+    public async Task ApplyAsync_RejectsAnUnsupportedConnectionMode()
+    {
+        // The enum only has Local and Server today; an unknown value must be named by the guard instead of
+        // silently taking the local editing path.
+        TableDataEditService service = CreateService(
+            @"C:\data\unused", // NOSONAR(S1075): the guard runs before any database access
+            safeMode: false,
+            mode: (ViewerConnectionMode)7);
+
+        NotSupportedException exception = await Assert.ThrowsAsync<NotSupportedException>(() =>
+            service.ApplyAsync("people", RequestUpdate(), TestContext.Current.CancellationToken));
+
+        Assert.Contains("not supported", exception.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("7", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ApplyAsync_RejectsAView()
+    {
+        var service = new TableDataEditService(
+            new ViewMetadataService(),
+            new FakeConnectionService(
+                @"C:\data\unused", // NOSONAR(S1075): the guard runs before any database access
+                safeMode: false,
+                hasSession: true,
+                ViewerConnectionMode.Local,
+                readOnly: false));
+
+        InvalidOperationException exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ApplyAsync("people_public", RequestUpdate(), TestContext.Current.CancellationToken));
+
+        Assert.Contains("view is read-only", exception.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static TableChangesetRequest RequestUpdate() => new()
     {
         Changes =
@@ -692,6 +727,34 @@ public sealed class TableDataEditServiceTests
         {
             System.Diagnostics.Debug.WriteLine($"Cleanup denied: {exception.Message}");
         }
+    }
+
+    private sealed class ViewMetadataService : IMetadataService
+    {
+        public Task<IReadOnlyList<string>> GetTableNamesAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<string>>(["people_public"]);
+
+        public Task<IReadOnlyList<DatabaseObjectMetadata>> GetObjectsAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<DatabaseObjectMetadata>>(
+                [new() { Name = "people_public", Kind = DatabaseObjectKinds.View }]);
+
+        public Task<IReadOnlyList<ProcedureMetadata>> GetProceduresAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<ProcedureMetadata>>([]);
+
+        public Task<ProcedureMetadata?> GetProcedureAsync(
+            string procedureName,
+            CancellationToken cancellationToken = default) => Task.FromResult<ProcedureMetadata?>(null);
+
+        public Task<TableMetadata?> GetTableMetadataAsync(
+            string tableName,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<TableMetadata?>(new TableMetadata
+            {
+                Name = tableName,
+                Kind = DatabaseObjectKinds.View,
+                Definition = "SELECT id FROM people",
+                Columns = [new TableColumnMetadata { Name = "id", DataType = "INTEGER", IsNullable = false }]
+            });
     }
 
     private sealed class FakeMetadataService(bool includeIdentity) : IMetadataService

@@ -63,6 +63,69 @@ public sealed class WorkspaceTests
     }
 
     [Fact]
+    public void WorkspaceVisibility_MatchesSavedQuerySlotWithMissingTargets()
+    {
+        // Both sides empty is the same slot: an item without a target key belongs to a caller without an
+        // active target (the `?? string.Empty` fallbacks must agree on that).
+        SavedQueryItem item = new()
+        {
+            Id = Guid.NewGuid(),
+            Name = "People",
+            Sql = "SELECT 1;",
+            ConnectionMode = ViewerConnectionMode.Local,
+            TargetKey = null
+        };
+
+        Assert.True(WorkspaceVisibility.IsSameSavedQuerySlot(item, "people", ViewerConnectionMode.Local, null));
+        Assert.False(WorkspaceVisibility.IsSameSavedQuerySlot(item, "people", ViewerConnectionMode.Local, "local:a"));
+    }
+
+    [Fact]
+    public void FindVisibleSavedQuery_ReturnsNullForAnUnknownId()
+    {
+        QueryWorkspaceState workspace = new()
+        {
+            SavedQueries =
+            [
+                new SavedQueryItem
+                {
+                    Id = Guid.NewGuid(),
+                    Name = "saved",
+                    Sql = "SELECT 1;",
+                    TargetKey = "local:a"
+                }
+            ]
+        };
+
+        Assert.Null(WorkspaceVisibility.FindVisibleSavedQuery(workspace, Guid.NewGuid(), "local:a"));
+    }
+
+    [Fact]
+    public void FindVisibleSavedQuery_RequiresBothTheIdAndTheTarget()
+    {
+        Guid wantedId = Guid.NewGuid();
+        Guid otherTargetId = Guid.NewGuid();
+        QueryWorkspaceState workspace = new()
+        {
+            SavedQueries =
+            [
+                // First entry: visible for the active target, but not the id that was asked for.
+                new SavedQueryItem { Id = otherTargetId, Name = "other", Sql = "SELECT 2;", TargetKey = "local:a" },
+                new SavedQueryItem { Id = wantedId, Name = "wanted", Sql = "SELECT 1;", TargetKey = "local:a" },
+                new SavedQueryItem { Id = Guid.NewGuid(), Name = "hidden", Sql = "SELECT 3;", TargetKey = "local:b" }
+            ]
+        };
+
+        SavedQueryItem found = Assert.IsType<SavedQueryItem>(
+            WorkspaceVisibility.FindVisibleSavedQuery(workspace, wantedId, "local:a"));
+        Assert.Equal(wantedId, found.Id);
+        Assert.Equal("wanted", found.Name);
+
+        // The same id on another target stays invisible: the id alone is not enough.
+        Assert.Null(WorkspaceVisibility.FindVisibleSavedQuery(workspace, workspace.SavedQueries[2].Id, "local:a"));
+    }
+
+    [Fact]
     public async Task HistoryRecorder_PersistsFullSqlWithoutBoundParameterValues()
     {
         InMemoryWorkspaceStore store = new();
