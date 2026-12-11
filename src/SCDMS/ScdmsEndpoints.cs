@@ -21,6 +21,7 @@ internal static class ScdmsEndpoints
         MapDataChanges(app);
         MapDatabaseAccounts(app);
         MapDatabaseStorageConversion(app);
+        MapDatabaseBackups(app);
         MapAntiforgery(app);
         MapExecutionStart(app);
         MapExecutionRead(app);
@@ -186,6 +187,94 @@ internal static class ScdmsEndpoints
         });
     }
 
+    private static void MapDatabaseBackups(WebApplication app)
+    {
+        // Backups: SharpCoreDB 2.3.11 published both halves SCDMS was waiting for — the embedded
+        // DatabaseFactory.CreateBackup (issue #660) and a typed client wrapper over the server's backup
+        // RPCs (issue #659). A local backup is a new database in the SCDMS backups folder; a server
+        // backup lives on the server and can be restored in place, which replaces the database's files.
+        app.MapGet("/api/database/backups", async (
+            HttpContext context,
+            IDatabaseBackupService backupService,
+            CancellationToken cancellationToken) =>
+        {
+            try
+            {
+                DatabaseBackupList backups = await backupService.ListAsync(cancellationToken).ConfigureAwait(false);
+                context.Response.Headers.CacheControl = NoStore;
+                return Results.Json(backups);
+            }
+            catch (InvalidOperationException exception)
+            {
+                return Results.Conflict(new { error = exception.Message });
+            }
+        });
+
+        app.MapPost("/api/database/backups", async (
+            DatabaseBackupRequest request,
+            IViewerTransactionService transactionService,
+            IDatabaseBackupService backupService,
+            CancellationToken cancellationToken) =>
+        {
+            // A backup copies what the engine sees; an open transaction belongs to another handle, so the
+            // copy would silently miss it. Refuse instead of producing an ambiguous backup.
+            if (transactionService.GetActiveTransaction() is not null)
+            {
+                return Results.Conflict(new { error = "Commit or roll back the transaction before taking a backup." });
+            }
+
+            try
+            {
+                DatabaseBackupOutcome outcome = await backupService
+                    .CreateAsync(request, cancellationToken)
+                    .ConfigureAwait(false);
+                return outcome.Success
+                    ? Results.Json(outcome)
+                    : Results.Conflict(new { error = outcome.Error ?? "The backup could not be created." });
+            }
+            catch (InvalidOperationException exception)
+            {
+                return Results.Conflict(new { error = exception.Message });
+            }
+            catch (ArgumentException exception)
+            {
+                return Results.BadRequest(new { error = exception.Message });
+            }
+        });
+
+        app.MapPost("/api/database/backups/{id}/restore", async (
+            string id,
+            DatabaseRestoreRequest request,
+            IViewerTransactionService transactionService,
+            IDatabaseBackupService backupService,
+            CancellationToken cancellationToken) =>
+        {
+            // A restore replaces the database's files, which would silently discard an open transaction.
+            if (transactionService.GetActiveTransaction() is not null)
+            {
+                return Results.Conflict(new { error = "Commit or roll back the transaction before restoring a backup." });
+            }
+
+            try
+            {
+                DatabaseRestoreOutcome outcome = await backupService
+                    .RestoreAsync(request with { BackupId = id }, cancellationToken)
+                    .ConfigureAwait(false);
+                return outcome.Success
+                    ? Results.Json(outcome)
+                    : Results.Conflict(new { error = outcome.Error ?? "The backup could not be restored.", restore = outcome });
+            }
+            catch (InvalidOperationException exception)
+            {
+                return Results.Conflict(new { error = exception.Message });
+            }
+            catch (ArgumentException exception)
+            {
+                return Results.BadRequest(new { error = exception.Message });
+            }
+        });
+    }
+
     private static void MapHealthAndCatalog(WebApplication app)
     {
 
@@ -229,6 +318,21 @@ internal static class ScdmsEndpoints
         {
             CatalogTableDetails? details = await catalogService
                 .InspectAsync(name, cancellationToken)
+                .ConfigureAwait(false);
+            context.Response.Headers.CacheControl = NoStore;
+            return details is null ? Results.NotFound() : Results.Json(details);
+        });
+
+        // Stored procedures are a separate route because they have no columns, keys or row locator:
+        // SharpCoreDB 2.3.11 reports them through the engine's own registry (issue #658).
+        app.MapGet("/api/catalog/procedure", async (
+            string name,
+            HttpContext context,
+            ICatalogService catalogService,
+            CancellationToken cancellationToken) =>
+        {
+            CatalogProcedureDetails? details = await catalogService
+                .InspectProcedureAsync(name, cancellationToken)
                 .ConfigureAwait(false);
             context.Response.Headers.CacheControl = NoStore;
             return details is null ? Results.NotFound() : Results.Json(details);
@@ -330,7 +434,10 @@ internal static class ScdmsEndpoints
                     || context.Request.Path.StartsWithSegments(TransactionsPath)
                     || context.Request.Path.StartsWithSegments("/api/workspace")
                     || context.Request.Path.StartsWithSegments("/api/connections")
-                    || context.Request.Path.StartsWithSegments("/api/data"))
+                    || context.Request.Path.StartsWithSegments("/api/data")
+                    // Engine operations that write files or credentials: a backup, a storage conversion,
+                    // a user removal and both password rotations are all POST/DELETE here.
+                    || context.Request.Path.StartsWithSegments("/api/database"))
                 && (HttpMethods.IsPost(context.Request.Method) || HttpMethods.IsDelete(context.Request.Method));
             if (requiresAntiforgery)
             {

@@ -43,4 +43,10 @@ public static class ScdmsPaths
 
     /// <summary>Folder holding the locally generated localhost TLS certificate.</summary>
     public static string CertificatesDirectory => Path.Combine(RootDirectory, "certs");
+
+    /// <summary>
+    /// Root for the databases SCDMS produces as backups: one folder per source database, created on
+    /// demand. A local backup is a complete database, so nothing here is ever rewritten in place.
+    /// </summary>
+    public static string BackupsDirectory => Path.Combine(RootDirectory, "Backups");
 }

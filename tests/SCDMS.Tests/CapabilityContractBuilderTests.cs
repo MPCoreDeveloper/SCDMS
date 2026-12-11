@@ -107,7 +107,6 @@ public sealed class CapabilityContractBuilderTests
             "vector.search",
             "graph.traversal",
             "admin.vacuum",
-            "admin.backup",
             "data.edit"
         })
         {
@@ -115,6 +114,14 @@ public sealed class CapabilityContractBuilderTests
                 string.IsNullOrWhiteSpace(GetFeature(contract, featureId).Reason),
                 $"{featureId} must explain why it is unavailable.");
         }
+
+        // SharpCoreDB 2.3.11 added DatabaseFactory.CreateBackup (issue #660), so a writable local
+        // connection can produce a backup database instead of reporting the feature as unavailable.
+        FeatureCapability backup = GetFeature(contract, "admin.backup");
+        Assert.True(backup.IsOffered);
+        Assert.Equal(CapabilityState.Available, backup.Engine);
+        Assert.Equal(CapabilityState.Available, backup.Studio);
+        Assert.Contains("CreateBackup", backup.Reason ?? string.Empty, StringComparison.Ordinal);
 
         FeatureCapability localMetrics = GetFeature(contract, "server.metrics");
         Assert.Equal(CapabilityState.Unavailable, localMetrics.Engine);
@@ -157,6 +164,14 @@ public sealed class CapabilityContractBuilderTests
         Assert.False(editData.IsOffered);
         Assert.Equal(CapabilityState.Unavailable, editData.Studio);
         Assert.Contains("read-only", editData.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        // The engine can still copy the database, but SCDMS does not write a backup for a read-only
+        // session, and the contract has to say so instead of silently offering it.
+        FeatureCapability backup = GetFeature(contract, "admin.backup");
+        Assert.False(backup.IsOffered);
+        Assert.Equal(CapabilityState.Available, backup.Engine);
+        Assert.Equal(CapabilityState.Unavailable, backup.Studio);
+        Assert.Contains("read-only", backup.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -204,6 +219,12 @@ public sealed class CapabilityContractBuilderTests
         FeatureCapability metrics = GetFeature(contract, "server.metrics");
         Assert.Equal(CapabilityState.Unknown, metrics.Engine);
         Assert.Contains("GetMetrics", metrics.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        // SharpCoreDB 2.3.11 wraps the server's backup RPCs (issue #659), so a server connection can
+        // back up and restore; the administrator-only rule belongs in the reason, not in a throttle.
+        FeatureCapability backup = GetFeature(contract, "admin.backup");
+        Assert.True(backup.IsOffered);
+        Assert.Contains("administrator", backup.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("super-secret-password", json, StringComparison.Ordinal);
         Assert.DoesNotContain("operator", json, StringComparison.Ordinal);
         Assert.Contains("\"Available\"", json, StringComparison.Ordinal);

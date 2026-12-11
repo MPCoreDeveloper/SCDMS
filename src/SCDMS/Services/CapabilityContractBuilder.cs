@@ -12,9 +12,9 @@ public sealed class CapabilityContractBuilder
         "SharpCoreDB single-file mode does not support all advanced SQL features available in directory mode.";
 
     private const string ServerMetadataReason =
-        "Columns, types, defaults, primary/unique keys, foreign keys, CHECK constraints, indexes, views and " +
-        "row locators come from the server's GetSchema, including the engine's round-trip CREATE TABLE script " +
-        "(SharpCoreDB 2.3.7+).";
+        "Columns, types, defaults, primary/unique keys, foreign keys, CHECK constraints, indexes, views, " +
+        "stored procedures and row locators come from the server's GetSchema, including the engine's " +
+        "round-trip CREATE TABLE script (SharpCoreDB 2.3.11).";
 
     private const string ServerEditReason =
         "Double-click a cell to stage an update, or use × to stage a row delete; Save applies the set in one " +
@@ -97,7 +97,11 @@ public sealed class CapabilityContractBuilder
         Feature("vector.search", CapabilityState.Unknown, CapabilityState.Unavailable, "VectorSearch is an optional package and not yet wired into this SCDMS build."),
         Feature("graph.traversal", CapabilityState.Unknown, CapabilityState.Unavailable, "Graph is an optional package and not yet wired into this SCDMS build."),
         Feature("admin.vacuum", CapabilityState.Unknown, CapabilityState.Unavailable, "No safe SCDMS maintenance workflow is exposed yet."),
-        Feature("admin.backup", CapabilityState.Unknown, CapabilityState.Unavailable, "No safe SCDMS backup/restore workflow is exposed yet."),
+        Feature(
+            "admin.backup",
+            CapabilityState.Available,
+            BackupStudioState(session, isServer),
+            BackupReason(isServer, session.LocalReadOnly)),
         Feature(
             "admin.users",
             AccountAdminEngineState(isServer),
@@ -162,6 +166,31 @@ public sealed class CapabilityContractBuilder
     private static CapabilityState TransactionStudioState(ViewerSessionState session, bool isServer) =>
         !isServer && session.LocalReadOnly ? CapabilityState.Limited : CapabilityState.Available;
 
+    /// <summary>
+    /// Both routes exist since SharpCoreDB 2.3.11: the embedded <c>DatabaseFactory.CreateBackup</c>
+    /// (issue #660) and the typed client wrapper over the server's backup RPCs (issue #659). SCDMS only
+    /// withholds the action where it cannot honour it — a read-only local connection.
+    /// </summary>
+    private static CapabilityState BackupStudioState(ViewerSessionState session, bool isServer) =>
+        !isServer && session.LocalReadOnly ? CapabilityState.Unavailable : CapabilityState.Available;
+
+    private static string BackupReason(bool isServer, bool localReadOnly)
+    {
+        if (isServer)
+        {
+            return "SharpCoreDB 2.3.11 wraps the server's StartBackup/ListBackups/RestoreBackup RPCs "
+                + "(issue #659), so SCDMS lists and creates backups and can restore one. The RPCs are "
+                + "administrator-only, and a restore replaces the database's files — the server validates "
+                + "the result and rolls it back when validation fails — so SCDMS requires explicit confirmation.";
+        }
+
+        return localReadOnly
+            ? "This local connection is read-only, so SCDMS does not write a backup next to it."
+            : "SharpCoreDB 2.3.11 adds DatabaseFactory.CreateBackup (issue #660): a logical copy replays "
+                + "schema and rows into a new database, a snapshot copies a matching single-file database "
+                + "verbatim. Backups land in the SCDMS Backups folder, and using one means connecting to it.";
+    }
+
     private static string? TransactionStudioReason(bool isServer, bool localReadOnly)
     {
         if (isServer)
@@ -185,8 +214,9 @@ public sealed class CapabilityContractBuilder
     private static string MetadataReason(bool isServer) =>
         isServer
             ? ServerMetadataReason
-            : "Columns, primary/unique keys, foreign keys, CHECK constraints and row locators come from the embedded " +
-              "provider, together with the engine's round-trip CREATE TABLE script (SharpCoreDB 2.3.7+).";
+            : "Columns, primary/unique keys, foreign keys, CHECK constraints, indexes, views and stored procedures " +
+              "come from the embedded provider, together with the engine's round-trip CREATE TABLE script " +
+              "(SharpCoreDB 2.3.11).";
 
     private static CapabilityState EditStudioState(ViewerSessionState session, bool isServer) =>
         !isServer && session.LocalReadOnly ? CapabilityState.Unavailable : CapabilityState.Available;
