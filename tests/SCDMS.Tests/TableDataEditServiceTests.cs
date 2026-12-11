@@ -707,6 +707,13 @@ public sealed class TableDataEditServiceTests
                 new() { Name = "typed" }
             ]);
 
+        public Task<IReadOnlyList<ProcedureMetadata>> GetProceduresAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<ProcedureMetadata>>([]);
+
+        public Task<ProcedureMetadata?> GetProcedureAsync(
+            string procedureName,
+            CancellationToken cancellationToken = default) => Task.FromResult<ProcedureMetadata?>(null);
+
         public Task<TableMetadata?> GetTableMetadataAsync(
             string tableName,
             CancellationToken cancellationToken = default) =>

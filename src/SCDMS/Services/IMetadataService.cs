@@ -16,11 +16,29 @@ public interface IMetadataService
     Task<IReadOnlyList<string>> GetTableNamesAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Gets every catalog object (tables and views) for the object explorer and Open Anything.
+    /// Gets every catalog object (tables, views and stored procedures) for the object explorer and
+    /// Open Anything.
     /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>Objects ordered by name, each tagged table or view.</returns>
+    /// <returns>Objects ordered by name, each tagged table, view or procedure.</returns>
     Task<IReadOnlyList<DatabaseObjectMetadata>> GetObjectsAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Gets the stored procedures of the active database. SharpCoreDB 2.3.11 publishes them on both
+    /// routes (issue #658): the embedded provider's <c>GetProcedures</c> and the gRPC
+    /// <c>GetSchema</c> procedures field.
+    /// </summary>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Procedures ordered by name; empty when the database declares none.</returns>
+    Task<IReadOnlyList<ProcedureMetadata>> GetProceduresAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Gets one stored procedure by name.
+    /// </summary>
+    /// <param name="procedureName">Procedure name.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The procedure, or <see langword="null"/> when it does not exist.</returns>
+    Task<ProcedureMetadata?> GetProcedureAsync(string procedureName, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Gets metadata for a selected table or view.

@@ -186,6 +186,62 @@ public sealed class MetadataServiceTests
         }
     }
 
+    [Fact]
+    public async Task LocalMetadata_ReportsStoredProceduresWithParametersAndScript()
+    {
+        string databasePath = CreateDatabasePath();
+        try
+        {
+            ServiceCollection services = new();
+            services.AddSharpCoreDB();
+            await using ServiceProvider provider = services.BuildServiceProvider();
+            DatabaseFactory factory = provider.GetRequiredService<DatabaseFactory>();
+
+            await using (var database = await Task.Run(() => factory.CreateWithOptions(
+                databasePath, Password, DatabaseOptions.CreateDirectoryDefault())))
+            {
+                await database.ExecuteSQLAsync(
+                    "CREATE TABLE seeds (id INTEGER PRIMARY KEY, name TEXT);",
+                    TestContext.Current.CancellationToken);
+                await database.ExecuteSQLAsync(
+                    "CREATE PROCEDURE seed_gadgets @id INTEGER, @created INTEGER OUT "
+                    + "BEGIN INSERT INTO seeds (id, name) VALUES (@id, 'seeded'); END;",
+                    TestContext.Current.CancellationToken);
+            }
+
+            // A second handle: SharpCoreDB 2.3.9 persists the registry, so the procedure is not a
+            // property of the creating session (issue #658 exposes it to metadata consumers).
+            MetadataService metadata = new(new FakeConnectionService(CreateSession(databasePath)), factory);
+
+            IReadOnlyList<ProcedureMetadata> procedures =
+                await metadata.GetProceduresAsync(TestContext.Current.CancellationToken);
+            ProcedureMetadata procedure = Assert.Single(procedures);
+
+            Assert.Equal("seed_gadgets", procedure.Name);
+            Assert.Equal(2, procedure.Parameters.Count);
+            Assert.Equal("@id", procedure.Parameters[0].Name);
+            Assert.Equal("INTEGER", procedure.Parameters[0].TypeName);
+            Assert.Equal("IN", procedure.Parameters[0].Mode);
+            Assert.Equal("@created", procedure.Parameters[1].Name);
+            Assert.Equal("OUT", procedure.Parameters[1].Mode);
+            Assert.Contains("INSERT INTO seeds", procedure.Body, StringComparison.OrdinalIgnoreCase);
+            Assert.StartsWith("CREATE PROCEDURE seed_gadgets ", procedure.Ddl, StringComparison.Ordinal);
+            Assert.False(procedure.DdlIsApproximate);
+
+            IReadOnlyList<DatabaseObjectMetadata> objects =
+                await metadata.GetObjectsAsync(TestContext.Current.CancellationToken);
+            DatabaseObjectMetadata catalogEntry = Assert.Single(objects, item => item.Name == "seed_gadgets");
+            Assert.Equal(DatabaseObjectKinds.Procedure, catalogEntry.Kind);
+
+            Assert.NotNull(await metadata.GetProcedureAsync("SEED_GADGETS", TestContext.Current.CancellationToken));
+            Assert.Null(await metadata.GetProcedureAsync("missing", TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            TryDeleteDirectory(databasePath);
+        }
+    }
+
     private static string CreateDatabasePath()
     {
         string path = Path.Combine(Path.GetTempPath(), "scdms-metadata", Guid.NewGuid().ToString("N"));

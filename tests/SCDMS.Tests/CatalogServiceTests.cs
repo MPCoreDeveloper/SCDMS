@@ -7,6 +7,8 @@ public sealed class CatalogServiceTests
 {
     private const string PeopleViewName = "people_public";
 
+    private const string ProcedureName = "seed_gadgets"; // NOSONAR(S1192): test-only fixture
+
     [Fact]
     public async Task SearchAsync_FiltersObjectsAndTagsViews()
     {
@@ -15,7 +17,7 @@ public sealed class CatalogServiceTests
         IReadOnlyList<CatalogObjectInfo> all = await service.SearchAsync(null, TestContext.Current.CancellationToken);
         IReadOnlyList<CatalogObjectInfo> filtered = await service.SearchAsync("peo", TestContext.Current.CancellationToken);
 
-        Assert.Equal(3, all.Count);
+        Assert.Equal(4, all.Count);
         Assert.Equal(2, filtered.Count);
 
         CatalogObjectInfo table = Assert.Single(filtered, item => item.Kind == "table");
@@ -27,6 +29,42 @@ public sealed class CatalogServiceTests
         Assert.Equal("View", view.Detail);
 
         Assert.Empty(await service.SearchAsync("missing", TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task SearchAsync_TagsStoredProcedures()
+    {
+        CatalogService service = new(new FakeMetadataService());
+
+        CatalogObjectInfo procedure = Assert.Single(
+            await service.SearchAsync("seed", TestContext.Current.CancellationToken));
+
+        // SharpCoreDB 2.3.11 reports procedures beside tables and views (issue #658), so Open Anything
+        // has to name the kind instead of calling everything a table.
+        Assert.Equal("procedure", procedure.Kind);
+        Assert.Equal(ProcedureName, procedure.Name);
+        Assert.Equal("Stored procedure", procedure.Detail);
+    }
+
+    [Fact]
+    public async Task InspectProcedureAsync_MapsParametersBodyAndScript()
+    {
+        CatalogService service = new(new FakeMetadataService());
+
+        CatalogProcedureDetails details = Assert.IsType<CatalogProcedureDetails>(
+            await service.InspectProcedureAsync(ProcedureName, TestContext.Current.CancellationToken));
+
+        Assert.Equal(DatabaseObjectKinds.Procedure, details.Kind);
+        Assert.Equal(2, details.Parameters.Count);
+        Assert.Equal("@id", details.Parameters[0].Name);
+        Assert.Equal("INTEGER", details.Parameters[0].TypeName);
+        Assert.Equal("IN", details.Parameters[0].Mode);
+        Assert.Equal("OUT", details.Parameters[1].Mode);
+        Assert.Contains("INSERT INTO", details.Body, StringComparison.OrdinalIgnoreCase);
+        Assert.StartsWith("CREATE PROCEDURE seed_gadgets ", details.Ddl, StringComparison.Ordinal);
+        Assert.False(details.DdlIsApproximate);
+
+        Assert.Null(await service.InspectProcedureAsync("missing", TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -108,8 +146,34 @@ public sealed class CatalogServiceTests
             [
                 new() { Name = "orders", Kind = DatabaseObjectKinds.Table },
                 new() { Name = "people", Kind = DatabaseObjectKinds.Table },
-                new() { Name = PeopleViewName, Kind = DatabaseObjectKinds.View }
+                new() { Name = PeopleViewName, Kind = DatabaseObjectKinds.View },
+                new() { Name = ProcedureName, Kind = DatabaseObjectKinds.Procedure }
             ]);
+
+        public Task<IReadOnlyList<ProcedureMetadata>> GetProceduresAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<ProcedureMetadata>>([CreateProcedure()]);
+
+        public Task<ProcedureMetadata?> GetProcedureAsync(
+            string procedureName,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<ProcedureMetadata?>(
+                string.Equals(procedureName, ProcedureName, StringComparison.OrdinalIgnoreCase)
+                    ? CreateProcedure()
+                    : null);
+
+        private static ProcedureMetadata CreateProcedure() => new()
+        {
+            Name = ProcedureName,
+            Parameters =
+            [
+                new ProcedureParameterMetadata { Name = "@id", TypeName = "INTEGER", Mode = "IN" },
+                new ProcedureParameterMetadata { Name = "@created", TypeName = "INTEGER", Mode = "OUT" }
+            ],
+            Body = "INSERT INTO gadgets (id, name) VALUES (@id, 'seeded');",
+            Ddl = "CREATE PROCEDURE seed_gadgets @id INTEGER, @created INTEGER OUT\nBEGIN\n"
+                + "INSERT INTO gadgets (id, name) VALUES (@id, 'seeded');\nEND;",
+            DdlIsApproximate = false
+        };
 
         public Task<TableMetadata?> GetTableMetadataAsync(
             string tableName,

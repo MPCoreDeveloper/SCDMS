@@ -4,6 +4,7 @@ using SharpCoreDB;
 using SharpCoreDB.Client;
 using SharpCoreDB.DataStructures;
 using SharpCoreDB.Interfaces;
+using SharpCoreDB.Services;
 using Scdms.Models;
 using Proto = SharpCoreDB.Server.Protocol;
 
@@ -58,6 +59,29 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
         };
     }
 
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<ProcedureMetadata>> GetProceduresAsync(CancellationToken cancellationToken = default)
+    {
+        var session = _connectionService.GetCurrentSession()
+            ?? throw new InvalidOperationException("No active database connection is available.");
+
+        return session.ConnectionMode switch
+        {
+            ViewerConnectionMode.Server => await GetServerProceduresAsync(session, cancellationToken).ConfigureAwait(false),
+            _ => await GetLocalProceduresAsync(session, cancellationToken).ConfigureAwait(false)
+        };
+    }
+
+    /// <inheritdoc />
+    public async Task<ProcedureMetadata?> GetProcedureAsync(string procedureName, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(procedureName);
+
+        IReadOnlyList<ProcedureMetadata> procedures = await GetProceduresAsync(cancellationToken).ConfigureAwait(false);
+        return procedures.FirstOrDefault(procedure =>
+            string.Equals(procedure.Name, procedureName, StringComparison.OrdinalIgnoreCase));
+    }
+
     private async Task<IReadOnlyList<string>> GetLocalTableNamesAsync(ViewerSessionState session, CancellationToken cancellationToken)
     {
         await using var database = await OpenLocalDatabaseAsync(session, cancellationToken).ConfigureAwait(false);
@@ -82,15 +106,122 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
             throw new InvalidOperationException("The active database does not expose schema metadata.");
         }
 
-        return [.. metadataProvider.GetTables()
+        IEnumerable<DatabaseObjectMetadata> tableAndViewObjects = metadataProvider.GetTables()
             .Select(static table => new DatabaseObjectMetadata
             {
                 Name = table.Name,
                 Kind = IsViewType(table.Type) ? DatabaseObjectKinds.View : DatabaseObjectKinds.Table
-            })
+            });
+
+        // Stored procedures are not tables: they come from the engine's own registry (2.3.11, #658),
+        // which both storage layouts persist, so they are read from the same handle.
+        IEnumerable<DatabaseObjectMetadata> procedureObjects = metadataProvider.GetProcedures()
+            .Select(static procedure => new DatabaseObjectMetadata
+            {
+                Name = procedure.Name,
+                Kind = DatabaseObjectKinds.Procedure
+            });
+
+        return [.. tableAndViewObjects
+            .Concat(procedureObjects)
             .Distinct()
-            .OrderBy(static item => item.Name, StringComparer.OrdinalIgnoreCase)];
+            .OrderBy(static item => item.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(static item => item.Kind, StringComparer.Ordinal)];
     }
+
+    /// <summary>
+    /// Reads the stored procedures from the embedded engine's own registry (SharpCoreDB 2.3.11, issue
+    /// #658). Both storage layouts persist the definition, so a reopened database reports the same
+    /// procedures instead of only the session that declared them.
+    /// </summary>
+    private async Task<IReadOnlyList<ProcedureMetadata>> GetLocalProceduresAsync(
+        ViewerSessionState session,
+        CancellationToken cancellationToken)
+    {
+        await using var database = await OpenLocalDatabaseAsync(session, cancellationToken).ConfigureAwait(false);
+        if (database is not IMetadataProvider metadataProvider)
+        {
+            throw new InvalidOperationException("The active database does not expose schema metadata.");
+        }
+
+        return [.. metadataProvider.GetProcedures()
+            .Where(static procedure => !string.IsNullOrWhiteSpace(procedure.Name))
+            .OrderBy(static procedure => procedure.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(static procedure => BuildProcedure(
+                procedure.Name,
+                [.. procedure.Parameters.Select(static parameter => new ProcedureParameterMetadata
+                {
+                    Name = parameter.Name,
+                    TypeName = parameter.TypeName,
+                    Mode = FormatParameterMode(parameter.Mode)
+                })],
+                procedure.Body))];
+    }
+
+    /// <summary>
+    /// Builds the credential-free procedure shape plus the <c>CREATE PROCEDURE</c> script rebuilt from
+    /// the engine's own definition (name, declared parameters, body).
+    /// </summary>
+    private static ProcedureMetadata BuildProcedure(
+        string name,
+        IReadOnlyList<ProcedureParameterMetadata> parameters,
+        string? body)
+    {
+        string text = (body ?? string.Empty).Trim();
+        return new ProcedureMetadata
+        {
+            Name = name,
+            Parameters = parameters,
+            Body = text,
+            Ddl = BuildProcedureDdl(name, parameters, text),
+            DdlIsApproximate = false
+        };
+    }
+
+    /// <summary>
+    /// The engine declares parameters inline — <c>CREATE PROCEDURE name @p1 TYPE [MODE], … BEGIN … END</c>
+    /// — so the script keeps that shape instead of inventing a parenthesised form.
+    /// </summary>
+    private static string BuildProcedureDdl(
+        string name,
+        IReadOnlyList<ProcedureParameterMetadata> parameters,
+        string body)
+    {
+        var builder = new StringBuilder("CREATE PROCEDURE ").Append(name);
+        if (parameters.Count > 0)
+        {
+            builder.Append(' ').AppendJoin(", ", parameters.Select(DescribeParameter));
+        }
+
+        builder.AppendLine();
+        builder.AppendLine("BEGIN");
+        if (body.Length > 0)
+        {
+            builder.AppendLine(body);
+        }
+
+        builder.Append("END;");
+        return builder.ToString();
+    }
+
+    private static string DescribeParameter(ProcedureParameterMetadata parameter)
+    {
+        string declaration = string.Concat(parameter.Name, " ", parameter.TypeName);
+        return string.Equals(parameter.Mode, "IN", StringComparison.OrdinalIgnoreCase)
+            ? declaration
+            : string.Concat(declaration, " ", parameter.Mode);
+    }
+
+    private static string FormatParameterMode(ParameterMode mode) => mode switch
+    {
+        ParameterMode.Out => "OUT",
+        ParameterMode.InOut => "INOUT",
+        _ => "IN"
+    };
+
+    /// <summary>The gRPC route reports the mode as <c>IN</c>/<c>OUT</c>/<c>INOUT</c> text.</summary>
+    private static string NormalizeParameterMode(string? mode) =>
+        string.IsNullOrWhiteSpace(mode) ? "IN" : mode.Trim().ToUpperInvariant();
 
     private async Task<TableMetadata?> GetLocalTableMetadataAsync(ViewerSessionState session, string tableName, CancellationToken cancellationToken)
     {
@@ -228,18 +359,73 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
         Proto.SchemaResponse schema = await connection
-            .GetSchemaAsync(tableName: null, includeIndexes: false, includeConstraints: false, cancellationToken)
+            .GetSchemaAsync(
+                tableName: null,
+                includeIndexes: false,
+                includeConstraints: false,
+                cancellationToken,
+                // Procedures are opt-in on the request (2.3.11, issue #658) because the list is a
+                // separate registry on the server.
+                includeCreateTableScript: false,
+                includeProcedures: true)
             .ConfigureAwait(false);
 
-        return [.. schema.Tables
+        IEnumerable<DatabaseObjectMetadata> tableAndViewObjects = schema.Tables
             .Where(static table => !string.IsNullOrWhiteSpace(table.Name))
             .Select(static table => new DatabaseObjectMetadata
             {
                 Name = table.Name,
                 Kind = IsViewType(table.Type) ? DatabaseObjectKinds.View : DatabaseObjectKinds.Table
-            })
+            });
+
+        IEnumerable<DatabaseObjectMetadata> procedureObjects = schema.Procedures
+            .Where(static procedure => !string.IsNullOrWhiteSpace(procedure.Name))
+            .Select(static procedure => new DatabaseObjectMetadata
+            {
+                Name = procedure.Name,
+                Kind = DatabaseObjectKinds.Procedure
+            });
+
+        return [.. tableAndViewObjects
+            .Concat(procedureObjects)
             .Distinct()
-            .OrderBy(static item => item.Name, StringComparer.OrdinalIgnoreCase)];
+            .OrderBy(static item => item.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(static item => item.Kind, StringComparer.Ordinal)];
+    }
+
+    /// <summary>
+    /// Reads the stored procedures over gRPC. <c>GetSchema</c> fills its procedures list only when the
+    /// request asks for it (SharpCoreDB 2.3.11, issue #658), so the metadata route opts in explicitly.
+    /// </summary>
+    private async Task<IReadOnlyList<ProcedureMetadata>> GetServerProceduresAsync(
+        ViewerSessionState session,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = CreateServerConnection(session);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+
+        Proto.SchemaResponse schema = await connection
+            .GetSchemaAsync(
+                tableName: null,
+                includeIndexes: false,
+                includeConstraints: false,
+                cancellationToken,
+                includeCreateTableScript: false,
+                includeProcedures: true)
+            .ConfigureAwait(false);
+
+        return [.. schema.Procedures
+            .Where(static procedure => !string.IsNullOrWhiteSpace(procedure.Name))
+            .OrderBy(static procedure => procedure.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(static procedure => BuildProcedure(
+                procedure.Name,
+                [.. procedure.Parameters.Select(static parameter => new ProcedureParameterMetadata
+                {
+                    Name = parameter.Name,
+                    TypeName = parameter.TypeName,
+                    Mode = NormalizeParameterMode(parameter.Mode)
+                })],
+                procedure.Body))];
     }
 
     private SharpCoreDB.Client.SharpCoreDBConnection CreateServerConnection(ViewerSessionState session) =>

@@ -26,11 +26,22 @@ public sealed class CatalogService(IMetadataService metadataService) : ICatalogS
             .Take(MaxSearchResults)
             .Select(item => new CatalogObjectInfo
             {
-                Kind = item.IsView ? "view" : "table",
+                Kind = ToCatalogKind(item),
                 Name = item.Name,
-                Detail = item.IsView ? "View" : "Table"
+                Detail = ToCatalogDetail(item)
             })];
     }
+
+    /// <summary>Open Anything's kind spelling; the metadata route reports the engine's own casing.</summary>
+    private static string ToCatalogKind(DatabaseObjectMetadata item) =>
+        string.Equals(item.Kind, DatabaseObjectKinds.Procedure, StringComparison.OrdinalIgnoreCase)
+            ? "procedure"
+            : item.IsView ? "view" : "table";
+
+    private static string ToCatalogDetail(DatabaseObjectMetadata item) =>
+        string.Equals(item.Kind, DatabaseObjectKinds.Procedure, StringComparison.OrdinalIgnoreCase)
+            ? "Stored procedure"
+            : item.IsView ? "View" : "Table";
 
     public async Task<CatalogTableDetails?> InspectAsync(
         string tableName,
@@ -74,5 +85,27 @@ public sealed class CatalogService(IMetadataService metadataService) : ICatalogS
             Ddl = metadata.Ddl,
             DdlIsApproximate = metadata.DdlIsApproximate
         };
+    }
+
+    public async Task<CatalogProcedureDetails?> InspectProcedureAsync(
+        string procedureName,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(procedureName);
+
+        ProcedureMetadata? procedure = await _metadataService
+            .GetProcedureAsync(procedureName, cancellationToken)
+            .ConfigureAwait(false);
+
+        return procedure is null
+            ? null
+            : new CatalogProcedureDetails
+            {
+                Name = procedure.Name,
+                Parameters = procedure.Parameters,
+                Body = procedure.Body,
+                Ddl = procedure.Ddl,
+                DdlIsApproximate = procedure.DdlIsApproximate
+            };
     }
 }

@@ -3,11 +3,32 @@ namespace Scdms.Models;
 /// <summary>Lightweight searchable object returned by Open Anything.</summary>
 public sealed record class CatalogObjectInfo
 {
+    /// <summary><c>table</c>, <c>view</c> or <c>procedure</c>.</summary>
     public string Kind { get; init; } = "table";
 
     public required string Name { get; init; }
 
     public string? Detail { get; init; }
+}
+
+/// <summary>
+/// Inspector payload for one stored procedure (SharpCoreDB 2.3.11, issue #658): the declared
+/// parameters, the engine's body and the rebuilt <c>CREATE PROCEDURE</c> script.
+/// </summary>
+public sealed record class CatalogProcedureDetails
+{
+    public required string Name { get; init; }
+
+    public string Kind => DatabaseObjectKinds.Procedure;
+
+    public IReadOnlyList<ProcedureParameterMetadata> Parameters { get; init; } = [];
+
+    /// <summary>SQL body between <c>BEGIN</c> and <c>END</c>, without either keyword.</summary>
+    public string Body { get; init; } = string.Empty;
+
+    public required string Ddl { get; init; }
+
+    public bool DdlIsApproximate { get; init; }
 }
 
 /// <summary>Inspector payload for one table or view.</summary>

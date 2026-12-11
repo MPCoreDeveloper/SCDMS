@@ -9,6 +9,13 @@ public static class DatabaseObjectKinds
     public const string Table = "TABLE";
 
     public const string View = "VIEW";
+
+    /// <summary>
+    /// A stored procedure. Not a <c>TableInfo</c> type: procedures come from the engine's own
+    /// registry (<c>IMetadataProvider.GetProcedures</c>, SharpCoreDB 2.3.11 / issue #658), so the
+    /// catalog lists them beside tables and views.
+    /// </summary>
+    public const string Procedure = "PROCEDURE";
 }
 
 /// <summary>

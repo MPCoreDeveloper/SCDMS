@@ -404,6 +404,13 @@ public sealed class TableDataServiceTests
         public Task<IReadOnlyList<DatabaseObjectMetadata>> GetObjectsAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<DatabaseObjectMetadata>>([new() { Name = "people" }]);
 
+        public Task<IReadOnlyList<ProcedureMetadata>> GetProceduresAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<ProcedureMetadata>>([]);
+
+        public Task<ProcedureMetadata?> GetProcedureAsync(
+            string procedureName,
+            CancellationToken cancellationToken = default) => Task.FromResult<ProcedureMetadata?>(null);
+
         public Task<TableMetadata?> GetTableMetadataAsync(
             string tableName,
             CancellationToken cancellationToken = default)
