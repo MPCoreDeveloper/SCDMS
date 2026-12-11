@@ -648,6 +648,9 @@
             { label: 'Show Query Workspace', hint: '', action: () => setStudioMode('query') },
             { label: 'Refresh Workspace', hint: '', action: () => loadWorkspace() },
             { label: 'Show Capabilities', hint: '', action: () => document.getElementById('scdb-capabilities-toggle')?.click() },
+            { label: 'Show Backups', hint: '', action: () => document.getElementById('studio-backups-open')?.click() },
+            { label: 'Show Database Accounts', hint: '', action: () => document.getElementById('studio-accounts-open')?.click() },
+            { label: 'Convert Storage Layout', hint: 'Local', action: () => document.getElementById('studio-convert-open')?.click() },
             { label: 'Open Classic UI', hint: '', action: () => { window.location.href = '/'; } }
         ];
 
@@ -658,22 +661,27 @@
             commands.push({ label: 'Cycle Theme', hint: '', action: () => themeToggle.click() });
         }
         catalogObjects.forEach(objectInfo => {
-            const kindLabel = objectInfo.kind === 'view' ? 'View' : 'Table';
-            commands.push(
-                {
-                    label: `Open ${kindLabel}: ${objectInfo.name}`,
-                    hint: kindLabel,
-                    action: () => inspectTable(objectInfo.name)
-                },
-                {
+            const kindLabel = objectInfo.kind === 'view' ? 'View'
+                : objectInfo.kind === 'procedure' ? 'Procedure' : 'Table';
+            commands.push({
+                label: `Open ${kindLabel}: ${objectInfo.name}`,
+                hint: kindLabel,
+                action: () => (objectInfo.kind === 'procedure'
+                    ? inspectProcedure(objectInfo.name)
+                    : inspectTable(objectInfo.name))
+            });
+
+            if (objectInfo.kind !== 'procedure') {
+                // A procedure has no rows: only tables and views get a data command.
+                commands.push({
                     label: `Browse Data: ${objectInfo.name}`,
                     hint: 'Read-only',
                     action: () => {
                         selectedTableName = objectInfo.name;
                         setStudioMode('data');
                     }
-                }
-            );
+                });
+            }
         });
         workspaceState.savedQueries.forEach(saved => {
             commands.push({
@@ -880,6 +888,42 @@
         }
     }
 
+    /** Draws the 14px object icon: a table grid, a view eyelid or three code lines for a procedure. */
+    function createTreeIcon(kind) {
+        const svgNs = 'http://www.w3.org/2000/svg';
+        const icon = document.createElementNS(svgNs, 'svg');
+        icon.setAttribute('viewBox', '0 0 14 14');
+        icon.setAttribute('aria-hidden', 'true');
+
+        if (kind === 'view') {
+            const outline = document.createElementNS(svgNs, 'path');
+            outline.setAttribute('d', 'M1 7s2.4-4 6-4 6 4 6 4-2.4 4-6 4-6-4-6-4Z');
+            const pupil = document.createElementNS(svgNs, 'path');
+            pupil.setAttribute('d', 'M4.5 7a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0');
+            icon.append(outline, pupil);
+            return icon;
+        }
+
+        if (kind === 'procedure') {
+            // A stored procedure is a script, not a grid: three code lines read differently at a glance.
+            const lines = document.createElementNS(svgNs, 'path');
+            lines.setAttribute('d', 'M2 3.5h10M2 7h6.5M2 10.5h10');
+            icon.appendChild(lines);
+            return icon;
+        }
+
+        const grid = document.createElementNS(svgNs, 'rect');
+        grid.setAttribute('x', '1');
+        grid.setAttribute('y', '2');
+        grid.setAttribute('width', '12');
+        grid.setAttribute('height', '10');
+        grid.setAttribute('rx', '1');
+        const split = document.createElementNS(svgNs, 'path');
+        split.setAttribute('d', 'M1 5h12M4 2v10');
+        icon.append(grid, split);
+        return icon;
+    }
+
     function renderCatalogTree() {
         if (!tableList) {
             return;
@@ -887,36 +931,20 @@
 
         tableList.replaceChildren();
         catalogObjects.forEach(objectInfo => {
-            const isView = objectInfo.kind === 'view';
+            const kind = objectInfo.kind || 'table';
             const item = element('li', '');
             const button = element('button', '');
             button.type = 'button';
             button.dataset.studioTable = objectInfo.name;
-            button.title = isView ? `${objectInfo.name} (view)` : objectInfo.name;
+            button.dataset.studioKind = kind;
+            button.title = kind === 'view'
+                ? `${objectInfo.name} (view)`
+                : kind === 'procedure' ? `${objectInfo.name} (stored procedure)` : objectInfo.name;
 
-            const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-            icon.setAttribute('viewBox', '0 0 14 14');
-            icon.setAttribute('aria-hidden', 'true');
-            const shape = document.createElementNS('http://www.w3.org/2000/svg', isView ? 'path' : 'rect');
-            if (isView) {
-                // A view is drawn as an eye-lid arc so the tree distinguishes it from a table at a glance.
-                shape.setAttribute('d', 'M1 7s2.4-4 6-4 6 4 6 4-2.4 4-6 4-6-4-6-4Z');
-            } else {
-                shape.setAttribute('x', '1');
-                shape.setAttribute('y', '2');
-                shape.setAttribute('width', '12');
-                shape.setAttribute('height', '10');
-                shape.setAttribute('rx', '1');
-            }
-            const vertical = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-            vertical.setAttribute('d', isView ? 'M4.5 7a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0' : 'M1 5h12M4 2v10');
-            icon.appendChild(shape);
-            icon.appendChild(vertical);
-
-            button.appendChild(icon);
+            button.appendChild(createTreeIcon(kind));
             button.appendChild(element('span', 'studio-truncate', objectInfo.name));
-            if (isView) {
-                button.appendChild(element('span', 'studio-tree__kind', 'view'));
+            if (kind !== 'table') {
+                button.appendChild(element('span', 'studio-tree__kind', kind));
             }
             item.appendChild(button);
             tableList.appendChild(item);
@@ -1155,6 +1183,91 @@
                 'studio-inspector__warning',
                 error instanceof Error ? error.message : 'Could not load table metadata.'));
         }
+    }
+
+    /** Shows a stored procedure: declared parameters plus the CREATE PROCEDURE script (SharpCoreDB 2.3.11). */
+    async function inspectProcedure(procedureName) {
+        if (!inspector || !inspectorBody) {
+            return;
+        }
+        selectedTableName = procedureName;
+        selectTableButton(procedureName);
+        inspector.hidden = false;
+        inspectorBody.replaceChildren(element('div', 'studio-inspector__meta', 'Loading procedure…'));
+        try {
+            const response = await fetch(`/api/catalog/procedure?name=${encodeURIComponent(procedureName)}`, {
+                credentials: 'same-origin',
+                cache: 'no-store',
+                headers: { Accept: 'application/json' }
+            });
+            if (!response.ok) {
+                throw new Error(await readError(response));
+            }
+            renderProcedureInspector(await response.json());
+        } catch (error) {
+            inspectorBody.replaceChildren(element(
+                'div',
+                'studio-inspector__warning',
+                error instanceof Error ? error.message : 'Could not load the procedure.'));
+        }
+    }
+
+    function renderProcedureInspector(details) {
+        if (!inspector || !inspectorBody) {
+            return;
+        }
+        inspector.hidden = false;
+        inspectorBody.replaceChildren();
+
+        const title = element('h3', 'studio-inspector__title', details.name);
+        title.appendChild(element('span', 'studio-tree__kind', 'procedure'));
+        inspectorBody.appendChild(title);
+
+        const parameters = Array.isArray(details.parameters) ? details.parameters : [];
+        inspectorBody.appendChild(element(
+            'div',
+            'studio-inspector__meta',
+            `procedure · ${parameters.length} parameter(s)`));
+
+        const actions = element('div', 'studio-inspector__actions');
+        actions.appendChild(addInspectorAction(
+            'Open script',
+            'studio-button--primary',
+            () => openTableDdl(details.name, details.ddl)));
+        inspectorBody.appendChild(actions);
+
+        appendProcedureParameters(inspectorBody, parameters);
+        if (details.ddlIsApproximate) {
+            inspectorBody.appendChild(element(
+                'div',
+                'studio-inspector__warning',
+                'The script is approximate: the active metadata route returned no complete definition.'));
+        }
+        inspectorBody.appendChild(element('pre', 'studio-inspector__ddl', details.ddl || 'No DDL available.'));
+    }
+
+    /** Renders the declared parameters (name, type, IN/OUT/INOUT) of a procedure. */
+    function appendProcedureParameters(inspectorBody, parameters) {
+        if (parameters.length === 0) {
+            inspectorBody.appendChild(element('div', 'studio-inspector__meta', 'This procedure takes no parameters.'));
+            return;
+        }
+        const table = element('table', 'studio-inspector__columns');
+        const head = document.createElement('thead');
+        const headRow = document.createElement('tr');
+        ['Parameter', 'Type', 'Mode'].forEach(label => headRow.appendChild(element('th', '', label)));
+        head.appendChild(headRow);
+        table.appendChild(head);
+        const body = document.createElement('tbody');
+        parameters.forEach(parameter => {
+            const row = document.createElement('tr');
+            row.appendChild(element('td', '', parameter.name));
+            row.appendChild(element('td', '', parameter.typeName));
+            row.appendChild(element('td', '', parameter.mode));
+            body.appendChild(row);
+        });
+        table.appendChild(body);
+        inspectorBody.appendChild(table);
     }
 
     function openTableSelect(tableName) {
@@ -1658,9 +1771,14 @@
         if (!tableList) {
             return [];
         }
+        // A stored procedure has no columns, key or row locator, so the Data activity must not offer it.
+        const procedureNames = new Set(
+            catalogObjects
+                .filter(objectInfo => objectInfo.kind === 'procedure')
+                .map(objectInfo => objectInfo.name));
         return Array.from(tableList.querySelectorAll('button[data-studio-table]'))
             .map(button => button.dataset.studioTable || '')
-            .filter(Boolean);
+            .filter(name => name && !procedureNames.has(name));
     }
 
     function syncDataTableOptions() {
@@ -1681,6 +1799,12 @@
         dataTableSelect.disabled = names.length === 0;
         if (names.length === 0) {
             return;
+        }
+
+        // A procedure (or an object that vanished) is not a data target: drop the selection so the
+        // activity falls back to a real table instead of requesting a preview that cannot exist.
+        if (selectedTableName && !names.includes(selectedTableName)) {
+            selectedTableName = null;
         }
 
         dataTableSelect.value = names.find(name => name === current) || names[0];
@@ -2420,7 +2544,13 @@
                 return;
             }
             const tableName = button.dataset.studioTable || '';
+            const kind = button.dataset.studioKind || 'table';
             if (studioMode === 'data') {
+                if (kind === 'procedure') {
+                    // A stored procedure has no rows to page or edit; keep the inspector as the target.
+                    void inspectProcedure(tableName);
+                    return;
+                }
                 if (!confirmDataNavigation()) {
                     return;
                 }
@@ -2432,13 +2562,24 @@
                 void loadDataPage(tableName, null, false);
                 return;
             }
+            if (kind === 'procedure') {
+                void inspectProcedure(tableName);
+                return;
+            }
             void inspectTable(tableName);
         });
         tableList.addEventListener('dblclick', event => {
             const button = event.target.closest('button[data-studio-table]');
-            if (button && studioMode !== 'data') {
-                previewTable(button.dataset.studioTable || '', 100);
+            if (!button || studioMode === 'data') {
+                return;
             }
+            const tableName = button.dataset.studioTable || '';
+            if ((button.dataset.studioKind || 'table') === 'procedure') {
+                // A SELECT against a procedure would just fail, so open its script instead.
+                void inspectProcedure(tableName);
+                return;
+            }
+            previewTable(tableName, 100);
         });
     }
 
@@ -2731,6 +2872,259 @@
     document.getElementById('studio-convert-close')?.addEventListener('click', () => convertDialog?.close());
     document.getElementById('studio-convert-cancel')?.addEventListener('click', () => convertDialog?.close());
     document.getElementById('studio-convert-apply')?.addEventListener('click', () => { void convertStorage(); });
+
+    // ── Backups (SharpCoreDB 2.3.11: embedded CreateBackup + typed server backup RPCs) ──
+    const backupsDialog = document.getElementById('studio-backups-dialog');
+    const backupsSummary = document.getElementById('studio-backups-summary');
+    const backupsList = document.getElementById('studio-backups-list');
+    const backupsNote = document.getElementById('studio-backups-note');
+    const backupsNoteText = document.getElementById('studio-backups-note-text');
+    const backupsStatus = document.getElementById('studio-backups-status');
+    const backupTargetInput = document.getElementById('studio-backup-target');
+    const backupPasswordInput = document.getElementById('studio-backup-password');
+    const backupModeSelect = document.getElementById('studio-backup-mode');
+    const backupKindSelect = document.getElementById('studio-backup-kind');
+    const backupBaseInput = document.getElementById('studio-backup-base');
+    const backupCreateButton = document.getElementById('studio-backup-create');
+    let backupSource = 'local';
+    let backupCanRestore = false;
+
+    function setBackupsStatus(message, kind) {
+        if (!backupsStatus) {
+            return;
+        }
+        backupsStatus.textContent = message || '';
+        backupsStatus.dataset.kind = kind || '';
+    }
+
+    function formatBytes(bytes) {
+        if (!Number.isFinite(bytes) || bytes <= 0) {
+            return 'empty';
+        }
+        const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+        let value = bytes;
+        let unit = 0;
+        while (value >= 1024 && unit < units.length - 1) {
+            value /= 1024;
+            unit += 1;
+        }
+        return `${value.toFixed(value >= 10 || unit === 0 ? 0 : 1)} ${units[unit]}`;
+    }
+
+    function describeBackup(backup) {
+        const parts = [];
+        if (backup.kind) {
+            parts.push(backup.kind);
+        }
+        parts.push(formatBytes(backup.sizeBytes));
+        if (backup.createdUtc) {
+            parts.push(formatWhen(backup.createdUtc));
+        }
+        if (backup.baseId) {
+            parts.push(`base ${backup.baseId}`);
+        }
+        return parts.join(' · ');
+    }
+
+    function backupItem(backup) {
+        const item = document.createElement('li');
+        item.className = 'studio-accounts-list__item';
+        const label = document.createElement('span');
+        label.className = 'studio-truncate scdb-mono';
+        label.textContent = backup.id;
+        label.title = backup.path || backup.id;
+        item.appendChild(label);
+
+        const meta = document.createElement('span');
+        meta.className = 'scdb-text-muted scdb-text-12';
+        meta.textContent = describeBackup(backup);
+        item.appendChild(meta);
+
+        if (backupSource === 'server' && backupCanRestore) {
+            const restore = document.createElement('button');
+            restore.type = 'button';
+            restore.className = 'studio-button studio-button--danger';
+            restore.textContent = 'Restore';
+            restore.title = `Restore ${backup.id}: replaces the live database after the server validates it`;
+            restore.addEventListener('click', () => { void restoreBackup(backup.id); });
+            item.appendChild(restore);
+        }
+
+        return item;
+    }
+
+    function renderBackups(list) {
+        backupSource = list.source === 'server' ? 'server' : 'local';
+        backupCanRestore = list.canRestore === true;
+
+        if (backupsSummary) {
+            const count = Array.isArray(list.backups) ? list.backups.length : 0;
+            const where = list.directory ? ` · ${list.directory}` : '';
+            backupsSummary.textContent = `${list.database} · ${backupSource} · ${count} backup(s)${where}`;
+        }
+        if (backupsNote && backupsNoteText) {
+            backupsNote.hidden = !list.unavailableReason;
+            backupsNoteText.textContent = list.unavailableReason || '';
+        }
+        document.querySelectorAll('[data-backup-scope]').forEach(group => {
+            group.hidden = group.dataset.backupScope !== backupSource;
+        });
+        if (backupCreateButton) {
+            backupCreateButton.disabled = list.canCreate !== true;
+        }
+
+        if (!backupsList) {
+            return;
+        }
+        backupsList.replaceChildren();
+        const backups = Array.isArray(list.backups) ? list.backups : [];
+        if (backups.length === 0) {
+            const empty = document.createElement('li');
+            empty.className = 'studio-accounts-list__item';
+            empty.textContent = backupSource === 'server'
+                ? 'The server reports no backups for this database.'
+                : 'No backups yet: create one and it lands in the folder above.';
+            backupsList.appendChild(empty);
+            return;
+        }
+        backups.forEach(backup => backupsList.appendChild(backupItem(backup)));
+    }
+
+    /**
+     * Loads and renders the backups. <paramref name="announce"/> is false when the caller already set a
+     * message (a created or restored backup), so a refresh never erases the outcome it reports.
+     */
+    async function loadBackups(announce) {
+        if (announce) {
+            setBackupsStatus('Loading backups…', '');
+        }
+        try {
+            const response = await fetch('/api/database/backups', {
+                credentials: 'same-origin',
+                cache: 'no-store',
+                headers: { Accept: 'application/json' }
+            });
+            if (!response.ok) {
+                setBackupsStatus(await readError(response, `Request failed (${response.status}).`), 'error');
+                return;
+            }
+            renderBackups(await response.json());
+            if (announce) {
+                setBackupsStatus('', '');
+            }
+        } catch (error) {
+            setBackupsStatus(`Could not load the backups: ${error.message}`, 'error');
+        }
+    }
+
+    async function refreshBackups() {
+        await loadBackups(true);
+    }
+
+    function buildBackupRequest() {
+        if (backupSource === 'server') {
+            return {
+                kind: backupKindSelect?.value || 'full',
+                baseId: backupBaseInput?.value.trim() || null
+            };
+        }
+        return {
+            // An empty path means "the SCDMS Backups folder"; an empty password reuses the connection's.
+            targetPath: backupTargetInput?.value.trim() || null,
+            targetPassword: backupPasswordInput?.value || null,
+            mode: backupModeSelect?.value || 'logicalCopy'
+        };
+    }
+
+    async function createBackup() {
+        if (!antiforgeryToken) {
+            setBackupsStatus('Missing antiforgery token. Reload the page.', 'error');
+            return;
+        }
+        setBackupsStatus(
+            backupSource === 'server'
+                ? 'Asking the server to take a backup…'
+                : 'Copying the database through the engine… this can take a while for a large database.',
+            '');
+        try {
+            const response = await fetch('/api/database/backups', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                    RequestVerificationToken: antiforgeryToken
+                },
+                body: JSON.stringify(buildBackupRequest())
+            });
+            if (!response.ok) {
+                setBackupsStatus(await readError(response, `Request failed (${response.status}).`), 'error');
+                return;
+            }
+            const outcome = await response.json();
+            const detail = outcome.backup?.path || outcome.backup?.id || 'the new backup';
+            setBackupsStatus(
+                backupSource === 'server'
+                    ? `Created backup ${detail}.`
+                    : `Created ${detail} (${outcome.tablesCopied} table(s), ${outcome.rowsCopied} row(s)).`,
+                'ok');
+            if (backupPasswordInput) {
+                backupPasswordInput.value = '';
+            }
+            // Refresh the list without clearing the message that reports this backup.
+            await loadBackups(false);
+        } catch (error) {
+            setBackupsStatus(`Could not create the backup: ${error.message}`, 'error');
+        }
+    }
+
+    async function restoreBackup(backupId) {
+        if (!antiforgeryToken) {
+            setBackupsStatus('Missing antiforgery token. Reload the page.', 'error');
+            return;
+        }
+        const confirmed = window.confirm(
+            `Restore backup "${backupId}"? This replaces the live database's files. `
+            + 'The server validates the restored database and rolls the restore back if validation fails.');
+        if (!confirmed) {
+            return;
+        }
+        setBackupsStatus(`Restoring ${backupId}…`, '');
+        try {
+            const response = await fetch(`/api/database/backups/${encodeURIComponent(backupId)}/restore`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                    RequestVerificationToken: antiforgeryToken
+                },
+                body: JSON.stringify({ confirmDestructive: true })
+            });
+            if (!response.ok) {
+                setBackupsStatus(await readError(response, `Request failed (${response.status}).`), 'error');
+                await loadBackups(false);
+                return;
+            }
+            const outcome = await response.json();
+            setBackupsStatus(
+                `Restored ${outcome.backupId}: ${formatBytes(outcome.bytesRestored)} written`
+                + `${outcome.validated ? ', validated' : ''}${outcome.rolledBack ? ', rolled back' : ''}.`,
+                'ok');
+            await loadBackups(false);
+        } catch (error) {
+            setBackupsStatus(`Could not restore the backup: ${error.message}`, 'error');
+        }
+    }
+
+    backupCreateButton?.addEventListener('click', () => { void createBackup(); });
+    document.getElementById('studio-backups-refresh')?.addEventListener('click', () => { void refreshBackups(); });
+    document.getElementById('studio-backups-close')?.addEventListener('click', () => backupsDialog?.close());
+    document.getElementById('studio-backups-cancel')?.addEventListener('click', () => backupsDialog?.close());
+    document.getElementById('studio-backups-open')?.addEventListener('click', () => {
+        if (typeof backupsDialog?.showModal === 'function') {
+            backupsDialog.showModal();
+        }
+        void refreshBackups();
+    });
 })();
 
 

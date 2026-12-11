@@ -67,6 +67,11 @@
                     aria-haspopup="dialog" aria-controls="studio-convert-dialog">
                 Convert
             </button>
+            <button type="button" id="studio-backups-open" class="studio-header__link"
+                    title="Back up the active database and restore a server backup"
+                    aria-haspopup="dialog" aria-controls="studio-backups-dialog">
+                Backups
+            </button>
             <a class="studio-header__link" href="/">Classic UI</a>
             <button type="button" id="studio-theme-toggle" class="studio-theme-toggle"
                     title="Toggle theme" aria-label="Toggle theme">Theme</button>
@@ -157,6 +162,64 @@
         <div class="scdb-snippet-dialog__footer">
             <button type="button" class="scdb-btn scdb-btn--secondary" id="studio-convert-cancel">Close</button>
             <button type="button" class="scdb-btn scdb-btn--primary" id="studio-convert-apply">Convert</button>
+        </div>
+    </dialog>
+
+    <dialog id="studio-backups-dialog" class="scdb-snippet-dialog" aria-label="Database backups">
+        <div class="scdb-snippet-dialog__header">
+            <h3 class="scdb-no-margin">Backups</h3>
+            <button type="button" class="scdb-snippet-dialog__close" id="studio-backups-close" aria-label="Close">✕</button>
+        </div>
+        <div class="scdb-snippet-dialog__body">
+            <p id="studio-backups-summary" class="scdb-text-muted scdb-text-12"></p>
+            <div class="scdb-alert scdb-alert--warn" id="studio-backups-note" hidden>
+                <span>ℹ</span>
+                <span id="studio-backups-note-text"></span>
+            </div>
+            <div class="scdb-form-group">
+                <div class="scdb-label">Existing backups</div>
+                <ul id="studio-backups-list" class="studio-accounts-list" aria-label="Backups"></ul>
+            </div>
+            <div class="scdb-form-group" data-backup-scope="local">
+                <div class="scdb-label">New local backup</div>
+                <p class="scdb-text-muted scdb-text-12">
+                    A logical copy replays the schema and the rows into a new database; a snapshot copies a
+                    matching single-file database verbatim. The live database is never modified.
+                </p>
+                <label class="scdb-label" for="studio-backup-target">Target path (optional; a <code>.scdb</code> suffix means single-file)</label>
+                <input type="text" class="scdb-input scdb-mono" id="studio-backup-target"
+                       placeholder="blank = the SCDMS Backups folder" autocomplete="off" />
+                <label class="scdb-label" for="studio-backup-password">Master password for the backup (optional)</label>
+                <input type="password" class="scdb-input" id="studio-backup-password"
+                       placeholder="blank = reuse this connection's password" autocomplete="new-password" />
+                <label class="scdb-label" for="studio-backup-mode">Copy mode</label>
+                <select class="scdb-input" id="studio-backup-mode">
+                    <option value="logicalCopy" selected>Logical copy (portable, any layout)</option>
+                    <option value="snapshot">Snapshot (single-file source only)</option>
+                </select>
+            </div>
+            <div class="scdb-form-group" data-backup-scope="server">
+                <div class="scdb-label">New server backup</div>
+                <p class="scdb-text-muted scdb-text-12">
+                    The server stores the backup itself. Restoring one replaces the database's files, so the
+                    server validates the result and rolls it back when validation fails.
+                </p>
+                <label class="scdb-label" for="studio-backup-kind">Kind</label>
+                <select class="scdb-input" id="studio-backup-kind">
+                    <option value="full" selected>Full</option>
+                    <option value="incremental">Incremental (since the newest backup)</option>
+                    <option value="differential">Differential (against a full backup)</option>
+                </select>
+                <label class="scdb-label" for="studio-backup-base">Base backup id (differential only)</label>
+                <input type="text" class="scdb-input scdb-mono" id="studio-backup-base"
+                       placeholder="full backup id" autocomplete="off" />
+            </div>
+            <output id="studio-backups-status" class="studio-data-status" aria-live="polite"></output>
+        </div>
+        <div class="scdb-snippet-dialog__footer">
+            <button type="button" class="scdb-btn scdb-btn--secondary" id="studio-backups-cancel">Close</button>
+            <button type="button" class="scdb-btn scdb-btn--secondary" id="studio-backups-refresh">Refresh</button>
+            <button type="button" class="scdb-btn scdb-btn--primary" id="studio-backup-create">Create backup</button>
         </div>
     </dialog>
 

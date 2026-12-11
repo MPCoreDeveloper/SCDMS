@@ -627,6 +627,99 @@ public sealed class BrowserSmokeTests : IAsyncLifetime
         Assert.Empty(_browserErrors);
     }
 
+    [Fact]
+    public async Task StudioObjectExplorer_DescribesProceduresAndTakesALocalBackup()
+    {
+        IPage page = _page ?? throw new InvalidOperationException("Playwright page was not initialized.");
+        ScdmsTestServer server = _server ?? throw new InvalidOperationException("SCDMS test server was not initialized.");
+
+        await page.GotoAsync($"{server.BaseUrl}/studio", new PageGotoOptions
+        {
+            WaitUntil = WaitUntilState.DOMContentLoaded
+        });
+        await page.Locator("#scdb-sql-editor").WaitForAsync(new LocatorWaitForOptions
+        {
+            State = WaitForSelectorState.Visible
+        });
+
+        // A procedure is created through the normal batch path. Its BEGIN … END body carries its own
+        // semicolons, so this also proves the splitter keeps the statement together (SharpCoreDB 2.3.11).
+        await page.Locator("#scdb-sql-editor").FillAsync(
+            "CREATE TABLE e2e_rows (id INTEGER PRIMARY KEY, label TEXT);"
+            + "INSERT INTO e2e_rows (id, label) VALUES (1, 'alpha');"
+            + "CREATE PROCEDURE e2e_seed @id INTEGER, @note TEXT OUT "
+            + "BEGIN INSERT INTO e2e_rows (id, label) VALUES (@id, 'seeded'); END;");
+        await page.Locator("#studio-run").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-execution-status')?.textContent?.includes('Succeeded') === true");
+
+        ILocator procedure = page.Locator("#studio-table-list button[data-studio-kind='procedure']");
+        await procedure.WaitForAsync(new LocatorWaitForOptions
+        {
+            State = WaitForSelectorState.Visible
+        });
+        string procedureButton = await procedure.InnerTextAsync();
+        Assert.Contains("e2e_seed", procedureButton, StringComparison.Ordinal);
+        // The badge is styled uppercase, so the rendered text is PROCEDURE.
+        Assert.Contains("procedure", procedureButton, StringComparison.OrdinalIgnoreCase);
+
+        await procedure.ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-inspector-body')?.textContent?.includes('CREATE PROCEDURE e2e_seed') === true");
+        string inspector = await page.Locator("#studio-inspector-body").InnerTextAsync();
+        Assert.Contains("@id", inspector, StringComparison.Ordinal);
+        Assert.Contains("OUT", inspector, StringComparison.Ordinal);
+
+        // The Data activity must not offer a procedure: it has no columns, key or row locator.
+        await page.Locator("[data-studio-mode-target='data']").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-data-workspace')?.hidden === false");
+        IReadOnlyList<string> dataOptions = await page.Locator("#studio-data-table option").AllInnerTextsAsync();
+        Assert.DoesNotContain("e2e_seed", dataOptions);
+        await page.Locator("[data-studio-mode-target='query']").ClickAsync();
+
+        await page.Locator("#studio-backups-open").ClickAsync();
+        await page.Locator("#studio-backups-dialog").WaitForAsync(new LocatorWaitForOptions
+        {
+            State = WaitForSelectorState.Visible
+        });
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-backups-summary')?.textContent?.includes('local') === true");
+        await page.Locator("#studio-backup-create").ClickAsync();
+        try
+        {
+            await page.WaitForFunctionAsync(
+                "() => document.getElementById('studio-backups-status')?.textContent?.includes('Created') === true");
+        }
+        catch (TimeoutException exception)
+        {
+            string statusText = await page.Locator("#studio-backups-status").InnerTextAsync();
+            string dialogText = await page.Locator("#studio-backups-dialog").InnerTextAsync();
+            throw new InvalidOperationException(
+                $"Backup dialog did not report a created backup. Status: {statusText}; dialog: {dialogText}; "
+                + $"errors: {string.Join(" | ", _browserErrors)}",
+                exception);
+        }
+
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-backups-list')?.textContent?.includes('.scdb') === true");
+        await page.Locator("#studio-backups-cancel").ClickAsync();
+
+        // The endpoint agrees with the dialog and the backup is a real database file on disk.
+        string backupsJson = await page.EvaluateAsync<string>(
+            "async () => JSON.stringify(await (await fetch('/api/database/backups', { credentials: 'same-origin' })).json())");
+        using JsonDocument document = JsonDocument.Parse(backupsJson);
+        JsonElement root = document.RootElement;
+        Assert.Equal("local", root.GetProperty("source").GetString());
+        Assert.True(root.GetProperty("canCreate").GetBoolean());
+        Assert.False(root.GetProperty("canRestore").GetBoolean());
+        string? backupPath = root.GetProperty("backups")[0].GetProperty("path").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(backupPath));
+        Assert.True(File.Exists(backupPath));
+
+        Assert.Empty(_browserErrors);
+    }
+
     private static async Task<JsonElement> WaitForExecutionAsync(IPage page, string baseUrl, Guid executionId)
     {
         for (int attempt = 0; attempt < 100; attempt++)
