@@ -3,7 +3,7 @@
 This Aspire host runs SharpCoreDB server and SCDMS as one application, the same topology as the
 production Docker Compose sample in [`samples/docker/`](../../../samples/docker/README.md):
 
-- **SharpCoreDB server** container (`ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.10`) — HTTPS gRPC
+- **SharpCoreDB server** container (`ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.11`) — HTTPS gRPC
   on container port 5001, HTTPS REST API on container port 8443.
 - **SCDMS** web studio container (`ghcr.io/mpcoredeveloper/scdms`) — plain HTTP on container
   port 8080, auto-wired to the server over **gRPC**.
@@ -57,8 +57,8 @@ SCDMS_SERVER_JWT_SECRET="some-random-32-char-secret!" dotnet run
 # InvalidCredentials.
 SCDMS_SERVER_PASSWORD="admin123" dotnet run
 
-# pin a different SharpCoreDB server image tag instead of the tested 2.3.10 default
-SCDB_IMAGE_TAG="2.3.10" dotnet run
+# pin a different SharpCoreDB server image tag instead of the tested 2.3.11 default
+SCDB_IMAGE_TAG="2.3.11" dotnet run
 ```
 
 The Aspire dashboard opens automatically; the resources (`db`, `admin`) and their endpoints are
@@ -70,7 +70,7 @@ listed there. Open the SCDMS **http** endpoint to reach the web studio.
 > trust store of *its own* container, so a full auto-connect in this container-only dev setup needs a
 > certificate that the SCDMS container trusts — see the TLS section below.
 >
-> The AppHost pins `2.3.10` (issue #550 made `Connect` hand the client a JWT; 2.3.3 added real server
+> The AppHost pins `2.3.11` (issue #550 made `Connect` hand the client a JWT; 2.3.3 added real server
 > transactions, client `GetSchema` and typed/zero-row result metadata; 2.3.5 rolls a session's storage
 > transaction back on every removal path, so a vanished client no longer blocks later transactions for
 > the life of the process — SharpCoreDB #563 — 2.3.6 ends the session when the client closes it, so

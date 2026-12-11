@@ -26,16 +26,26 @@
          2.3.8 is an intermediate build of that release (satellite packages only; 2.3.9 is the
          coherent set). 2.3.10 is the log-hygiene patch on top of it: a debug line in ExecuteQuery
          could write a result value into the batch log (CodeQL 156/157), and it now reports only
-         whether the result set carries data. There are no API changes, and the satellite packages
-         and the server image carry the same 2.3.10 version, so the whole release train moves
-         together. -->
-    <SharpCoreDBVersion>2.3.10</SharpCoreDBVersion>
-    <!-- The network client follows the published 2.3.10 server image. -->
-    <SharpCoreDBClientVersion>2.3.10</SharpCoreDBClientVersion>
-    <!-- The Aspire hosting integration moves with them to 2.3.10: 2.1.4 required Aspire.Hosting
-         13.6.5 exactly, while 2.2.0+ (2.3.10 included) requires 17.0.0, so SCDMS pins Aspire.Hosting
+         whether the result set carries data.
+         2.3.11 is the release that unblocks the three things SCDMS had parked on upstream:
+         #658 exposes stored procedures to metadata consumers (IMetadataProvider.GetProcedures,
+         information_schema.routines and a GetSchema procedures field on both storage layouts),
+         #660 adds a public embedded backup API (DatabaseFactory.CreateBackup with BackupMode
+         LogicalCopy/Snapshot and a BackupResult that reports what was copied), and #659 adds the
+         typed server wrapper (SharpCoreDBConnection.ListBackupsAsync/StartBackupAsync/
+         RestoreBackupAsync with BackupKind, BackupDescriptor and RestoreOutcome) that reuses the
+         connection's own channel and token. It also carries the server-side per-session
+         transaction coordinator from #564, so two sessions can each hold their own logical
+         transaction with a serialized commit. There are no breaking API changes, and the satellite
+         packages and the server image carry the same 2.3.11 version, so the whole release train
+         moves together. -->
+    <SharpCoreDBVersion>2.3.11</SharpCoreDBVersion>
+    <!-- The network client follows the published 2.3.11 server image. -->
+    <SharpCoreDBClientVersion>2.3.11</SharpCoreDBClientVersion>
+    <!-- The Aspire hosting integration moves with them to 2.3.11: 2.1.4 required Aspire.Hosting
+         13.6.5 exactly, while 2.2.0+ (2.3.11 included) requires 17.0.0, so SCDMS pins Aspire.Hosting
          17.0.1 (see the ItemGroup below). -->
-    <SharpCoreDBAspireVersion>2.3.10</SharpCoreDBAspireVersion>
+    <SharpCoreDBAspireVersion>2.3.11</SharpCoreDBAspireVersion>
     <!-- Official Model Context Protocol C# SDK (stable 2.4.1). ModelContextProtocol carries the
          server/client + hosting/DI extensions; ModelContextProtocol.AspNetCore adds the HTTP
          (Streamable HTTP) transport used by the optional /mcp endpoint. -->
@@ -46,7 +56,7 @@
     <PackageVersion Include="SharpCoreDB.Data.Provider" Version="$(SharpCoreDBVersion)" />
     <PackageVersion Include="SharpCoreDB.Client" Version="$(SharpCoreDBClientVersion)" />
     <!-- Aspire hosting integration for the SharpCoreDB server container; aligned with the engine and
-         client on 2.3.10 (see above). -->
+         client on 2.3.11 (see above). -->
     <PackageVersion Include="SharpCoreDB.Aspire.Hosting" Version="$(SharpCoreDBAspireVersion)" />
     <PackageVersion Include="SafeWebCore" Version="1.10.0" />
     <PackageVersion Include="SharpDispatch" Version="1.0.2" />
@@ -56,7 +66,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- SharpCoreDB.Aspire.Hosting 2.3.10 requires Aspire.Hosting 17.0.0+ (2.1.4 pinned 13.6.5).
+    <!-- SharpCoreDB.Aspire.Hosting 2.3.11 requires Aspire.Hosting 17.0.0+ (2.1.4 pinned 13.6.5).
          Pin 17.0.1 across SCDMS and the AppHost: newest patch of the 17.0 line. -->
     <PackageVersion Include="Aspire.Hosting" Version="17.0.1" />
     <!-- xUnit v3 on Microsoft.Testing.Platform (net11). -->
