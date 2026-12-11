@@ -13,18 +13,27 @@ namespace ServerProbe;
 /// <param name="Username">Server user.</param>
 /// <param name="Password">Server password.</param>
 /// <param name="UseSsl">Whether the gRPC channel uses TLS.</param>
+/// <param name="AcceptAnyServerCertificate">
+/// Whether to accept the server's certificate without validating its chain. Off by default: the
+/// documented recipe trusts the dev certificate on the host instead. Turn it on
+/// (<c>SCDB_SERVER_ACCEPT_ANY_CERT=true</c>) for a throw-away container with a self-signed certificate.
+/// </param>
 public sealed record class ServerProbeSettings(
     string Host,
     int Port,
     string Database,
     string Username,
     string Password,
-    bool UseSsl)
+    bool UseSsl,
+    bool AcceptAnyServerCertificate)
 {
     /// <summary>Gets the connection string SCDMS builds for the same server.</summary>
     public string ConnectionString =>
         $"Server={Host};Port={Port};Database={Database};SSL={UseSsl};PreferHttp3=false;" +
         $"Username={Username};Password={Password}";
+
+    /// <summary>Gets the gRPC address the probe (and SCDMS) dials.</summary>
+    public string Address => $"{(UseSsl ? "https" : "http")}://{Host}:{Port}";
 
     /// <summary>Reads the settings from the environment, or explains what is missing.</summary>
     /// <param name="settings">The resolved settings.</param>
@@ -45,6 +54,8 @@ public sealed record class ServerProbeSettings(
             : "admin";
         var password = Environment.GetEnvironmentVariable("SCDB_SERVER_PASSWORD");
         var useSsl = Environment.GetEnvironmentVariable("SCDB_SERVER_SSL") is not "false";
+        var acceptAnyServerCertificate =
+            string.Equals(Environment.GetEnvironmentVariable("SCDB_SERVER_ACCEPT_ANY_CERT"), "true", StringComparison.OrdinalIgnoreCase);
         var portText = Environment.GetEnvironmentVariable("SCDB_SERVER_PORT") is { Length: > 0 } portValue
             ? portValue
             : "5001";
@@ -66,11 +77,12 @@ public sealed record class ServerProbeSettings(
             return false;
         }
 
-        settings = new ServerProbeSettings(host, port, database, username, password, useSsl);
+        settings = new ServerProbeSettings(host, port, database, username, password, useSsl, acceptAnyServerCertificate);
         error = null;
         return true;
     }
 
     /// <inheritdoc />
-    public override string ToString() => $"{Host}:{Port}/{Database} user={Username} ssl={UseSsl}";
+    public override string ToString() =>
+        $"{Host}:{Port}/{Database} user={Username} ssl={UseSsl} acceptAnyCert={AcceptAnyServerCertificate}";
 }

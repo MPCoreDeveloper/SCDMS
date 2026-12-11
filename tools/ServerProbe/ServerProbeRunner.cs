@@ -15,6 +15,8 @@ public static class ServerProbeRunner
 {
     private const string ProbeTable = "scdms_server_probe";
 
+    private const string ProbeProcedure = "scdms_server_probe_seed";
+
     private static readonly List<(string Check, bool Passed, string Detail)> Results = [];
 
     /// <summary>Runs every probe check and returns the process exit code.</summary>
@@ -27,7 +29,9 @@ public static class ServerProbeRunner
         }
 
         Console.WriteLine($"Server: {settings}");
-        await using var connection = new SharpCoreDBConnection(settings.ConnectionString);
+        (SharpCoreDBConnection connection, GrpcChannel? ownedChannel) = CreateConnection(settings);
+        await using var connectionScope = connection;
+        using var channelScope = ownedChannel;
 
         try
         {
@@ -47,6 +51,8 @@ public static class ServerProbeRunner
             "connect issues an access token (used as Bearer on every call)",
             !string.IsNullOrEmpty(connection.AccessToken),
             string.IsNullOrEmpty(connection.AccessToken) ? "no token" : "issued");
+
+        string? probeBackupId = null;
 
         await RunAsync("metadata: sqlite_master honours the projection", async () =>
         {
@@ -162,10 +168,143 @@ public static class ServerProbeRunner
             return (ok, $"columns={table?.Columns.Count}, pk=[{string.Join(",", primaryKey)}]");
         }).ConfigureAwait(false);
 
+        await RunAsync("procedures: CREATE PROCEDURE reaches GetSchema with its parameters (#658)", async () =>
+        {
+            await NonQueryAsync(connection, $"DROP PROCEDURE IF EXISTS {ProbeProcedure}").ConfigureAwait(false);
+            await NonQueryAsync(
+                connection,
+                $"CREATE PROCEDURE {ProbeProcedure} @id INTEGER, @note TEXT OUT " +
+                $"BEGIN INSERT INTO {ProbeTable} (id, note, score) VALUES (@id, 'probe', 0.5); END").ConfigureAwait(false);
+
+            Proto.SchemaResponse requested = await connection
+                .GetSchemaAsync(
+                    tableName: null,
+                    includeIndexes: false,
+                    includeConstraints: false,
+                    includeCreateTableScript: false,
+                    includeProcedures: true)
+                .ConfigureAwait(false);
+            Proto.SchemaResponse notRequested = await connection
+                .GetSchemaAsync(tableName: null, includeIndexes: false, includeConstraints: false)
+                .ConfigureAwait(false);
+
+            Proto.ProcedureSchema? procedure = requested.Procedures.FirstOrDefault(candidate =>
+                string.Equals(candidate.Name, ProbeProcedure, StringComparison.OrdinalIgnoreCase));
+            bool parameterModes = procedure is not null
+                && procedure.Parameters.Any(static parameter => parameter.Mode == "OUT");
+            bool ok = procedure is { Parameters.Count: 2 }
+                && parameterModes
+                && !string.IsNullOrWhiteSpace(procedure.Body)
+                && notRequested.Procedures.Count == 0;
+            Console.WriteLine($"  procedure body: {procedure?.Body}");
+            return (ok,
+                $"procedures={requested.Procedures.Count}, parameters={procedure?.Parameters.Count}, "
+                + $"optInOnly={notRequested.Procedures.Count == 0}");
+        }).ConfigureAwait(false);
+
+        await RunAsync("procedures: information_schema.routines lists the procedure (#658)", async () =>
+        {
+            var result = await ExecAsync(
+                connection,
+                $"SELECT routine_name FROM information_schema.routines WHERE routine_name = '{ProbeProcedure}'")
+                .ConfigureAwait(false);
+            string listed = result.Rows.Count == 1 ? result.Rows[0][0] ?? "<null>" : "<none>";
+            return (result.Rows.Count == 1, $"routine={listed}, names=[{string.Join(",", result.Names)}]");
+        }).ConfigureAwait(false);
+
+        await RunAsync("backup: the list, a full backup and its descriptor (#659)", async () =>
+        {
+            IReadOnlyList<BackupDescriptor> before = await connection.ListBackupsAsync().ConfigureAwait(false);
+            BackupDescriptor created = await connection.StartBackupAsync(BackupKind.Full).ConfigureAwait(false);
+            IReadOnlyList<BackupDescriptor> after = await connection.ListBackupsAsync().ConfigureAwait(false);
+
+            probeBackupId = created.Id;
+            bool listed = after.Any(backup => string.Equals(backup.Id, created.Id, StringComparison.Ordinal));
+            bool ok = !string.IsNullOrWhiteSpace(created.Id)
+                && listed
+                && created.Kind == BackupKind.Full;
+            return (ok,
+                $"id={created.Id}, kind={created.Kind}/{created.RawKind}, size={created.SizeBytes}, "
+                + $"path={created.Path}, before={before.Count}, after={after.Count}");
+        }).ConfigureAwait(false);
+
+        await RunAsync("backup: a differential without a base is refused client-side (#659)", async () =>
+        {
+            try
+            {
+                _ = await connection.StartBackupAsync(BackupKind.Differential).ConfigureAwait(false);
+                return (false, "the client sent the request instead of refusing it");
+            }
+            catch (ArgumentException exception)
+            {
+                return (true, $"refused locally: {exception.Message}");
+            }
+        }).ConfigureAwait(false);
+
         await RunAsync("cleanup: drop the probe table", async () =>
         {
             await NonQueryAsync(connection, $"DROP TABLE IF EXISTS {ProbeTable}").ConfigureAwait(false);
             return (true, "dropped");
+        }).ConfigureAwait(false);
+
+        await RunAsync("backup: restoring the full backup brings the dropped table back (#659)", async () =>
+        {
+            if (string.IsNullOrWhiteSpace(probeBackupId))
+            {
+                throw new InvalidOperationException("no backup id: the create check did not run.");
+            }
+
+            // The server replaces the database's files and re-registers it, which tears down the instance
+            // the restoring session is bound to. Restoring over its own throwaway connection keeps that
+            // teardown away from the long-lived probe connection, and the outcome then reports real facts.
+            string? restoreError = null;
+            RestoreOutcome? outcome = null;
+            (SharpCoreDBConnection restorer, GrpcChannel? restorerChannel) = CreateConnection(settings);
+            await using (restorer)
+            using (restorerChannel)
+            {
+                await restorer.OpenAsync().ConfigureAwait(false);
+                try
+                {
+                    outcome = await restorer.RestoreBackupAsync(probeBackupId).ConfigureAwait(false);
+                }
+                catch (RpcException exception)
+                {
+                    restoreError = $"{exception.StatusCode}: {exception.Status.Detail}";
+                }
+            }
+
+            // Read the restored database through a fresh connection: the live probe connection was killed
+            // with the instance.
+            (SharpCoreDBConnection verifier, GrpcChannel? verifierChannel) = CreateConnection(settings);
+            await using (verifier)
+            using (verifierChannel)
+            {
+                await verifier.OpenAsync().ConfigureAwait(false);
+                var result = await ExecAsync(verifier, $"SELECT COUNT(*) FROM {ProbeTable}").ConfigureAwait(false);
+                string rows = result.Rows.Count == 1 ? result.Rows[0][0] ?? "<null>" : "<none>";
+                bool restored = rows == "2";
+                bool ok = restored && (outcome is null || (outcome.Validated && !outcome.RolledBack));
+                return (ok,
+                    $"restored={restored}, rows={rows}, rpc={(restoreError ?? "ok")}, "
+                    + $"validated={outcome?.Validated}, rolledBack={outcome?.RolledBack}, "
+                    + $"bytes={outcome?.BytesRestored}, restoredPath={outcome?.RestoredPath}");
+            }
+        }).ConfigureAwait(false);
+
+        await RunAsync("cleanup: drop the probe table and procedure", async () =>
+        {
+            // A restore re-registers the database, so the long-lived connection is gone by now; clean up
+            // over a fresh one.
+            (SharpCoreDBConnection cleanup, GrpcChannel? cleanupChannel) = CreateConnection(settings);
+            await using (cleanup)
+            using (cleanupChannel)
+            {
+                await cleanup.OpenAsync().ConfigureAwait(false);
+                await NonQueryAsync(cleanup, $"DROP TABLE IF EXISTS {ProbeTable}").ConfigureAwait(false);
+                await NonQueryAsync(cleanup, $"DROP PROCEDURE IF EXISTS {ProbeProcedure}").ConfigureAwait(false);
+                return (true, "dropped");
+            }
         }).ConfigureAwait(false);
 
         return Report();
@@ -186,6 +325,42 @@ public static class ServerProbeRunner
     }
 
     /// <summary>
+    /// Builds the gRPC channel the probe dials. By default the client owns the channel and validates the
+    /// server certificate exactly as SCDMS does; <c>SCDB_SERVER_ACCEPT_ANY_CERT=true</c> swaps in a
+    /// permissive handler for a throw-away container with a self-signed certificate, which is why the
+    /// probe then has to own the channel and hand the connection an invoker.
+    /// </summary>
+    private static GrpcChannel CreateChannel(ServerProbeSettings settings) =>
+        settings.AcceptAnyServerCertificate
+            ? GrpcChannel.ForAddress(settings.Address, new GrpcChannelOptions
+            {
+                HttpHandler = new HttpClientHandler
+                {
+                    ServerCertificateCustomValidationCallback =
+                        HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
+                }
+            })
+            : GrpcChannel.ForAddress(settings.Address);
+
+    /// <summary>
+    /// Opens a connection the way SCDMS does. The returned channel is <see langword="null"/> unless the
+    /// probe owns the transport, so the caller disposes it only when it is set.
+    /// </summary>
+    /// <param name="settings">The probe's connection settings.</param>
+    /// <returns>The connection plus the channel the probe must dispose, if any.</returns>
+    private static (SharpCoreDBConnection Connection, GrpcChannel? Channel) CreateConnection(
+        ServerProbeSettings settings)
+    {
+        if (!settings.AcceptAnyServerCertificate)
+        {
+            return (new SharpCoreDBConnection(settings.ConnectionString), null);
+        }
+
+        GrpcChannel channel = CreateChannel(settings);
+        return (new SharpCoreDBConnection(settings.ConnectionString, channel.CreateCallInvoker()), channel);
+    }
+
+    /// <summary>
     /// Opens a transaction on a holder connection, leaves it uncommitted and verifies that a contender can
     /// begin a new transaction and that the uncommitted row was rolled back. <paramref name="abandon"/>
     /// runs while the transaction is open, so a check can remove the session through a server-side removal
@@ -202,7 +377,8 @@ public static class ServerProbeRunner
         string note,
         Func<SharpCoreDBConnection, Task> abandon)
     {
-        var holder = new SharpCoreDBConnection(settings.ConnectionString);
+        (SharpCoreDBConnection holder, GrpcChannel? holderChannel) = CreateConnection(settings);
+        using var holderChannelScope = holderChannel;
         try
         {
             await holder.OpenAsync().ConfigureAwait(false);
@@ -221,7 +397,9 @@ public static class ServerProbeRunner
             await holder.DisposeAsync().ConfigureAwait(false); // 2.3.6: best-effort Disconnect
         }
 
-        await using var contender = new SharpCoreDBConnection(settings.ConnectionString);
+        (SharpCoreDBConnection contender, GrpcChannel? contenderChannel) = CreateConnection(settings);
+        await using var contenderScope = contender;
+        using var contenderChannelScope = contenderChannel;
         await contender.OpenAsync().ConfigureAwait(false);
         var recovered = await contender.BeginTransactionAsync().ConfigureAwait(false);
         await recovered.RollbackAsync().ConfigureAwait(false);
@@ -288,8 +466,7 @@ public static class ServerProbeRunner
         string sessionId,
         string? accessToken)
     {
-        var address = $"{(settings.UseSsl ? "https" : "http")}://{settings.Host}:{settings.Port}";
-        using var channel = GrpcChannel.ForAddress(address);
+        using GrpcChannel channel = CreateChannel(settings);
         var raw = new Proto.DatabaseService.DatabaseServiceClient(channel);
 
         var headers = new Metadata();
