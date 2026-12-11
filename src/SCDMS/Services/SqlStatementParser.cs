@@ -27,6 +27,8 @@ public static class SqlStatementParser
         var statements = new List<string>();
         var current = new StringBuilder();
         int index = 0;
+        int blockDepth = 0;
+        string? previousWord = null;
 
         while (index < sql.Length)
         {
@@ -44,9 +46,22 @@ public static class SqlStatementParser
             {
                 index = AppendBlockComment(current, sql, index);
             }
-            else if (character == ';')
+            else if (IsWordStart(character))
+            {
+                int start = index;
+                while (index < sql.Length && IsWordCharacter(sql[index]))
+                {
+                    index++;
+                }
+
+                string word = sql[start..index];
+                current.Append(word);
+                previousWord = TrackBlock(word, current, previousWord, ref blockDepth);
+            }
+            else if (character == ';' && blockDepth == 0)
             {
                 FlushStatement(statements, current);
+                previousWord = null;
                 index++;
             }
             else
@@ -59,6 +74,54 @@ public static class SqlStatementParser
         FlushStatement(statements, current);
         return statements;
     }
+
+    /// <summary>
+    /// Tracks the <c>BEGIN … END</c> nesting of a stored procedure so an inner semicolon does not split
+    /// the statement. SharpCoreDB declares a procedure as
+    /// <c>CREATE PROCEDURE name @p TYPE [MODE] BEGIN … END</c> (2.3.11, issue #658) and its body is
+    /// ordinary SQL with its own semicolons. Only a procedure body opens a block: elsewhere every
+    /// top-level semicolon keeps separating statements, exactly as before.
+    /// </summary>
+    private static string TrackBlock(string word, StringBuilder statement, string? previousWord, ref int depth)
+    {
+        string upper = word.ToUpperInvariant();
+        if (upper == "END")
+        {
+            if (depth > 0)
+            {
+                depth--;
+            }
+
+            return upper;
+        }
+
+        // `END IF`, `END LOOP`, … close a construct whose opener already counted.
+        if (!IsBlockOpener(upper) || string.Equals(previousWord, "END", StringComparison.Ordinal))
+        {
+            return upper;
+        }
+
+        if (depth > 0 || (upper == "BEGIN" && IsRoutineStatement(statement)))
+        {
+            depth++;
+        }
+
+        return upper;
+    }
+
+    private static bool IsBlockOpener(string upperWord) =>
+        upperWord is "BEGIN" or "CASE" or "IF" or "LOOP" or "WHILE" or "REPEAT" or "FOR";
+
+    private static bool IsRoutineStatement(StringBuilder statement)
+    {
+        string text = statement.ToString();
+        return text.Contains("PROCEDURE", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("FUNCTION", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsWordStart(char character) => char.IsLetter(character) || character == '_';
+
+    private static bool IsWordCharacter(char character) => char.IsLetterOrDigit(character) || character == '_';
 
     private static void FlushStatement(List<string> statements, StringBuilder current)
     {
