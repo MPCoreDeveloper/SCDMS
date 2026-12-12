@@ -73,9 +73,10 @@ Directory.Move(path, path + "-moved");   // IOException: Access to the path … 
 
 Consequences: single-file (`.scdb`) rotation re-wraps the data key and works; directory rotation only
 succeeds in a process that has not opened that database (verified from a stopped app). Follow-up: fix the
-handle release in SharpCoreDB, then the studio's in-process rotation works unchanged. Until then the
-studio surfaces the engine error verbatim, and recreating a database (or rotating it while SCDMS is
-stopped) remains the workaround.
+handle release in SharpCoreDB, then the studio's in-process rotation works unchanged. Tracked upstream as
+[SharpCoreDB #663](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/663). Until then the studio
+surfaces the engine error verbatim, and recreating a database (or rotating it while SCDMS is stopped)
+remains the workaround.
 
 ## Consequences
 
