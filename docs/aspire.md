@@ -112,8 +112,9 @@ Lees `examples/Aspire/SCDMS.AppHost/README.md` voor de lokale-dev-/TLS-opmerking
 
 - `ci.yml` bouwt de volledige oplossing (`SCDMS.slnx`, inclusief de nieuwe projecten) op
   ubuntu/windows/macos.
-- `nuget-publish.yml` packt `SCDMS.Aspire.Hosting` en publiceert naar NuGet.org bij elke `v*`-tag
-  (vereist het `NUGET_API_KEY`-secret).
+- `publish-nuget.yml` packt `SCDMS.Aspire.Hosting` en publiceert naar NuGet.org bij elke `v*`-tag via
+  **trusted publishing** (GitHub OIDC → tijdelijke API-key, geen `NUGET_API_KEY`-secret meer; zie
+  [nuget-publishing.md](nuget-publishing.md)).
 - De SCDMS-image (`ghcr.io/mpcoredeveloper/scdms`) wordt gepubliceerd door `docker-publish.yml`
   bij een `v*`-tag (deel 1 van het issue).
 

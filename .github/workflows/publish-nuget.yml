@@ -1,0 +1,146 @@
+# Publishes SCDMS.Aspire.Hosting to nuget.org through NuGet Trusted Publishing.
+#
+# There is no long-lived NUGET_API_KEY anymore: the job asks GitHub for an OIDC token
+# (permissions: id-token: write), NuGet/login exchanges it for a temporary API key that
+# nuget.org issues to this repository, and that key (1 hour validity, single use) pushes
+# the package.
+#
+# The policy on nuget.org (username menu -> Trusted Publishing) is bound to this exact
+# workflow file name, so renaming or moving the file breaks publishing:
+#   Publisher:        GitHub Actions
+#   Repository Owner: MPCoreDeveloper
+#   Repository:       SCDMS                (GitHub slug — not the project acronym "SCDBMS")
+#   Workflow File:    publish-nuget.yml    (file name only, no .github/workflows/ prefix)
+#   Environment:      (empty)              (if the policy sets one, add it to the publish job)
+#
+# The account name passed to NuGet/login comes from the NUGET_USER repository *variable* and
+# defaults to MPCoreDeveloper — the same convention as SharpCoreDB's publish.yml. It is the
+# nuget.org user name (not the policy name and not an API key); nothing secret is stored anywhere.
+
+name: Publish NuGet
+
+on:
+  push:
+    tags: [ 'v*' ]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to publish (e.g. 1.2.0). Defaults to the tag, or 1.0.0.0 on a manual run.'
+        required: false
+        type: string
+      dry_run:
+        description: 'Pack and validate the OIDC/trusted-publishing exchange, but do not push'
+        required: false
+        type: boolean
+        default: false
+
+# OIDC permission is granted per job (see below); the workflow only needs read access here.
+permissions:
+  contents: read
+
+env:
+  DOTNET_VERSION: '11.0.x'
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_NOLOGO: true
+  NUGET_SOURCE: https://api.nuget.org/v3/index.json
+
+# One publish at a time: a temporary API key is single use, so two parallel runs fighting
+# over the same version would only produce avoidable failures.
+concurrency:
+  group: nuget-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Pack & publish SCDMS.Aspire.Hosting
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    permissions:
+      contents: read
+      id-token: write   # GitHub OIDC token for NuGet Trusted Publishing
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+    - name: Setup .NET 11
+      uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+      with:
+        dotnet-version: ${{ env.DOTNET_VERSION }}
+
+    - name: Compute version from git tag
+      shell: pwsh
+      id: version
+      run: |
+        $inputVersion = "${{ github.event.inputs.version }}".Trim()
+        $version = if ($inputVersion) { $inputVersion }
+                   elseif ("${{ github.ref_type }}" -eq 'tag') { "${{ github.ref_name }}" }
+                   else { "1.0.0.0" }
+        $version = $version.TrimStart('v')
+        if ($version -notmatch '^\d+\.\d+\.\d+(\.\d+)?(-[0-9A-Za-z.-]+)?$') {
+          throw "Invalid package version '$version'. Expected e.g. 1.2.0 or 1.2.0-beta.1."
+        }
+        Write-Host "Version: $version"
+        "value=$version" >> $env:GITHUB_OUTPUT
+
+    - name: Pack SCDMS.Aspire.Hosting
+      run: >
+        dotnet pack src/SCDMS.Aspire.Hosting/SCDMS.Aspire.Hosting.csproj
+        --configuration Release
+        --output ./artifacts
+        --configfile NuGet.Config
+        /p:ContinuousIntegrationBuild=true
+        /p:Version=${{ steps.version.outputs.value }}
+        /p:PackageReleaseNotes="SCDMS.Aspire.Hosting ${{ steps.version.outputs.value }} - see https://github.com/MPCoreDeveloper/SCDMS/blob/main/docs/aspire.md"
+
+    # Prints exactly what nuget.org matches against the policy, so any mismatch is visible in the
+    # run log instead of only in a 401/403 from the token exchange.
+    - name: Show the trusted-publishing identity
+      run: |
+        echo "repository   : ${{ github.repository }}"
+        echo "workflow_ref : ${{ github.workflow_ref }}"
+        echo "event / ref  : ${{ github.event_name }} / ${{ github.ref }}"
+
+    # Exchanges the GitHub OIDC token for a nuget.org API key. The key lives one hour and can be
+    # used once, hence this step sits directly before the push. NuGet/login v1 runs on Node 24,
+    # which needs an Actions runner >= v2.327.1 (GitHub-hosted runners are always current).
+    - name: NuGet login (OIDC -> temporary API key)
+      id: login
+      uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1
+      with:
+        # nuget.org account name — the policy's user name, not an API key. Comes from the
+        # NUGET_USER repository variable and defaults to the owner account, so it needs no setup.
+        user: ${{ vars.NUGET_USER || 'MPCoreDeveloper' }}
+
+    - name: Push to NuGet.org
+      if: ${{ github.event_name != 'workflow_dispatch' || inputs.dry_run != true }}
+      shell: bash
+      env:
+        NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+      run: |
+        set -euo pipefail
+        ls -1 ./artifacts/*.nupkg
+        # A sibling .snupkg is pushed automatically; --skip-duplicate keeps re-runs of an
+        # already published version idempotent (409 becomes a warning).
+        dotnet nuget push ./artifacts/*.nupkg \
+          --api-key "$NUGET_API_KEY" \
+          --source "$NUGET_SOURCE" \
+          --skip-duplicate
+
+    - name: Create release summary
+      run: |
+        {
+          echo "## 📦 NuGet publish"
+          echo ""
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.dry_run }}" = "true" ]; then
+            echo "Dry run: packed **SCDMS.Aspire.Hosting ${{ steps.version.outputs.value }}** and validated the"
+            echo "trusted-publishing (OIDC) exchange, but nothing was pushed to nuget.org."
+          else
+            echo "Published **SCDMS.Aspire.Hosting ${{ steps.version.outputs.value }}** to nuget.org"
+            echo "(package + symbols, \`--skip-duplicate\`)."
+          fi
+          echo ""
+          echo "**Triggered by**: @${{ github.actor }} — commit \`${{ github.sha }}\`"
+        } >> "$GITHUB_STEP_SUMMARY"
