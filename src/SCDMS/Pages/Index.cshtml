@@ -63,9 +63,9 @@
 
 @if (Model.PendingReveals.Count > 0)
 {
-    <div id="scdb-credential-reveal" class="scdb-alert scdb-alert--warn scdb-mb-4">
+    <details id="scdb-credential-reveal" class="scdb-alert scdb-alert--warn scdb-mb-4">
+        <summary>New database password@(Model.PendingReveals.Count > 1 ? "s" : "") — shown once (click to open)</summary>
         <div>
-            <strong>New database password@(Model.PendingReveals.Count > 1 ? "s" : "") — shown once</strong>
             <p class="scdb-muted">
                 SCDMS generated @(Model.PendingReveals.Count > 1 ? "these master passwords" : "this master password").
                 Store @(Model.PendingReveals.Count > 1 ? "them" : "it") somewhere safe: the credential vault keeps
@@ -88,7 +88,7 @@
                 }
             </ul>
         </div>
-    </div>
+    </details>
 }
 
 <aside class="scdb-sidebar" id="scdb-object-explorer" aria-label="Object Explorer">
