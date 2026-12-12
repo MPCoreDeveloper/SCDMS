@@ -43,10 +43,11 @@ public sealed class ScdmsOptions
     public string DefaultDatabaseName { get; set; } = "scdb";
 
     /// <summary>
-    /// Password used for the default local database and built-in sample databases.
+    /// Legacy password probe, kept so an existing installation can be migrated into the credential vault
+    /// (ADR-0006). It is only tried <b>once</b> against a database that already exists and has no vault entry;
+    /// SCDMS never creates a database with it — creation always uses a generated password.
     /// </summary>
-    // NOSONAR(S2068): intentional well-known default for local-only sample databases,
-    // documented in docs/usage.md and surfaced as a UI hint; overridable via appsettings/SCDMS__*.
+    // NOSONAR(S2068): documented legacy value for the one-time migration probe only.
     public string DefaultDatabasePassword { get; set; } = "scdb";
 
     /// <summary>

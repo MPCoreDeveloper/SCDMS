@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using SharpCoreDB;
 using SharpCoreDB.Interfaces;
 using SharpCoreDB.Storage;
@@ -7,9 +8,12 @@ namespace Scdms.Services;
 
 /// <summary>
 /// Implements <see cref="IDatabaseAccountService"/> against the embedded engine. Every call opens its own
-/// handle with the session's credentials, so a master-password rotation never fights an open database: the
-/// engine rewrites a directory database into a sibling directory and swaps it in, and a single-file database
-/// only re-wraps its data key.
+/// handle with the session's credentials. A master-password rotation on a <b>directory</b> database is the
+/// exception: the engine rewrites it into a sibling directory and swaps it in, which only works when the
+/// process has not opened that database yet — a known engine limitation (SharpCoreDB
+/// <c>CreateWithOptions</c> keeps the directory locked after dispose). The session is therefore closed and
+/// reopened around the rotation, and the UI reports the engine error verbatim when the swap is refused.
+/// <b>Single-file</b> databases re-wrap their data key and do not need the swap.
 /// </summary>
 public sealed class DatabaseAccountService(
     IViewerConnectionService connectionService,
@@ -84,15 +88,29 @@ public sealed class DatabaseAccountService(
             _ => DatabaseOptions.CreateDirectoryDefault()
         };
 
-        // No handle is held here on purpose: the engine rewrites and swaps a directory database.
-        EncryptionRotationResult result = await Task.Run(
-            () => _databaseFactory.ChangePassword(
-                session.LocalDatabasePath,
-                currentPassword,
-                newPassword,
-                config: null,
-                options),
-            cancellationToken).ConfigureAwait(false);
+        // The studio session holds the database open; the directory rewrite needs that handle gone.
+        await _connectionService.DisconnectAsync(cancellationToken).ConfigureAwait(false);
+
+        EncryptionRotationResult result;
+        try
+        {
+            result = await Task.Run(
+                () => _databaseFactory.ChangePassword(
+                    session.LocalDatabasePath,
+                    currentPassword,
+                    newPassword,
+                    config: null,
+                    options),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            await ReconnectAsync(session, currentPassword, cancellationToken).ConfigureAwait(false);
+            throw;
+        }
+
+        await ReconnectAsync(session, result.Success ? newPassword : currentPassword, cancellationToken)
+            .ConfigureAwait(false);
 
         return new MasterPasswordChangeOutcome
         {
@@ -101,6 +119,40 @@ public sealed class DatabaseAccountService(
             ReconnectRequired = result.Success,
             UnitsRewritten = result.BlocksReEncrypted
         };
+    }
+
+    /// <summary>
+    /// Reopens the studio session after a rotation, with the password that is valid now.
+    /// </summary>
+    /// <param name="session">Session state captured before the rotation.</param>
+    /// <param name="password">Password to reconnect with.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>A task that completes when the reconnect was attempted.</returns>
+    private async Task ReconnectAsync(ViewerSessionState session, string password, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(password))
+        {
+            return;
+        }
+
+        try
+        {
+            await _connectionService.ConnectAsync(
+                new ConnectionRequest
+                {
+                    Name = session.Name,
+                    ConnectionMode = session.ConnectionMode,
+                    LocalDatabasePath = session.LocalDatabasePath,
+                    LocalStorageMode = session.LocalStorageMode,
+                    LocalReadOnly = session.LocalReadOnly,
+                    Password = password
+                },
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception) when (cancellationToken.IsCancellationRequested is false)
+        {
+            // The rotation outcome is already decided; a failed reconnect only means the user connects again.
+        }
     }
 
     private ViewerSessionState RequireLocalSession() =>

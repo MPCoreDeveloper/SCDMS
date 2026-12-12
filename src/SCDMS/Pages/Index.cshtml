@@ -61,6 +61,36 @@
     </div>
 }
 
+@if (Model.PendingReveals.Count > 0)
+{
+    <div id="scdb-credential-reveal" class="scdb-alert scdb-alert--warn scdb-alert--overlay">
+        <div>
+            <strong>New database password@(Model.PendingReveals.Count > 1 ? "s" : "") — shown once</strong>
+            <p class="scdb-muted">
+                SCDMS generated @(Model.PendingReveals.Count > 1 ? "these master passwords" : "this master password").
+                Store @(Model.PendingReveals.Count > 1 ? "them" : "it") somewhere safe: the credential vault keeps
+                @(Model.PendingReveals.Count > 1 ? "them" : "it") protected for this OS user, but nobody can open the
+                database without @(Model.PendingReveals.Count > 1 ? "them" : "it").
+            </p>
+            <ul class="scdb-credential-reveal__list">
+                @foreach (var reveal in Model.PendingReveals)
+                {
+                    <li class="scdb-credential-reveal__item">
+                        <span class="scdb-truncate">@reveal.Name</span>
+                        <input class="scdb-input scdb-credential-reveal__value" type="text" readonly
+                               value="@reveal.Password" aria-label="Generated password for @reveal.Name" />
+                        <form method="post" asp-page-handler="DismissReveal" class="scdb-form-inline">
+                            @Html.AntiForgeryToken()
+                            <input type="hidden" name="targetKey" value="@reveal.TargetKey" />
+                            <button type="submit" class="scdb-btn scdb-btn--secondary">I stored it</button>
+                        </form>
+                    </li>
+                }
+            </ul>
+        </div>
+    </div>
+}
+
 <aside class="scdb-sidebar" id="scdb-object-explorer" aria-label="Object Explorer">
     <div class="scdb-sidebar__header">
         Object Explorer
@@ -102,6 +132,23 @@
                                         <span class="scdb-truncate">@profile.Name</span>
                                         <span class="scdb-muted scdb-text-xs scdb-ws-nowrap">@profile.DisplayTarget</span>
                                     </button>
+                                </form>
+                            }
+                        </div>
+                    }
+
+                    @if (Model.StoredCredentials.Count > 0)
+                    {
+                        <div class="scdb-sidebar-section">
+                            <div class="scdb-connection-panel__title">Stored passwords</div>
+                            @foreach (var stored in Model.StoredCredentials)
+                            {
+                                <form method="post" asp-page-handler="ForgetPassword" class="scdb-form-inline scdb-mb-4">
+                                    @Html.AntiForgeryToken()
+                                    <input type="hidden" name="targetKey" value="@stored.TargetKey" />
+                                    <span class="scdb-truncate" title="@stored.TargetKey">@stored.Name</span>
+                                    <button type="submit" class="scdb-btn scdb-btn--secondary"
+                                            title="Remove the stored password for @stored.Name">Forget</button>
                                 </form>
                             }
                         </div>
@@ -165,6 +212,12 @@
                                 <input class="scdb-input" asp-for="Connection.Password" type="password"
                                        placeholder="Database password" />
                                 <span asp-validation-for="Connection.Password" class="scdb-validation-message"></span>
+                            </div>
+                            <div class="scdb-form-group">
+                                <label class="scdb-form-checkbox-label" title="The password is encrypted with the Data Protection key ring of this OS user">
+                                    <input type="checkbox" asp-for="RememberPassword" />
+                                    Remember this password
+                                </label>
                             </div>
                         </div>
 
@@ -307,8 +360,9 @@
             @if (Model.IsWellKnownDefaultPasswordInUse)
             {
                 <p class="scdb-p-12 scdb-text-muted scdb-text-12">
-                    Built-in databases (scdb, Contoso, AdventureWorks) use the default password
-                    <code class="scdb-mono">scdb</code>.
+                    One or more stored credentials still use the legacy well-known default password
+                    <code class="scdb-mono">scdb</code>. Rotate them from the Studio (Users → master password) so the
+                    database is no longer protected by a publicly known key.
                 </p>
             }
         </div>

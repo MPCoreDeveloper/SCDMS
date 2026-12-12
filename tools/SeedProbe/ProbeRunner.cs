@@ -83,7 +83,7 @@ public static class ProbeRunner
     private static async Task<int> ProbeDefaultDatabaseAsync(SampleDatabaseCatalog catalog, ScdmsOptions options)
     {
         var probeFailures = 0;
-        await catalog.EnsureDefaultDatabaseAsync().ConfigureAwait(false);
+        await catalog.EnsureDefaultDatabaseAsync(options.DefaultDatabasePassword).ConfigureAwait(false);
         var path = catalog.GetDefaultDatabasePath();
         probeFailures += Check(File.Exists(Path.Combine(path, ".seeded")), "default database has .seeded marker");
 
@@ -99,7 +99,7 @@ public static class ProbeRunner
         IReadOnlyDictionary<string, int> expectedCounts)
     {
         var probeFailures = 0;
-        await catalog.EnsureSampleAsync(sampleName).ConfigureAwait(false);
+        await catalog.EnsureSampleAsync(sampleName, options.DefaultDatabasePassword).ConfigureAwait(false);
         var path = catalog.GetSampleDatabasePath(sampleName);
         probeFailures += Check(File.Exists(Path.Combine(path, ".seeded")), $"sample '{sampleName}' has .seeded marker");
 
@@ -175,7 +175,7 @@ public static class ProbeRunner
     {
         var probeFailures = 0;
         // Second run must short-circuit on the marker file without touching data.
-        await catalog.EnsureSampleAsync(SampleDatabaseCatalog.ContosoSampleName).ConfigureAwait(false);
+        await catalog.EnsureSampleAsync(SampleDatabaseCatalog.ContosoSampleName, options.DefaultDatabasePassword).ConfigureAwait(false);
         var path = catalog.GetSampleDatabasePath(SampleDatabaseCatalog.ContosoSampleName);
         var count = await ScalarIntAsync(path, "SELECT COUNT(*) FROM customers", options).ConfigureAwait(false);
         probeFailures += Check(count == 5, $"re-seed is idempotent; customers row count still 5 (actual {count})");

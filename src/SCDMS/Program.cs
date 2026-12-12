@@ -61,8 +61,14 @@ await ScdmsMcpServer.MapHttpAsync(app, scdmsOptions, mcpOptions).ConfigureAwait(
 if (!scdmsOptions.HasDefaultServer)
 {
     using var scope = app.Services.CreateScope();
-    var sampleCatalog = scope.ServiceProvider.GetRequiredService<ISampleDatabaseCatalog>();
-    await sampleCatalog.EnsureDefaultDatabaseAsync().ConfigureAwait(false);
+    // ADR-0006: the database is created with a generated password that the credential vault keeps.
+    // The studio shows it once; SCDMS never falls back to a well-known default.
+    var credentials = scope.ServiceProvider.GetRequiredService<DatabaseCredentialBootstrap>();
+    DatabaseCredential credential = await credentials.EnsureDefaultAsync().ConfigureAwait(false);
+    Console.WriteLine(
+        credential.IsKnown
+            ? $"[SCDMS] Default database '{scdmsOptions.DefaultDatabaseName}' is ready (password supplied by the credential vault)."
+            : $"[SCDMS] The credential vault has no password for '{scdmsOptions.DefaultDatabaseName}'. Open the studio and enter the master password.");
 }
 
 var endpointDisplay = IPAddress.TryParse(scdmsOptions.BindAddress, out var parsed) ? parsed.ToString() : scdmsOptions.BindAddress;

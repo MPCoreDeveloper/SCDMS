@@ -17,6 +17,8 @@ public sealed class IndexModel(
     IViewerQueryService viewerQueryService,
     ISampleDatabaseCatalog sampleDatabaseCatalog,
     IStudioCapabilityService capabilityService,
+    DatabaseCredentialBootstrap credentials,
+    IConnectionCredentialStore credentialStore,
     IOptions<ScdmsOptions> options) : PageModel
 {
     private readonly IRecentConnectionsStore _recentConnectionsStore = recentConnectionsStore;
@@ -27,6 +29,8 @@ public sealed class IndexModel(
     private readonly IViewerQueryService _viewerQueryService = viewerQueryService;
     private readonly ISampleDatabaseCatalog _sampleDatabaseCatalog = sampleDatabaseCatalog;
     private readonly IStudioCapabilityService _capabilityService = capabilityService;
+    private readonly DatabaseCredentialBootstrap _credentials = credentials;
+    private readonly IConnectionCredentialStore _credentialStore = credentialStore;
     private readonly ScdmsOptions _options = options.Value;
 
     private const string Localhost = "localhost";
@@ -73,6 +77,13 @@ public sealed class IndexModel(
     [BindProperty]
     public DatabaseStorageMode NewDatabaseStorageMode { get; set; } = DatabaseStorageMode.Directory;
 
+    /// <summary>
+    /// Gets or sets a value indicating whether the password of the connection form is stored in the
+    /// OS-protected credential vault (ADR-0006).
+    /// </summary>
+    [BindProperty]
+    public bool RememberPassword { get; set; } = true;
+
     [BindProperty(SupportsGet = true)]
     public string? SelectedTable { get; set; }
 
@@ -91,6 +102,24 @@ public sealed class IndexModel(
     public IReadOnlyList<QueryHistoryItem> QueryHistory { get; private set; } = [];
 
     public IReadOnlyList<SampleDatabaseInfo> AvailableSamples { get; private set; } = [];
+
+    /// <summary>
+    /// Gets the generated passwords the user has not confirmed yet (ADR-0006). Rendered once, then
+    /// marked revealed through <c>OnPostDismissRevealAsync</c>.
+    /// </summary>
+    public IReadOnlyList<PendingCredentialReveal> PendingReveals { get; private set; } = [];
+
+    /// <summary>
+    /// Gets the credential-free metadata of every password the vault stores (ADR-0006), so the studio
+    /// can list and forget them.
+    /// </summary>
+    public IReadOnlyList<StoredCredential> StoredCredentials { get; private set; } = [];
+
+    /// <summary>
+    /// Gets a value indicating whether a stored credential still uses the legacy well-known default
+    /// password, in which case the studio keeps warning to rotate it.
+    /// </summary>
+    public bool IsWellKnownDefaultPasswordInUse { get; private set; }
 
     public string DefaultDatabasePath { get; private set; } = string.Empty;
 
@@ -126,9 +155,6 @@ public sealed class IndexModel(
     /// password ("scdb"). Only then does the UI display the password hint, so a customized
     /// password is never rendered into the page.
     /// </summary>
-    public bool IsWellKnownDefaultPasswordInUse =>
-        string.Equals(_options.DefaultDatabasePassword, "scdb", StringComparison.Ordinal);
-
     public int QueryTimeoutSeconds => _options.QueryTimeoutSeconds;
 
     public int ResultRowLimit => _options.ResultRowLimit;
@@ -210,6 +236,7 @@ public sealed class IndexModel(
             await _transactionService.ClearAsync(HttpContext.RequestAborted).ConfigureAwait(false);
             var session = await _viewerConnectionService.ConnectAsync(Connection, HttpContext.RequestAborted).ConfigureAwait(false);
             await SaveRecentConnectionAsync(session, HttpContext.RequestAborted).ConfigureAwait(false);
+            await RememberPasswordAsync(session, Connection.Password).ConfigureAwait(false);
             ClearUserDisconnectedFlag();
             StatusMessage = $"Connected to {session.DisplayTarget}.";
             Query = CreateDefaultQuery();
@@ -221,6 +248,62 @@ public sealed class IndexModel(
             await LoadPageStateAsync(HttpContext.RequestAborted, preserveFormValues: true).ConfigureAwait(false);
             return Page();
         }
+    }
+
+    /// <summary>
+    /// Stores or forgets the password of the connection that was just opened (ADR-0006).
+    /// </summary>
+    /// <param name="session">Session that was opened.</param>
+    /// <param name="password">Password that was used.</param>
+    /// <returns>A task that completes when the vault is updated.</returns>
+    private async Task RememberPasswordAsync(ViewerSessionState session, string password)
+    {
+        string? targetKey = ConnectionTargetKey.Build(session);
+        if (targetKey is null)
+        {
+            return;
+        }
+
+        if (RememberPassword && !string.IsNullOrEmpty(password))
+        {
+            await _credentials
+                .RecordAsync(targetKey, session.Name, password, CredentialSource.User, HttpContext.RequestAborted)
+                .ConfigureAwait(false);
+            return;
+        }
+
+        await _credentialStore.ForgetAsync(targetKey, HttpContext.RequestAborted).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Marks a generated password as seen by the user, so the one-time reveal banner disappears.
+    /// </summary>
+    /// <param name="targetKey">Credential-free connection identity.</param>
+    /// <returns>The viewer page result.</returns>
+    public async Task<IActionResult> OnPostDismissRevealAsync(string targetKey)
+    {
+        if (!string.IsNullOrWhiteSpace(targetKey))
+        {
+            await _credentialStore.MarkRevealedAsync(targetKey, HttpContext.RequestAborted).ConfigureAwait(false);
+        }
+
+        return RedirectToPage();
+    }
+
+    /// <summary>
+    /// Removes a stored password. The database and the password it is encrypted with are untouched.
+    /// </summary>
+    /// <param name="targetKey">Credential-free connection identity.</param>
+    /// <returns>The viewer page result.</returns>
+    public async Task<IActionResult> OnPostForgetPasswordAsync(string targetKey)
+    {
+        if (!string.IsNullOrWhiteSpace(targetKey))
+        {
+            await _credentialStore.ForgetAsync(targetKey, HttpContext.RequestAborted).ConfigureAwait(false);
+            StatusMessage = "The stored password was removed. The database itself is untouched.";
+        }
+
+        return RedirectToPage();
     }
 
     /// <summary>
@@ -243,7 +326,17 @@ public sealed class IndexModel(
                 return Page();
             }
 
-            await _sampleDatabaseCatalog.EnsureSampleAsync(sample.Name, HttpContext.RequestAborted).ConfigureAwait(false);
+            DatabaseCredential credential = await _credentials
+                .EnsureSampleAsync(sample.Name, HttpContext.RequestAborted)
+                .ConfigureAwait(false);
+            if (!credential.IsKnown)
+            {
+                ErrorMessage = $"The credential vault has no password for '{sample.DisplayName}'. Connect to it manually and store the master password.";
+                await LoadPageStateAsync(HttpContext.RequestAborted, preserveFormValues: true).ConfigureAwait(false);
+                return Page();
+            }
+
+            await _sampleDatabaseCatalog.EnsureSampleAsync(sample.Name, credential.Password!, HttpContext.RequestAborted).ConfigureAwait(false);
 
             var path = _sampleDatabaseCatalog.GetSampleDatabasePath(sample.Name);
             Connection = new ConnectionRequest
@@ -253,7 +346,7 @@ public sealed class IndexModel(
                 LocalDatabasePath = path,
                 LocalStorageMode = sample.StorageMode,
                 LocalReadOnly = false,
-                Password = _options.DefaultDatabasePassword
+                Password = credential.Password ?? string.Empty
             };
 
             await _transactionService.ClearAsync(HttpContext.RequestAborted).ConfigureAwait(false);
@@ -358,6 +451,11 @@ public sealed class IndexModel(
             await _transactionService.ClearAsync(HttpContext.RequestAborted).ConfigureAwait(false);
             var session = await _viewerConnectionService.ConnectAsync(Connection, HttpContext.RequestAborted).ConfigureAwait(false);
             await SaveRecentConnectionAsync(session, HttpContext.RequestAborted).ConfigureAwait(false);
+            // A database the user just created with this password: keep it in the vault so the studio can
+            // reconnect without asking again (ADR-0006).
+            await _credentials
+                .RecordAsync($"local:{fullPath}", session.Name, NewDatabasePassword, CredentialSource.User, HttpContext.RequestAborted)
+                .ConfigureAwait(false);
             ClearUserDisconnectedFlag();
             Query = CreateDefaultQuery();
             StatusMessage = $"Database '{session.Name}' created and connected.";
@@ -898,6 +996,12 @@ public sealed class IndexModel(
         AvailableSamples = _sampleDatabaseCatalog.ListSamples();
         DefaultDatabasePath = _sampleDatabaseCatalog.GetDefaultDatabasePath();
 
+        IReadOnlyList<StoredCredential> storedCredentials = await _credentialStore.ListAsync(cancellationToken).ConfigureAwait(false);
+        StoredCredentials = storedCredentials;
+        PendingReveals = await _credentialStore.GetPendingRevealsAsync(cancellationToken).ConfigureAwait(false);
+        IsWellKnownDefaultPasswordInUse = storedCredentials.Any(credential =>
+            credential.Source == CredentialSource.MigratedLegacyDefault);
+
         ActiveSession = _viewerConnectionService.GetCurrentSession();
         ActiveTransaction = _transactionService.GetActiveTransaction();
 
@@ -1195,7 +1299,13 @@ public sealed class IndexModel(
     {
         try
         {
-            await _sampleDatabaseCatalog.EnsureDefaultDatabaseAsync(cancellationToken).ConfigureAwait(false);
+            DatabaseCredential credential = await _credentials.EnsureDefaultAsync(cancellationToken).ConfigureAwait(false);
+            if (!credential.IsKnown)
+            {
+                ErrorMessage = $"The credential vault has no password for the default database '{_options.DefaultDatabaseName}'. Enter the master password to connect.";
+                await LoadPageStateAsync(cancellationToken, preserveFormValues: true).ConfigureAwait(false);
+                return;
+            }
 
             Connection = new ConnectionRequest
             {
@@ -1204,7 +1314,7 @@ public sealed class IndexModel(
                 LocalDatabasePath = _sampleDatabaseCatalog.GetDefaultDatabasePath(),
                 LocalStorageMode = DatabaseStorageMode.Directory,
                 LocalReadOnly = false,
-                Password = _options.DefaultDatabasePassword
+                Password = credential.Password ?? string.Empty
             };
 
             await _transactionService.ClearAsync(cancellationToken).ConfigureAwait(false);

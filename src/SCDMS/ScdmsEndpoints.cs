@@ -130,10 +130,14 @@ internal static class ScdmsEndpoints
             MasterPasswordChangeRequest request,
             IDatabaseAccountService accountService,
             IViewerConnectionService connectionService,
+            IConnectionCredentialStore credentialStore,
             CancellationToken cancellationToken) =>
         {
             try
             {
+                ViewerSessionState? session = connectionService.GetCurrentSession();
+                string? targetKey = ConnectionTargetKey.Build(session);
+
                 MasterPasswordChangeOutcome outcome = await accountService
                     .ChangeMasterPasswordAsync(request.CurrentPassword, request.NewPassword, cancellationToken)
                     .ConfigureAwait(false);
@@ -142,7 +146,21 @@ internal static class ScdmsEndpoints
                     return Results.Conflict(new { error = outcome.Error ?? "The master password could not be changed." });
                 }
 
-                await connectionService.DisconnectAsync(cancellationToken).ConfigureAwait(false);
+                // ADR-0006: the vault follows the rotation, otherwise the studio would keep trying the old
+                // password on the next start. The session was reopened by the account service with the new key.
+                if (session is not null && targetKey is not null)
+                {
+                    await credentialStore
+                        .StoreAsync(
+                            targetKey,
+                            session.Name,
+                            request.NewPassword,
+                            CredentialSource.Rotated,
+                            revealed: true,
+                            cancellationToken)
+                        .ConfigureAwait(false);
+                }
+
                 return Results.Json(outcome);
             }
             catch (InvalidOperationException exception)

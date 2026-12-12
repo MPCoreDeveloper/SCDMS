@@ -113,6 +113,13 @@ Browser E2E tests use Playwright with xUnit.net v3; see [tests/SCDMS.E2E](tests/
 3. The [Docker workflow](.github/workflows/docker-publish.yml) builds the container image (`ghcr.io/mpcoredeveloper/scdms`) for `linux/amd64` + `linux/arm64`.
 4. The [NuGet workflow](.github/workflows/publish-nuget.yml) packs `SCDMS.Aspire.Hosting` and publishes it to NuGet.org via **trusted publishing**: the job requests a GitHub OIDC token, [`NuGet/login`](https://github.com/NuGet/login) exchanges it for a short-lived (1 hour, single-use) nuget.org API key, and that key pushes the package + symbols. Nothing secret is stored — not an `NUGET_API_KEY`, not even the account name: that comes from the optional `NUGET_USER` repository variable and defaults to `MPCoreDeveloper`, exactly like SharpCoreDB's `publish.yml`. The nuget.org policy is bound to the file name `publish-nuget.yml`, owner `MPCoreDeveloper` and repository `SCDMS`. Manual runs (`workflow_dispatch`) accept a `version` and a `dry_run` flag that validates the OIDC exchange without pushing. See [docs/nuget-publishing.md](docs/nuget-publishing.md) for troubleshooting.
 
+## Database passwords
+
+SCDMS generates a strong password for every database it creates and keeps it in an OS-protected credential
+vault (`vault.json` next to the data), so there is no well-known default anymore. The generated password is
+shown once in the studio; the connection form can remember passwords you type, and the vault can forget them
+again. See [docs/security.md](docs/security.md) and [ADR-0006](docs/adr/0006-credential-vault.md).
+
 ## Docker & gRPC deployments
 
 SCDMS is container-ready and talks to SharpCoreDB **exclusively over gRPC** in server mode.

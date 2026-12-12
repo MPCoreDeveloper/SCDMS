@@ -35,15 +35,27 @@ public interface ISampleDatabaseCatalog
     /// <summary>
     /// Creates the default local database when it does not exist yet.
     /// </summary>
+    /// <param name="password">Master password to create the database with.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>A task that completes once the default database exists.</returns>
-    Task EnsureDefaultDatabaseAsync(CancellationToken cancellationToken = default);
+    Task EnsureDefaultDatabaseAsync(string password, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Creates a sample database when it does not exist yet.
     /// </summary>
     /// <param name="sampleName">Sample database name.</param>
+    /// <param name="password">Master password to create the database with.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>A task that completes once the sample database exists.</returns>
-    Task EnsureSampleAsync(string sampleName, CancellationToken cancellationToken = default);
+    Task EnsureSampleAsync(string sampleName, string password, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Tests whether an existing database can be opened with a password, without changing anything.
+    /// Used by the credential vault to migrate a legacy default password (ADR-0006).
+    /// </summary>
+    /// <param name="path">Database path (directory layout) or file (single-file layout).</param>
+    /// <param name="password">Master password to test.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>True when the database opens read-only with that password.</returns>
+    Task<bool> CanOpenAsync(string path, string password, CancellationToken cancellationToken = default);
 }

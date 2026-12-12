@@ -80,7 +80,7 @@ public sealed class SampleDatabaseCatalog(IOptions<ScdmsOptions> options) : ISam
         ];
     }
 
-    public async Task EnsureDefaultDatabaseAsync(CancellationToken cancellationToken = default)
+    public async Task EnsureDefaultDatabaseAsync(string password, CancellationToken cancellationToken = default)
     {
         var defaultPath = GetDefaultDatabasePath();
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -92,7 +92,7 @@ public sealed class SampleDatabaseCatalog(IOptions<ScdmsOptions> options) : ISam
                 return;
             }
 
-            await EnsureDatabaseAsync(defaultPath, _options.DefaultDatabasePassword, BuildScript(ScdbWelcomeScript), cancellationToken).ConfigureAwait(false);
+            await EnsureDatabaseAsync(defaultPath, password, BuildScript(ScdbWelcomeScript), cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -100,7 +100,7 @@ public sealed class SampleDatabaseCatalog(IOptions<ScdmsOptions> options) : ISam
         }
     }
 
-    public async Task EnsureSampleAsync(string sampleName, CancellationToken cancellationToken = default)
+    public async Task EnsureSampleAsync(string sampleName, string password, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sampleName);
 
@@ -121,7 +121,7 @@ public sealed class SampleDatabaseCatalog(IOptions<ScdmsOptions> options) : ISam
             }
 
             var script = normalized == ContosoSampleName ? ContosoScript : AdventureWorksScript;
-            await EnsureDatabaseAsync(path, _options.DefaultDatabasePassword, BuildScript(script), cancellationToken).ConfigureAwait(false);
+            await EnsureDatabaseAsync(path, password ?? _options.DefaultDatabasePassword, BuildScript(script), cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -129,9 +129,47 @@ public sealed class SampleDatabaseCatalog(IOptions<ScdmsOptions> options) : ISam
         }
     }
 
+    /// <inheritdoc />
+    public async Task<bool> CanOpenAsync(string path, string password, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (string.IsNullOrWhiteSpace(password))
+        {
+            return false;
+        }
+
+        var connectionString = new SharpCoreDBConnectionStringBuilder
+        {
+            Path = path,
+            Password = password,
+            // Read-only on purpose: probing a password must never migrate or rewrite the database.
+            ReadOnly = true,
+            Cache = "Private"
+        }.ConnectionString;
+
+        try
+        {
+            await using var connection = new SharpCoreDBConnection(connectionString);
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
     private static async Task EnsureDatabaseAsync(string path, string password, string[] statements, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(password))
+        {
+            // ADR-0006: SCDMS never falls back to a well-known default password. The credential vault
+            // generates one for every database SCDMS creates.
+            throw new ArgumentException(
+                "A master password is required to create a database; SCDMS generates one through the credential vault.",
+                nameof(password));
+        }
 
         // Only remove the directory on failure when we created it ourselves. A directory that
         // already existed (e.g. a user's own database at the same path, without a seed marker)

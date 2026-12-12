@@ -69,15 +69,18 @@ public static class ScdmsMcpServer
         app.MapMcp("/mcp");
 
         using IServiceScope scope = app.Services.CreateScope();
+        string? localPassword = null;
         if (McpConnectionBootstrap.UsesDefaultLocalDatabase(scdmsOptions))
         {
-            await scope.ServiceProvider.GetRequiredService<ISampleDatabaseCatalog>()
-                .EnsureDefaultDatabaseAsync()
+            DatabaseCredential credential = await scope.ServiceProvider
+                .GetRequiredService<DatabaseCredentialBootstrap>()
+                .EnsureDefaultAsync()
                 .ConfigureAwait(false);
+            localPassword = credential.Password;
         }
 
         InMemoryConnectionSessionStore store = app.Services.GetRequiredService<InMemoryConnectionSessionStore>();
-        new ConnectionRegistry(store).Upsert(McpConnectionBootstrap.BuildSession(scdmsOptions, mcpOptions));
+        new ConnectionRegistry(store).Upsert(McpConnectionBootstrap.BuildSession(scdmsOptions, mcpOptions, localPassword));
     }
 
     private static async Task RunStdioAsync(ScdmsOptions scdmsOptions, McpOptions mcpOptions)
@@ -130,15 +133,18 @@ public static class ScdmsMcpServer
         try
         {
             using IServiceScope scope = host.Services.CreateScope();
+            string? localPassword = null;
             if (McpConnectionBootstrap.UsesDefaultLocalDatabase(scdmsOptions))
             {
-                await scope.ServiceProvider.GetRequiredService<ISampleDatabaseCatalog>()
-                    .EnsureDefaultDatabaseAsync()
+                DatabaseCredential credential = await scope.ServiceProvider
+                    .GetRequiredService<DatabaseCredentialBootstrap>()
+                    .EnsureDefaultAsync()
                     .ConfigureAwait(false);
+                localPassword = credential.Password;
             }
 
             scope.ServiceProvider.GetRequiredService<IConnectionRegistry>()
-                .Upsert(McpConnectionBootstrap.BuildSession(scdmsOptions, mcpOptions));
+                .Upsert(McpConnectionBootstrap.BuildSession(scdmsOptions, mcpOptions, localPassword));
         }
         catch (Exception exception)
         {

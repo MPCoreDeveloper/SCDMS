@@ -63,10 +63,9 @@ internal static class ScdmsStartup
         builder.Services.Configure<ScdmsOptions>(builder.Configuration.GetSection(ScdmsOptions.SectionName));
         builder.Services.AddHttpContextAccessor();
 
-        Directory.CreateDirectory(Path.Combine(ScdmsPaths.RootDirectory, "dataprotection"));
-        builder.Services.AddDataProtection()
-            .SetApplicationName("SCDMS")
-            .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(ScdmsPaths.RootDirectory, "dataprotection")));
+        // Credential vault + the shared Data Protection key ring (ADR-0006). Keys live under the SCDMS
+        // data root so they survive container restarts and are shared with the MCP host.
+        builder.Services.AddScdmsCredentialVault();
 
         // Reverse-proxy deployments (container + TLS-terminating proxy) need SCDMS to trust
         // X-Forwarded-For/X-Forwarded-Proto so redirects, CSP and scheme checks stay correct.

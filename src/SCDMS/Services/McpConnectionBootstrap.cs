@@ -9,7 +9,7 @@ namespace Scdms.Services;
 /// </summary>
 public static class McpConnectionBootstrap
 {
-    public static ViewerSessionState BuildSession(ScdmsOptions options, McpOptions mcp)
+    public static ViewerSessionState BuildSession(ScdmsOptions options, McpOptions mcp, string? localPassword = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(mcp);
@@ -40,7 +40,8 @@ public static class McpConnectionBootstrap
             LocalStorageMode = DatabaseStorageMode.Directory,
             LocalReadOnly = mcp.ReadOnly,
             SafeModeEnabled = true,
-            Password = options.DefaultDatabasePassword,
+            // ADR-0006: the caller resolves this from the credential vault; SCDMS has no default password.
+            Password = localPassword ?? string.Empty,
             ConnectedAtUtc = DateTimeOffset.UtcNow
         };
     }
