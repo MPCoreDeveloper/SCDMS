@@ -524,16 +524,30 @@ public sealed class BrowserSmokeTests : IAsyncLifetime
         IPage page = _page ?? throw new InvalidOperationException("Playwright page was not initialized.");
         ScdmsTestServer server = _server ?? throw new InvalidOperationException("SCDMS test server was not initialized.");
 
+        // Bootstrap the browser session through the connect page first: /studio redirects to /Index
+        // while the session has no connection, and the Index page is what connects the seeded "scdb"
+        // database. Waiting for that explicitly keeps this test independent of that redirect chain —
+        // a raw APIRequest could otherwise beat the session cookie the chain just set, and the data
+        // endpoints resolve the active connection from the session (Chromium-only failure in
+        // run 48995298946).
+        await page.GotoAsync(server.BaseUrl, new PageGotoOptions
+        {
+            WaitUntil = WaitUntilState.DOMContentLoaded
+        });
         await page.GotoAsync($"{server.BaseUrl}/studio", new PageGotoOptions
         {
             WaitUntil = WaitUntilState.DOMContentLoaded
         });
+        await EnsureSingleConnectionActiveAsync(page, server);
+
         await page.WaitForFunctionAsync(
             "() => document.querySelectorAll('#studio-table-list button[data-studio-table]').length > 0");
 
         IAPIResponse apiResponse = await page.APIRequest.GetAsync(
             $"{server.BaseUrl}/api/data/table?name=welcome&limit=2&orderBy=id&descending=true");
-        Assert.True(apiResponse.Ok);
+        Assert.True(
+            apiResponse.Ok,
+            $"GET /api/data/table failed with HTTP {apiResponse.Status}: {await apiResponse.TextAsync()}");
         using JsonDocument apiDocument = JsonDocument.Parse(await apiResponse.TextAsync());
         JsonElement apiPage = apiDocument.RootElement;
         Assert.Equal("welcome", apiPage.GetProperty("table").GetString());
@@ -718,6 +732,74 @@ public sealed class BrowserSmokeTests : IAsyncLifetime
         Assert.True(File.Exists(backupPath));
 
         Assert.Empty(_browserErrors);
+    }
+
+    /// <summary>
+    /// Waits until the browser session is bound to the server, asserts the seeded default database is
+    /// the only open connection and makes that connection the active one.
+    /// </summary>
+    /// <remarks>
+    /// The data endpoints resolve the active connection from the browser session, so a test that hits
+    /// them directly has to establish the session and the active connection itself instead of relying
+    /// on what the shell happened to render. Returns the id of the connection that is now active.
+    /// </remarks>
+    private static async Task<Guid> EnsureSingleConnectionActiveAsync(IPage page, ScdmsTestServer server)
+    {
+        IAPIResponse? listed = null;
+        for (int attempt = 0; attempt < 100; attempt++)
+        {
+            listed = await page.APIRequest.GetAsync($"{server.BaseUrl}/api/connections");
+            if (listed.Ok)
+            {
+                break;
+            }
+
+            await Task.Delay(100);
+        }
+
+        if (listed is null || !listed.Ok)
+        {
+            throw new InvalidOperationException(
+                $"GET /api/connections did not succeed for this browser session (HTTP {listed?.Status}). "
+                + $"Body: {(listed is null ? "<none>" : await listed.TextAsync())}");
+        }
+
+        using JsonDocument document = JsonDocument.Parse(await listed.TextAsync());
+        JsonElement root = document.RootElement;
+        JsonElement connection = Assert.Single(root.GetProperty("connections").EnumerateArray());
+        Guid connectionId = connection.GetProperty("id").GetGuid();
+
+        JsonElement activeConnectionId = root.GetProperty("activeConnectionId");
+        if (activeConnectionId.ValueKind == JsonValueKind.String
+            && activeConnectionId.GetGuid() == connectionId)
+        {
+            return connectionId;
+        }
+
+        string token = await page
+            .Locator("meta[name='scdb-request-verification-token']")
+            .GetAttributeAsync("content") ?? string.Empty;
+        IAPIResponse activated = await page.APIRequest.PostAsync(
+            $"{server.BaseUrl}/api/connections/{connectionId}/activate",
+            new APIRequestContextOptions
+            {
+                Headers = new Dictionary<string, string>
+                {
+                    ["RequestVerificationToken"] = token
+                }
+            });
+        Assert.Equal(204, activated.Status);
+
+        // The shell renders the dropdown from the server state, so reload it to pick up the switch.
+        await page.GotoAsync($"{server.BaseUrl}/studio", new PageGotoOptions
+        {
+            WaitUntil = WaitUntilState.DOMContentLoaded
+        });
+        await page.WaitForFunctionAsync(
+            "(id) => document.getElementById('studio-connection-select')?.value === id",
+            connectionId.ToString());
+
+        return connectionId;
     }
 
     private static async Task<JsonElement> WaitForExecutionAsync(IPage page, string baseUrl, Guid executionId)
