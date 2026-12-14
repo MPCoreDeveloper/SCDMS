@@ -45,7 +45,7 @@
     <!-- The Aspire hosting integration moves with them to 2.3.11: 2.1.4 required Aspire.Hosting
          13.6.5 exactly, while 2.2.0+ (2.3.11 included) requires 17.0.0, so SCDMS pins Aspire.Hosting
          17.0.1 (see the ItemGroup below). -->
-    <SharpCoreDBAspireVersion>2.3.11</SharpCoreDBAspireVersion>
+    <SharpCoreDBAspireVersion>2.3.12</SharpCoreDBAspireVersion>
     <!-- Official Model Context Protocol C# SDK (stable 2.4.1). ModelContextProtocol carries the
          server/client + hosting/DI extensions; ModelContextProtocol.AspNetCore adds the HTTP
          (Streamable HTTP) transport used by the optional /mcp endpoint. -->
