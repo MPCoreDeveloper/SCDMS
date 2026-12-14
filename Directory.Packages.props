@@ -41,7 +41,7 @@
          moves together. -->
     <SharpCoreDBVersion>2.3.11</SharpCoreDBVersion>
     <!-- The network client follows the published 2.3.11 server image. -->
-    <SharpCoreDBClientVersion>2.3.11</SharpCoreDBClientVersion>
+    <SharpCoreDBClientVersion>2.3.12</SharpCoreDBClientVersion>
     <!-- The Aspire hosting integration moves with them to 2.3.11: 2.1.4 required Aspire.Hosting
          13.6.5 exactly, while 2.2.0+ (2.3.11 included) requires 17.0.0, so SCDMS pins Aspire.Hosting
          17.0.1 (see the ItemGroup below). -->
