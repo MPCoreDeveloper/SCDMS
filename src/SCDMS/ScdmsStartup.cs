@@ -131,6 +131,8 @@ builder.Services.AddScoped<ICatalogService, CatalogService>();
         builder.Services.AddScoped<ITableDataService, TableDataService>();
         builder.Services.AddScoped<ITableDataEditService, TableDataEditService>();
         builder.Services.AddScoped<ITableDesignerService, TableDesignerService>();
+        builder.Services.AddScoped<ISqlScriptExportService, SqlScriptExportService>();
+        builder.Services.AddScoped<ISqlScriptImportService, SqlScriptImportService>();
         builder.Services.AddScoped<IDatabaseAccountService, DatabaseAccountService>();
         builder.Services.AddScoped<IDatabaseStorageConversionService, DatabaseStorageConversionService>();
         builder.Services.AddScoped<IDatabaseBackupService, DatabaseBackupService>();

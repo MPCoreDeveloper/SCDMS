@@ -29,6 +29,7 @@ internal static class ScdmsEndpoints
         MapExecutionEvents(app);
         MapExecutionCancel(app);
         MapExports(app);
+        MapSqlImport(app);
         MapConnections(app);
         MapWorkspaceRead(app);
         MapWorkspaceSave(app);
@@ -553,6 +554,7 @@ internal static class ScdmsEndpoints
                     || context.Request.Path.StartsWithSegments("/api/connections")
                     || context.Request.Path.StartsWithSegments("/api/data")
                     || context.Request.Path.StartsWithSegments("/api/schema")
+                    || context.Request.Path.StartsWithSegments("/api/import")
                     // Engine operations that write files or credentials: a backup, a storage conversion,
                     // a user removal and both password rotations are all POST/DELETE here.
                     || context.Request.Path.StartsWithSegments("/api/database"))
@@ -713,7 +715,153 @@ internal static class ScdmsEndpoints
     private static void MapExports(WebApplication app)
     {
         app.MapGet("/api/exports/{executionId:guid}/{statementIndex:int}", HandleExportAsync);
+        // Whole-database SQL script export in a chosen dialect (ANSI, T-SQL, PostgreSQL, MySQL).
+        app.MapGet("/api/exports/sql", HandleSqlExportAsync);
+    }
 
+    private static void MapSqlImport(WebApplication app)
+    {
+        // Runs a SQL script file against the active connection statement by statement. The browser
+        // reads the file and posts its text; the script is bounded by MaxSqlImportBytes and
+        // MaxSqlImportStatements, and Safe Mode requires an explicit confirmation for destructive
+        // statements.
+        app.MapPost("/api/import/sql", async (
+            SqlImportRequest request,
+            HttpContext context,
+            CancellationToken cancellationToken) =>
+        {
+            try
+            {
+                ISqlScriptImportService importService =
+                    context.RequestServices.GetRequiredService<ISqlScriptImportService>();
+                SqlImportResult result = await importService
+                    .ImportAsync(request, cancellationToken)
+                    .ConfigureAwait(false);
+                context.Response.Headers.CacheControl = NoStore;
+                return Results.Json(result);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (InvalidOperationException exception)
+            {
+                return Results.Conflict(new { error = exception.Message });
+            }
+            catch (ArgumentException exception)
+            {
+                return Results.BadRequest(new { error = exception.Message });
+            }
+        });
+    }
+
+    private static async Task<IResult> HandleSqlExportAsync(
+        string? dialect,
+        string? schema,
+        string? data,
+        HttpContext context)
+    {
+        ISqlScriptExportService exportService =
+            context.RequestServices.GetRequiredService<ISqlScriptExportService>();
+        string dialectId;
+        try
+        {
+            dialectId = SqlExportDialect.Parse(dialect ?? SqlExportDialect.Ansi).Id;
+        }
+        catch (ArgumentException exception)
+        {
+            return Results.BadRequest(new { error = exception.Message });
+        }
+
+        if (!TryParseQueryFlag(schema, defaultValue: true, out bool includeSchema)
+            || !TryParseQueryFlag(data, defaultValue: true, out bool includeData))
+        {
+            return Results.BadRequest(new { error = "Use schema=true|false and data=true|false." });
+        }
+
+        if (!includeSchema && !includeData)
+        {
+            return Results.BadRequest(new { error = "Choose schema, data or both for the export." });
+        }
+
+        try
+        {
+            SpooledSqlExport export = await exportService
+                .CreateAsync(
+                    new SqlScriptExportRequest
+                    {
+                        Dialect = dialectId,
+                        IncludeSchema = includeSchema,
+                        IncludeData = includeData
+                    },
+                    context.RequestAborted)
+                .ConfigureAwait(false);
+            context.Response.Headers.CacheControl = NoStore;
+            context.Response.Headers["X-SCDMS-Export-Dialect"] = export.Dialect;
+            context.Response.Headers["X-SCDMS-Export-Rows"] = export.Rows.ToString(CultureInfo.InvariantCulture);
+            context.Response.Headers["X-SCDMS-Export-Bytes"] = export.Bytes.ToString(CultureInfo.InvariantCulture);
+            return Results.Stream(
+                output => WriteSqlExportStreamAsync(output, export, exportService, context.RequestAborted),
+                export.ContentType,
+                export.FileName);
+        }
+        catch (ExportLimitExceededException exception)
+        {
+            return Results.Json(new { error = exception.Message }, statusCode: StatusCodes.Status413PayloadTooLarge);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Results.Conflict(new { error = exception.Message });
+        }
+        catch (ArgumentException exception)
+        {
+            return Results.BadRequest(new { error = exception.Message });
+        }
+    }
+
+    private static bool TryParseQueryFlag(string? value, bool defaultValue, out bool result)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            result = defaultValue;
+            return true;
+        }
+
+        if (bool.TryParse(value, out bool parsed))
+        {
+            result = parsed;
+            return true;
+        }
+
+        result = defaultValue;
+        return false;
+    }
+
+    private static async Task WriteSqlExportStreamAsync(
+        Stream output,
+        SpooledSqlExport export,
+        ISqlScriptExportService exportService,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using FileStream file = new(
+                export.FilePath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read,
+                bufferSize: 64 * 1024,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+            await file.CopyToAsync(output, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            exportService.Delete(export);
+        }
     }
 
     private static void MapConnections(WebApplication app)

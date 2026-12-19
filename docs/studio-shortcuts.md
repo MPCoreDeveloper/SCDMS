@@ -28,6 +28,8 @@ The palette is dynamically rebuilt on every open from the current state:
 - Show Objects, Saved Queries or Query History; refresh workspace
 - Show the Data activity or return to the query workspace
 - Show Capabilities, Backups, Database Accounts and the storage-layout conversion
+- Export SQL Script and Import SQL Script (the SQL File dialog; see
+  [sql-export-import.md](sql-export-import.md))
 - Cycle theme
 - Open the classic UI
 - Switch to any other open connection, with its display target as the hint

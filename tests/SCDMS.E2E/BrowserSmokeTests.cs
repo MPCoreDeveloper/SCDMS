@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Microsoft.Playwright;
 
@@ -829,6 +830,133 @@ public sealed class BrowserSmokeTests : IAsyncLifetime
             details.GetProperty("indexes").EnumerateArray().Select(index => index.GetString() ?? string.Empty),
             index => index.Contains("ix_e2e_designer_status", StringComparison.Ordinal));
         Assert.False(details.GetProperty("ddlIsApproximate").GetBoolean());
+
+        page.Response -= TrackFailure;
+        Assert.True(
+            _browserErrors.Count == 0,
+            $"browser errors: {string.Join(" | ", _browserErrors)} / failed responses: {string.Join(" | ", failures)}");
+    }
+
+    [Fact]
+    public async Task SqlFile_ExportsDialectsAndImportsAScript()
+    {
+        IPage page = _page ?? throw new InvalidOperationException("Playwright page was not initialized.");
+        ScdmsTestServer server = _server ?? throw new InvalidOperationException("SCDMS test server was not initialized.");
+        List<string> failures = [];
+        void TrackFailure(object? sender, IResponse response)
+        {
+            if (response.Status >= 400)
+            {
+                failures.Add($"{response.Status} {response.Url}");
+            }
+        }
+
+        page.Response += TrackFailure;
+        await page.GotoAsync($"{server.BaseUrl}/studio", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
+        await EnsureSingleConnectionActiveAsync(page, server);
+        await page.WaitForFunctionAsync(
+            "() => document.querySelectorAll('#studio-table-list button[data-studio-table]').length > 0");
+
+        // Each dialect must render the welcome table in its own shape: ANSI/PostgreSQL double quotes,
+        // T-SQL brackets with GO batches, MySQL backticks; schema and data sections are selectable.
+        string ansiSql = await page.EvaluateAsync<string>(@"
+            async () => {
+                const response = await fetch('/api/exports/sql?dialect=ansi&schema=true&data=true');
+                return response.ok ? await response.text() : 'HTTP ' + response.status + ' ' + (await response.text()).slice(0, 600);
+            }");
+        Assert.Contains("-- Dialect: ANSI SQL (SharpCoreDB) (ansi)", ansiSql, StringComparison.Ordinal);
+        Assert.Contains("CREATE TABLE \"welcome\"", ansiSql, StringComparison.Ordinal);
+        Assert.Contains("INSERT INTO \"welcome\" (\"id\"", ansiSql, StringComparison.Ordinal);
+
+        string tsql = await page.EvaluateAsync<string>(@"
+            async () => {
+                const response = await fetch('/api/exports/sql?dialect=tsql&schema=true&data=false');
+                return response.ok ? await response.text() : 'HTTP ' + response.status;
+            }");
+        Assert.Contains("CREATE TABLE [welcome]", tsql, StringComparison.Ordinal);
+        Assert.Contains("GO", tsql, StringComparison.Ordinal);
+        Assert.DoesNotContain("INSERT INTO", tsql, StringComparison.Ordinal);
+
+        string mysql = await page.EvaluateAsync<string>(@"
+            async () => {
+                const response = await fetch('/api/exports/sql?dialect=mysql&schema=false&data=true');
+                return response.ok ? await response.text() : 'HTTP ' + response.status;
+            }");
+        Assert.DoesNotContain("CREATE TABLE", mysql, StringComparison.Ordinal);
+        Assert.Contains("INSERT INTO `welcome` (`id`", mysql, StringComparison.Ordinal);
+
+        string postgres = await page.EvaluateAsync<string>(@"
+            async () => {
+                const response = await fetch('/api/exports/sql?dialect=postgresql&schema=true&data=true');
+                return response.ok ? await response.text() : 'HTTP ' + response.status;
+            }");
+        Assert.Contains("CREATE TABLE \"welcome\"", postgres, StringComparison.Ordinal);
+        Assert.Contains("INSERT INTO \"welcome\" (\"id\"", postgres, StringComparison.Ordinal);
+
+        // The dialog drives both flows: a dialect export downloads a .sql file, and an uploaded script
+        // runs statement by statement after the confirmation prompt.
+        await page.Locator("#studio-sqlfile-open").ClickAsync();
+        ILocator dialog = page.Locator("#studio-sqlfile-dialog");
+        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+
+        await page.Locator("#studio-sql-export-dialect").SelectOptionAsync("mysql");
+        await page.Locator("#studio-sql-export-data").UncheckAsync();
+        IDownload download = await page.RunAndWaitForDownloadAsync(async () =>
+            await page.Locator("#studio-sql-export-start").ClickAsync());
+        Assert.Contains("mysql", download.SuggestedFilename, StringComparison.OrdinalIgnoreCase);
+        Assert.EndsWith(".sql", download.SuggestedFilename, StringComparison.OrdinalIgnoreCase);
+        string downloadPath = await download.PathAsync();
+        string downloadedSql = await File.ReadAllTextAsync(downloadPath, TestContext.Current.CancellationToken);
+        Assert.Contains("CREATE TABLE `welcome`", downloadedSql, StringComparison.Ordinal);
+        Assert.DoesNotContain("INSERT INTO", downloadedSql, StringComparison.Ordinal);
+
+        const string ImportScript =
+            "CREATE TABLE \"e2e_imported\" (\"id\" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, \"label\" TEXT NOT NULL);\n"
+            + "INSERT INTO \"e2e_imported\" (\"label\") VALUES ('first');\n"
+            + "INSERT INTO \"e2e_imported\" (\"label\") VALUES ('second');";
+        await page.Locator("#studio-sql-import-file").SetInputFilesAsync(new FilePayload
+        {
+            Name = "e2e-import.sql",
+            MimeType = "text/plain",
+            Buffer = Encoding.UTF8.GetBytes(ImportScript)
+        });
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-sql-import-start')?.disabled === false"
+            + " && document.getElementById('studio-sql-import-info')?.textContent?.includes('e2e-import.sql') === true");
+
+        bool importDialogSeen = false;
+        void AcceptImportDialog(object? sender, IDialog confirmDialog)
+        {
+            importDialogSeen = true;
+            _ = confirmDialog.AcceptAsync();
+        }
+
+        page.Dialog += AcceptImportDialog;
+        try
+        {
+            await page.Locator("#studio-sql-import-start").ClickAsync();
+            await page.WaitForFunctionAsync(
+                "() => document.getElementById('studio-sqlfile-status')?.textContent?.startsWith('Imported 3 statement(s)') === true");
+        }
+        finally
+        {
+            page.Dialog -= AcceptImportDialog;
+        }
+
+        Assert.True(importDialogSeen);
+        await page.WaitForFunctionAsync(
+            "() => document.querySelector('#studio-table-list button[data-studio-table=\"e2e_imported\"]') !== null");
+
+        string importedJson = await page.EvaluateAsync<string>(@"
+            async () => {
+                const response = await fetch('/api/data/table?name=e2e_imported&limit=10&orderBy=id');
+                return JSON.stringify(await response.json());
+            }");
+        using JsonDocument importedDocument = JsonDocument.Parse(importedJson);
+        JsonElement rows = importedDocument.RootElement.GetProperty("rows");
+        Assert.Equal(2, rows.GetArrayLength());
+        Assert.Equal("first", rows[0][1].GetString());
+        Assert.Equal("second", rows[1][1].GetString());
 
         page.Response -= TrackFailure;
         Assert.True(

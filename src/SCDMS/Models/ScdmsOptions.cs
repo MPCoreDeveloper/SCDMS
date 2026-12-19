@@ -22,6 +22,12 @@ public sealed class ScdmsOptions
     /// <summary>Maximum bytes written into one server-side export spool file.</summary>
     public long MaxExportBytes { get; set; } = 256L * 1024 * 1024;
 
+    /// <summary>Maximum size in bytes of a SQL script file accepted by the import endpoint.</summary>
+    public int MaxSqlImportBytes { get; set; } = 8 * 1024 * 1024;
+
+    /// <summary>Maximum statements accepted in one SQL script import.</summary>
+    public int MaxSqlImportStatements { get; set; } = 5000;
+
     /// <summary>
     /// Directory for temporary export spool files. When empty, uses
     /// &lt;DataDirectory&gt;/export-spool. Spool files are always deleted after the download.

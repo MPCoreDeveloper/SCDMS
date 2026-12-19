@@ -665,6 +665,8 @@
             { label: 'Show Capabilities', hint: '', action: () => document.getElementById('scdb-capabilities-toggle')?.click() },
             { label: 'Show Backups', hint: '', action: () => document.getElementById('studio-backups-open')?.click() },
             { label: 'New Table Designer', hint: 'Schema', action: () => document.getElementById('studio-designer-open')?.click() },
+            { label: 'Export SQL Script', hint: 'SQL File', action: () => document.getElementById('studio-sqlfile-open')?.click() },
+            { label: 'Import SQL Script', hint: 'SQL File', action: () => document.getElementById('studio-sqlfile-open')?.click() },
             { label: 'Show Database Accounts', hint: '', action: () => document.getElementById('studio-accounts-open')?.click() },
             { label: 'Convert Storage Layout', hint: 'Local', action: () => document.getElementById('studio-convert-open')?.click() },
             { label: 'Open Classic UI', hint: '', action: () => { window.location.href = '/'; } }
@@ -4029,6 +4031,155 @@
         setStudioMode('query');
         addTab(sql, title, '');
     });
+
+    // ── SQL file export / import (ANSI, T-SQL, PostgreSQL, MySQL) ──────────────
+    const sqlFileDialog = document.getElementById('studio-sqlfile-dialog');
+    const sqlExportDialect = document.getElementById('studio-sql-export-dialect');
+    const sqlExportSchema = document.getElementById('studio-sql-export-schema');
+    const sqlExportData = document.getElementById('studio-sql-export-data');
+    const sqlExportStart = document.getElementById('studio-sql-export-start');
+    const sqlImportFile = document.getElementById('studio-sql-import-file');
+    const sqlImportInfo = document.getElementById('studio-sql-import-info');
+    const sqlImportStart = document.getElementById('studio-sql-import-start');
+    const sqlFileStatus = document.getElementById('studio-sqlfile-status');
+    let sqlImportSelection = null;
+
+    function setSqlFileStatus(message, tone) {
+        if (!sqlFileStatus) {
+            return;
+        }
+        sqlFileStatus.textContent = message || '';
+        sqlFileStatus.dataset.tone = tone || '';
+    }
+
+    function startSqlExport() {
+        const includeSchema = Boolean(sqlExportSchema?.checked);
+        const includeData = Boolean(sqlExportData?.checked);
+        if (!includeSchema && !includeData) {
+            setSqlFileStatus('Choose schema, data or both for the export.', 'error');
+            return;
+        }
+
+        const dialect = sqlExportDialect?.value || 'ansi';
+        const url = `/api/exports/sql?dialect=${encodeURIComponent(dialect)}`
+            + `&schema=${includeSchema}&data=${includeData}`;
+        setSqlFileStatus(
+            `Export started (${dialect.toUpperCase()} dialect). The download begins once the script is ready.`,
+            'working');
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.rel = 'noopener';
+        anchor.style.display = 'none';
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+    }
+
+    async function readSqlImportFile(file) {
+        sqlImportSelection = null;
+        sqlImportStart?.setAttribute('disabled', 'disabled');
+        if (!file) {
+            if (sqlImportInfo) {
+                sqlImportInfo.textContent = 'No file selected.';
+            }
+            return;
+        }
+
+        try {
+            const text = await file.text();
+            sqlImportSelection = { name: file.name, size: file.size, sql: text };
+            if (sqlImportInfo) {
+                const kb = Math.max(1, Math.round(file.size / 1024));
+                sqlImportInfo.textContent = `${file.name} — ${kb} KB`;
+            }
+
+            sqlImportStart?.removeAttribute('disabled');
+            setSqlFileStatus('', '');
+        } catch (error) {
+            sqlImportSelection = null;
+            if (sqlImportInfo) {
+                sqlImportInfo.textContent = 'The file could not be read.';
+            }
+            setSqlFileStatus(error instanceof Error ? error.message : 'The file could not be read.', 'error');
+        }
+    }
+
+    async function importSqlFile() {
+        if (!sqlImportSelection) {
+            return;
+        }
+
+        if (!antiforgeryToken) {
+            setSqlFileStatus('Missing antiforgery token. Reload the page.', 'error');
+            return;
+        }
+
+        const target = document.querySelector('.studio-header__target')?.textContent?.trim() || 'the active database';
+        const kb = Math.max(1, Math.round(sqlImportSelection.size / 1024));
+        const confirmed = window.confirm(
+            `Import ${sqlImportSelection.name} (${kb} KB) into ${target}?\n\n`
+            + 'Statements run in order on the active connection and the import stops at the first error.');
+        if (!confirmed) {
+            return;
+        }
+
+        sqlImportStart?.setAttribute('disabled', 'disabled');
+        setSqlFileStatus('Importing…', 'working');
+        try {
+            const response = await fetch('/api/import/sql', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    RequestVerificationToken: antiforgeryToken
+                },
+                body: JSON.stringify({
+                    fileName: sqlImportSelection.name,
+                    sql: sqlImportSelection.sql,
+                    confirmDestructive: true
+                })
+            });
+            if (!response.ok) {
+                setSqlFileStatus(await readError(response, 'The import failed.'), 'error');
+                return;
+            }
+
+            const result = await response.json();
+            if (result.success) {
+                setSqlFileStatus(
+                    `Imported ${Number(result.totalStatements) || 0} statement(s) in `
+                    + `${Number(result.durationMs) || 0} ms (${Number(result.affectedRows) || 0} row(s) affected).`,
+                    'success');
+                await loadCatalog();
+                return;
+            }
+
+            const index = Number(result.failedStatementIndex) || 0;
+            const preview = result.failedStatementPreview ? ` Statement: ${result.failedStatementPreview}` : '';
+            setSqlFileStatus(
+                `Import stopped at statement ${index} of ${Number(result.totalStatements) || 0} `
+                + `(${Number(result.executedStatements) || 0} executed): ${result.error || 'unknown error'}.${preview}`,
+                'error');
+            if ((Number(result.executedStatements) || 0) > 0) {
+                await loadCatalog();
+            }
+        } catch (error) {
+            setSqlFileStatus(error instanceof Error ? error.message : 'The import failed.', 'error');
+        } finally {
+            sqlImportStart?.removeAttribute('disabled');
+        }
+    }
+
+    document.getElementById('studio-sqlfile-open')?.addEventListener('click', () => {
+        setSqlFileStatus('', '');
+        if (typeof sqlFileDialog?.showModal === 'function') {
+            sqlFileDialog.showModal();
+        }
+    });
+    document.getElementById('studio-sqlfile-close')?.addEventListener('click', () => sqlFileDialog?.close());
+    document.getElementById('studio-sqlfile-cancel')?.addEventListener('click', () => sqlFileDialog?.close());
+    sqlExportStart?.addEventListener('click', () => startSqlExport());
+    sqlImportFile?.addEventListener('change', () => { void readSqlImportFile(sqlImportFile.files?.[0] || null); });
+    sqlImportStart?.addEventListener('click', () => { void importSqlFile(); });
 })();
 
 

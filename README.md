@@ -5,6 +5,7 @@
 - 🔎 Table explorer & metadata browser (columns, primary/unique keys, `_rowid`, indexes, triggers, views and stored procedures)
 - 📊 Bounded data activity with sorting, typed filters, offset paging, staged cell/row/insert editing and atomic saves
 - 🧱 Table designer: typed columns, primary key, UNIQUE/CHECK/foreign keys and indexes with a live SQL preview
+- 📄 SQL file export/import: whole-database `.sql` scripts in ANSI, T-SQL, PostgreSQL or MySQL dialect, and statement-by-statement script import with a failure report
 - ⚡ SQL editor with multi-statement execution, named parameters, saved queries & history
 - 🔀 Local databases (directory or single-file `.scdb`) **and** remote SharpCoreDB servers (gRPC)
 - 💾 Backups: local snapshots/logical copies through the engine and server backups over the typed client
@@ -183,6 +184,7 @@ Requires the published images `ghcr.io/mpcoredeveloper/sharpcoredb-server` (publ
 
 - [Run & test guide — Docker Compose + .NET Aspire](docs/container-and-aspire-guide.md)
 - [Table designer](docs/table-designer.md)
+- [SQL file export and import](docs/sql-export-import.md)
 - [Asynchronous execution API](docs/execution-api.md)
 - [Backups and restore](docs/backups.md)
 - [Model Context Protocol (MCP) server](docs/mcp.md)

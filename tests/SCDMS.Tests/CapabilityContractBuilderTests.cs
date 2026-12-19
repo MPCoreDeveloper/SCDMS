@@ -50,6 +50,8 @@ public sealed class CapabilityContractBuilderTests
                 "schema.design",
                 "data.browse",
                 "data.edit", // NOSONAR(S1192): test-only fixture
+                "data.sql-export",
+                "data.sql-import",
                 "analytics.aggregations",
                 "search.fulltext",
                 "vector.search",
@@ -102,6 +104,13 @@ public sealed class CapabilityContractBuilderTests
         Assert.Equal(CapabilityState.Available, editData.Engine);
         Assert.Equal(CapabilityState.Available, editData.Studio);
         Assert.Contains("double-click", editData.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        FeatureCapability exportSql = GetFeature(contract, "data.sql-export");
+        Assert.True(exportSql.IsOffered);
+        Assert.Contains("ANSI", exportSql.Reason ?? string.Empty, StringComparison.Ordinal);
+
+        FeatureCapability importSql = GetFeature(contract, "data.sql-import");
+        Assert.True(importSql.IsOffered);
 
         FeatureCapability analytics = GetFeature(contract, "analytics.aggregations");
         Assert.False(analytics.IsOffered);
@@ -172,6 +181,13 @@ public sealed class CapabilityContractBuilderTests
         Assert.Equal(CapabilityState.Unavailable, editData.Studio);
         Assert.Contains("read-only", editData.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
 
+        // Export only reads, so it stays offered; import writes and must report the read-only blocker.
+        Assert.True(GetFeature(contract, "data.sql-export").IsOffered);
+        FeatureCapability importSql = GetFeature(contract, "data.sql-import");
+        Assert.False(importSql.IsOffered);
+        Assert.Equal(CapabilityState.Unavailable, importSql.Studio);
+        Assert.Contains("read-only", importSql.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
         // The engine can still copy the database, but SCDMS does not write a backup for a read-only
         // session, and the contract has to say so instead of silently offering it.
         FeatureCapability backup = GetFeature(contract, "admin.backup");
@@ -222,6 +238,9 @@ public sealed class CapabilityContractBuilderTests
         FeatureCapability editData = GetFeature(contract, "data.edit");
         Assert.True(editData.IsOffered);
         Assert.Contains("server transaction", editData.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        Assert.True(GetFeature(contract, "data.sql-export").IsOffered);
+        Assert.True(GetFeature(contract, "data.sql-import").IsOffered);
 
         FeatureCapability metrics = GetFeature(contract, "server.metrics");
         Assert.Equal(CapabilityState.Unknown, metrics.Engine);

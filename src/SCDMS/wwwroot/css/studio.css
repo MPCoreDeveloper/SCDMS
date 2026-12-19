@@ -1335,6 +1335,34 @@ body.studio-shell {
 }
 
 /* -- Table designer (create table + indexes, live DDL preview) ------------ */
+.studio-sqlfile-dialog {
+    width: min(560px, 94vw);
+}
+
+.studio-sqlfile-check {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    margin-top: 0.4rem;
+    font-size: 0.82rem;
+    color: inherit;
+    cursor: pointer;
+}
+
+.studio-sqlfile-status {
+    display: block;
+    margin-top: 0.4rem;
+    font-size: 0.8rem;
+    line-height: 1.4;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    color: var(--scdb-chrome-text-mute);
+}
+
+.studio-sqlfile-status[data-tone="error"] { color: var(--scdb-error); }
+.studio-sqlfile-status[data-tone="working"] { color: var(--scdb-warn); }
+.studio-sqlfile-status[data-tone="success"] { color: var(--scdb-ok); }
+
 .studio-designer-dialog {
     width: min(1040px, 96vw);
     max-width: 1040px;

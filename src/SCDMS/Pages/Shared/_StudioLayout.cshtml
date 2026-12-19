@@ -62,6 +62,11 @@
                     aria-haspopup="dialog" aria-controls="studio-designer-dialog">
                 New Table
             </button>
+            <button type="button" id="studio-sqlfile-open" class="studio-header__link"
+                    title="Export the database as a SQL script (ANSI, T-SQL, PostgreSQL, MySQL) or import a .sql file"
+                    aria-haspopup="dialog" aria-controls="studio-sqlfile-dialog">
+                SQL File
+            </button>
             <button type="button" id="studio-accounts-open" class="studio-header__link"
                     title="Database users and the master password (local connections)"
                     aria-haspopup="dialog" aria-controls="studio-accounts-dialog">
@@ -279,6 +284,58 @@
             </button>
             <button type="button" class="scdb-btn scdb-btn--primary" id="studio-designer-create" disabled>
                 Create table
+            </button>
+        </div>
+    </dialog>
+
+    <dialog id="studio-sqlfile-dialog" class="scdb-snippet-dialog studio-sqlfile-dialog" aria-label="SQL file export and import">
+        <div class="scdb-snippet-dialog__header">
+            <h3 class="scdb-no-margin">SQL File</h3>
+            <button type="button" class="scdb-snippet-dialog__close" id="studio-sqlfile-close" aria-label="Close">✕</button>
+        </div>
+        <div class="scdb-snippet-dialog__body">
+            <div class="scdb-form-group">
+                <div class="scdb-label">Export the active database as a .sql script</div>
+                <p class="scdb-text-muted scdb-text-12">
+                    Schema (tables in foreign-key order, indexes, views, procedures) and optional data (one
+                    INSERT per row) are generated from live metadata and streamed as a download. The ANSI
+                    export re-imports into SharpCoreDB; the other dialects map types, identifier quoting,
+                    literals and identity columns for their engine.
+                </p>
+                <label class="scdb-label" for="studio-sql-export-dialect">Dialect</label>
+                <select class="scdb-input" id="studio-sql-export-dialect">
+                    <option value="ansi" selected>ANSI SQL (SharpCoreDB)</option>
+                    <option value="tsql">T-SQL (SQL Server)</option>
+                    <option value="postgresql">PostgreSQL</option>
+                    <option value="mysql">MySQL</option>
+                </select>
+                <label class="studio-sqlfile-check" for="studio-sql-export-schema">
+                    <input type="checkbox" id="studio-sql-export-schema" checked />
+                    Include schema (tables, indexes, views, procedures)
+                </label>
+                <label class="studio-sqlfile-check" for="studio-sql-export-data">
+                    <input type="checkbox" id="studio-sql-export-data" checked />
+                    Include data (INSERT statements)
+                </label>
+            </div>
+            <div class="scdb-form-group">
+                <div class="scdb-label">Import a .sql script into the active connection</div>
+                <p class="scdb-text-muted scdb-text-12">
+                    Statements run in order on one dedicated connection and the import stops at the first
+                    error, reporting which statement failed. Re-import an ANSI export into a fresh database
+                    to restore schema and data.
+                </p>
+                <label class="scdb-label" for="studio-sql-import-file">SQL file</label>
+                <input type="file" class="scdb-input" id="studio-sql-import-file" accept=".sql,text/plain" />
+                <p class="scdb-text-muted scdb-text-12" id="studio-sql-import-info">No file selected.</p>
+            </div>
+            <output id="studio-sqlfile-status" class="studio-sqlfile-status" aria-live="polite"></output>
+        </div>
+        <div class="scdb-snippet-dialog__footer">
+            <button type="button" class="scdb-btn scdb-btn--secondary" id="studio-sqlfile-cancel">Close</button>
+            <button type="button" class="scdb-btn scdb-btn--secondary" id="studio-sql-export-start">Export .sql</button>
+            <button type="button" class="scdb-btn scdb-btn--primary" id="studio-sql-import-start" disabled>
+                Import script
             </button>
         </div>
     </dialog>

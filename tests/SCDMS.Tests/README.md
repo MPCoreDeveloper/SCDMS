@@ -26,6 +26,12 @@ dotnet test tests/SCDMS.Tests/SCDMS.Tests.csproj
   credential-free descriptors with per-connection capabilities.
 - `QueryExportServiceTests`: real SharpCoreDB CSV/JSON spooling, parameter binding, escaping, typed JSON,
   row limits and cleanup.
+- `SqlExportDialectTests`: dialect quoting, type mapping, identity placement, literals, defaults and
+  CHECK-expression re-quoting for ANSI, T-SQL, PostgreSQL and MySQL.
+- `SqlScriptWriterTests`: CREATE TABLE/INDEX/VIEW and INSERT generation from metadata, dependency order,
+  hidden-column filtering and SELECT ordering.
+- `SqlScriptImportServiceTests`: real SharpCoreDB script imports (schema, data, index), stop-at-first-error
+  reporting, Safe Mode confirmation, size/statement limits and read-only/no-session gating.
 - `TableDataServiceTests`: bounded read-only previews, identifier validation/quoting, sort directions,
   limit clamping, `hasMore` semantics and explicit editing-unavailable metadata.
 - `SchemaProbeTests`: SharpCoreDB 2.3.15 SQL contract for quoted identifiers, `LIMIT`/`OFFSET`, parameterized filters (`LIKE … ESCAPE`) and descending sorts.

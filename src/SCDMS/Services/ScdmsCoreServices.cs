@@ -55,6 +55,8 @@ public static class ScdmsCoreServices
         services.AddScoped<ITableDataService, TableDataService>();
         services.AddScoped<ITableDataEditService, TableDataEditService>();
         services.AddScoped<ITableDesignerService, TableDesignerService>();
+        services.AddScoped<ISqlScriptExportService, SqlScriptExportService>();
+        services.AddScoped<ISqlScriptImportService, SqlScriptImportService>();
     services.AddScoped<IDatabaseAccountService, DatabaseAccountService>();
     services.AddScoped<IDatabaseStorageConversionService, DatabaseStorageConversionService>();
         services.AddSingleton<CapabilityContractBuilder>();

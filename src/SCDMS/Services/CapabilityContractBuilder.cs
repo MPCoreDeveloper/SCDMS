@@ -99,6 +99,17 @@ public sealed class CapabilityContractBuilder
             CapabilityState.Available,
             EditStudioState(session, isServer),
             EditStudioReason(isServer, session.LocalReadOnly)),
+        Feature(
+            "data.sql-export",
+            CapabilityState.Available,
+            CapabilityState.Available,
+            "The SQL File dialog exports the whole database as a SQL script in ANSI, T-SQL, PostgreSQL or "
+            + "MySQL dialect (schema and/or data, one INSERT per row, streamed from a spool file)."),
+        Feature(
+            "data.sql-import",
+            CapabilityState.Available,
+            SqlImportStudioState(session),
+            SqlImportStudioReason(session)),
         Feature("analytics.aggregations", engineSqlState, CapabilityState.Unavailable, "The Analytics Studio is not implemented yet."),
         Feature("search.fulltext", CapabilityState.Available, CapabilityState.Unavailable, "Full-text search exists in the engine, but the SCDMS Search Studio is not implemented yet."),
         Feature("vector.search", CapabilityState.Unknown, CapabilityState.Unavailable, "VectorSearch is an optional package and not yet wired into this SCDMS build."),
@@ -239,6 +250,16 @@ public sealed class CapabilityContractBuilder
             ? "This local connection is read-only, so staged saves cannot be applied."
             : "Double-click a cell to stage an update, use × to stage a row delete or drop a new row, and Add row to stage an insert; Save applies the set atomically.";
     }
+
+    private static CapabilityState SqlImportStudioState(ViewerSessionState session) =>
+        session.ConnectionMode == ViewerConnectionMode.Local && session.LocalReadOnly
+            ? CapabilityState.Unavailable
+            : CapabilityState.Available;
+
+    private static string? SqlImportStudioReason(ViewerSessionState session) =>
+        session.ConnectionMode == ViewerConnectionMode.Local && session.LocalReadOnly
+            ? "This local connection is read-only, so a SQL script cannot be imported. Reopen it without Read-only."
+            : null;
 
     private static CapabilityState ServerMetricsEngineState(bool isServer) =>
         isServer ? CapabilityState.Unknown : CapabilityState.Unavailable;
