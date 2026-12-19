@@ -47,6 +47,7 @@ public sealed class CapabilityContractBuilderTests
                 "sql.transactions", // NOSONAR(S1192): test-only fixture
                 "sql.safe-mode",
                 "schema.metadata",
+                "schema.design",
                 "data.browse",
                 "data.edit", // NOSONAR(S1192): test-only fixture
                 "analytics.aggregations",
@@ -85,6 +86,12 @@ public sealed class CapabilityContractBuilderTests
         Assert.Equal(CapabilityState.Available, metadata.Engine);
         Assert.Equal(CapabilityState.Available, metadata.Studio);
         Assert.Contains("primary", metadata.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        FeatureCapability designSchema = GetFeature(contract, "schema.design");
+        Assert.True(designSchema.IsOffered);
+        Assert.Equal(CapabilityState.Available, designSchema.Engine);
+        Assert.Equal(CapabilityState.Available, designSchema.Studio);
+        Assert.Contains("CREATE TABLE", designSchema.Reason ?? string.Empty, StringComparison.Ordinal);
 
         FeatureCapability browseData = GetFeature(contract, "data.browse");
         Assert.True(browseData.IsOffered);

@@ -19,6 +19,7 @@ internal static class ScdmsEndpoints
         MapHealthAndCatalog(app);
         MapDataPreview(app);
         MapDataChanges(app);
+        MapTableDesigner(app);
         MapDatabaseAccounts(app);
         MapDatabaseStorageConversion(app);
         MapDatabaseBackups(app);
@@ -464,6 +465,81 @@ internal static class ScdmsEndpoints
 
     }
 
+    private static void MapTableDesigner(WebApplication app)
+    {
+        // The table designer validates a design against live metadata and scripts it as CREATE TABLE plus
+        // CREATE INDEX statements. Preview is read-only; create runs the script through the shared
+        // execution pipeline on the active connection.
+        app.MapPost("/api/schema/table/preview", async (
+            TableDesignRequest request,
+            HttpContext context,
+            ITableDesignerService designerService,
+            CancellationToken cancellationToken) =>
+        {
+            try
+            {
+                TableDesignPreview preview = await designerService
+                    .PreviewAsync(request, cancellationToken)
+                    .ConfigureAwait(false);
+                context.Response.Headers.CacheControl = NoStore;
+                return Results.Json(preview);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (InvalidOperationException exception)
+            {
+                return Results.Conflict(new { error = exception.Message });
+            }
+            catch (ArgumentException exception)
+            {
+                return Results.BadRequest(new { error = exception.Message });
+            }
+        });
+
+        app.MapPost("/api/schema/table", async (
+            TableDesignRequest request,
+            HttpContext context,
+            ITableDesignerService designerService,
+            CancellationToken cancellationToken) =>
+        {
+            try
+            {
+                TableDesignOutcome outcome = await designerService
+                    .CreateAsync(request, cancellationToken)
+                    .ConfigureAwait(false);
+                context.Response.Headers.CacheControl = NoStore;
+                if (outcome.Success)
+                {
+                    return Results.Json(outcome);
+                }
+
+                return outcome.Errors.Count > 0
+                    ? Results.BadRequest(new { error = outcome.Error, errors = outcome.Errors })
+                    : Results.BadRequest(new { error = outcome.Error ?? "The table could not be created." });
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (SafeModeViolationException exception)
+            {
+                return Results.Json(
+                    new { error = exception.Message, safeMode = exception.Violations },
+                    statusCode: StatusCodes.Status409Conflict);
+            }
+            catch (InvalidOperationException exception)
+            {
+                return Results.Conflict(new { error = exception.Message });
+            }
+            catch (ArgumentException exception)
+            {
+                return Results.BadRequest(new { error = exception.Message });
+            }
+        });
+    }
+
     private static void MapAntiforgery(WebApplication app)
     {
         // Minimal API antiforgery validation for mutating execution endpoints. The browser sends the token
@@ -476,6 +552,7 @@ internal static class ScdmsEndpoints
                     || context.Request.Path.StartsWithSegments("/api/workspace")
                     || context.Request.Path.StartsWithSegments("/api/connections")
                     || context.Request.Path.StartsWithSegments("/api/data")
+                    || context.Request.Path.StartsWithSegments("/api/schema")
                     // Engine operations that write files or credentials: a backup, a storage conversion,
                     // a user removal and both password rotations are all POST/DELETE here.
                     || context.Request.Path.StartsWithSegments("/api/database"))

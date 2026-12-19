@@ -86,6 +86,13 @@ public sealed class CapabilityContractBuilder
             SafeModeStudioState(session),
             SafeModeStudioReason(session)),
         Feature("schema.metadata", CapabilityState.Available, CapabilityState.Available, MetadataReason(isServer)),
+        Feature(
+            "schema.design",
+            CapabilityState.Available,
+            CapabilityState.Available,
+            "The table designer builds CREATE TABLE and CREATE INDEX DDL from typed columns, keys, CHECK "
+            + "expressions, foreign keys and indexes, previews the script and runs it through the normal "
+            + "execution path; altering an existing table stays in a query tab."),
         Feature("data.browse", engineSqlState, CapabilityState.Available, "The Data activity shows a bounded, sorted table preview with typed filters and offset paging."),
         Feature(
             "data.edit",

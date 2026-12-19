@@ -1333,3 +1333,88 @@ body.studio-shell {
     overflow: hidden;
     text-overflow: ellipsis;
 }
+
+/* -- Table designer (create table + indexes, live DDL preview) ------------ */
+.studio-designer-dialog {
+    width: min(1040px, 96vw);
+    max-width: 1040px;
+}
+
+.studio-designer-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 4px;
+}
+
+.studio-designer-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.studio-designer-row {
+    display: grid;
+    align-items: center;
+    gap: 4px;
+}
+
+.studio-designer-row--column {
+    grid-template-columns: minmax(90px, 1.4fr) 108px auto auto auto auto minmax(80px, 1fr) minmax(90px, 1.1fr) 24px;
+}
+
+.studio-designer-row--fk {
+    grid-template-columns: minmax(90px, 1.2fr) minmax(110px, 1.4fr) minmax(90px, 1fr) 120px 24px;
+}
+
+.studio-designer-row--index {
+    grid-template-columns: minmax(120px, 1fr) minmax(140px, 1.6fr) auto 24px;
+}
+
+.studio-designer-row .scdb-input,
+.studio-designer-row select {
+    min-width: 0;
+    width: 100%;
+    padding: 3px 5px;
+    font-size: 11px;
+}
+
+.studio-designer-flag {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    color: var(--scdb-chrome-text-mute);
+    font-size: 10px;
+    white-space: nowrap;
+}
+
+.studio-designer-flag input {
+    margin: 0;
+}
+
+.studio-designer-sql {
+    margin: 0;
+    padding: 8px;
+    max-height: 160px;
+    overflow: auto;
+    border: 1px solid var(--scdb-editor-border);
+    border-radius: 3px;
+    background: var(--scdb-content-bg);
+    color: var(--scdb-editor-text);
+    font-family: var(--scdb-font-mono, monospace);
+    font-size: 11px;
+    line-height: 1.45;
+    white-space: pre;
+}
+
+.studio-designer-errors {
+    margin: 6px 0 0;
+    padding-left: 18px;
+    color: var(--scdb-error);
+    font-size: 11px;
+}
+
+.studio-designer-errors:empty {
+    display: none;
+}

@@ -57,6 +57,11 @@
                     aria-haspopup="dialog" aria-controls="scdb-capabilities-dialog">
                 Capabilities
             </button>
+            <button type="button" id="studio-designer-open" class="studio-header__link"
+                    title="Design a new table with typed columns, keys and indexes"
+                    aria-haspopup="dialog" aria-controls="studio-designer-dialog">
+                New Table
+            </button>
             <button type="button" id="studio-accounts-open" class="studio-header__link"
                     title="Database users and the master password (local connections)"
                     aria-haspopup="dialog" aria-controls="studio-accounts-dialog">
@@ -220,6 +225,61 @@
             <button type="button" class="scdb-btn scdb-btn--secondary" id="studio-backups-cancel">Close</button>
             <button type="button" class="scdb-btn scdb-btn--secondary" id="studio-backups-refresh">Refresh</button>
             <button type="button" class="scdb-btn scdb-btn--primary" id="studio-backup-create">Create backup</button>
+        </div>
+    </dialog>
+
+    <dialog id="studio-designer-dialog" class="scdb-snippet-dialog studio-designer-dialog" aria-label="Table designer">
+        <div class="scdb-snippet-dialog__header">
+            <h3 class="scdb-no-margin">New table designer</h3>
+            <button type="button" class="scdb-snippet-dialog__close" id="studio-designer-close" aria-label="Close">✕</button>
+        </div>
+        <div class="scdb-snippet-dialog__body">
+            <p class="scdb-text-muted scdb-text-12">
+                Design a new table from typed columns, a primary key, UNIQUE constraints, CHECK expressions,
+                foreign keys and indexes. The generated DDL is previewed live and runs as one script on the
+                active connection; altering an existing table stays in a query tab.
+            </p>
+            <div class="scdb-form-group">
+                <label class="scdb-label" for="studio-designer-table">Table name</label>
+                <input type="text" class="scdb-input scdb-mono" id="studio-designer-table"
+                       placeholder="orders" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="scdb-form-group">
+                <div class="studio-designer-section-head">
+                    <span class="scdb-label">Columns</span>
+                    <button type="button" class="studio-button" id="studio-designer-add-column">Add column</button>
+                </div>
+                <div id="studio-designer-columns" class="studio-designer-rows"></div>
+            </div>
+            <div class="scdb-form-group">
+                <div class="studio-designer-section-head">
+                    <span class="scdb-label">Foreign keys</span>
+                    <button type="button" class="studio-button" id="studio-designer-add-fk">Add foreign key</button>
+                </div>
+                <div id="studio-designer-fks" class="studio-designer-rows"></div>
+            </div>
+            <div class="scdb-form-group">
+                <div class="studio-designer-section-head">
+                    <span class="scdb-label">Indexes</span>
+                    <button type="button" class="studio-button" id="studio-designer-add-index">Add index</button>
+                </div>
+                <div id="studio-designer-indexes" class="studio-designer-rows"></div>
+            </div>
+            <div class="scdb-form-group">
+                <div class="scdb-label">Generated SQL</div>
+                <pre id="studio-designer-sql" class="studio-designer-sql" aria-live="polite"></pre>
+                <ul id="studio-designer-errors" class="studio-designer-errors" aria-live="polite"></ul>
+            </div>
+            <output id="studio-designer-status" class="studio-data-status" aria-live="polite"></output>
+        </div>
+        <div class="scdb-snippet-dialog__footer">
+            <button type="button" class="scdb-btn scdb-btn--secondary" id="studio-designer-cancel">Close</button>
+            <button type="button" class="scdb-btn scdb-btn--secondary" id="studio-designer-open-query" disabled>
+                Open in Query
+            </button>
+            <button type="button" class="scdb-btn scdb-btn--primary" id="studio-designer-create" disabled>
+                Create table
+            </button>
         </div>
     </dialog>
 

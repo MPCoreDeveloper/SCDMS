@@ -664,6 +664,7 @@
             { label: 'Refresh Workspace', hint: '', action: () => loadWorkspace() },
             { label: 'Show Capabilities', hint: '', action: () => document.getElementById('scdb-capabilities-toggle')?.click() },
             { label: 'Show Backups', hint: '', action: () => document.getElementById('studio-backups-open')?.click() },
+            { label: 'New Table Designer', hint: 'Schema', action: () => document.getElementById('studio-designer-open')?.click() },
             { label: 'Show Database Accounts', hint: '', action: () => document.getElementById('studio-accounts-open')?.click() },
             { label: 'Convert Storage Layout', hint: 'Local', action: () => document.getElementById('studio-convert-open')?.click() },
             { label: 'Open Classic UI', hint: '', action: () => { window.location.href = '/'; } }
@@ -3516,6 +3517,517 @@
             backupsDialog.showModal();
         }
         void refreshBackups();
+    });
+
+    // ── Table designer (create table + indexes; live DDL preview) ───────────
+    const designerDialog = document.getElementById('studio-designer-dialog');
+    const designerTableInput = document.getElementById('studio-designer-table');
+    const designerColumnsHost = document.getElementById('studio-designer-columns');
+    const designerForeignKeysHost = document.getElementById('studio-designer-fks');
+    const designerIndexesHost = document.getElementById('studio-designer-indexes');
+    const designerSql = document.getElementById('studio-designer-sql');
+    const designerErrors = document.getElementById('studio-designer-errors');
+    const designerStatus = document.getElementById('studio-designer-status');
+    const designerCreateButton = document.getElementById('studio-designer-create');
+    const designerOpenQueryButton = document.getElementById('studio-designer-open-query');
+    const designerDataTypes = [
+        'INTEGER', 'BIGINT', 'TEXT', 'REAL', 'DECIMAL', 'BOOLEAN', 'BLOB',
+        'DATETIME', 'GUID', 'ULID', 'ROWREF', 'VECTOR'
+    ];
+    const designerFkActions = ['NO ACTION', 'CASCADE', 'SET NULL', 'RESTRICT'];
+    let designerColumns = [];
+    let designerForeignKeys = [];
+    let designerIndexes = [];
+    let designerPreviewTimer = null;
+    let designerPreviewSeq = 0;
+    let designerPreviewSql = '';
+
+    function setDesignerStatus(message, tone) {
+        if (!designerStatus) {
+            return;
+        }
+        designerStatus.textContent = message || '';
+        designerStatus.dataset.tone = tone || 'neutral';
+    }
+
+    function createDesignerColumn(name, dataType, options) {
+        const settings = options || {};
+        return {
+            name: name || '',
+            dataType: dataType || 'TEXT',
+            isPrimaryKey: settings.isPrimaryKey === true,
+            isAutoIncrement: settings.isAutoIncrement === true,
+            isNullable: settings.isNullable !== false,
+            isUnique: settings.isUnique === true,
+            defaultValue: settings.defaultValue || '',
+            check: settings.check || ''
+        };
+    }
+
+    function seedDesigner() {
+        designerColumns = [
+            createDesignerColumn('id', 'INTEGER', { isPrimaryKey: true, isAutoIncrement: true, isNullable: false }),
+            createDesignerColumn('name', 'TEXT', { isNullable: false })
+        ];
+        designerForeignKeys = [];
+        designerIndexes = [];
+    }
+
+    function designerFlag(label, title, checked, onChange, ariaLabel) {
+        const wrapper = element('label', 'studio-designer-flag');
+        wrapper.title = title;
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.checked = checked === true;
+        input.setAttribute('aria-label', ariaLabel || title);
+        input.addEventListener('change', () => onChange(input.checked));
+        wrapper.appendChild(input);
+        wrapper.appendChild(document.createTextNode(label));
+        return wrapper;
+    }
+
+    function buildDesignerRequest() {
+        return {
+            tableName: designerTableInput?.value ?? '',
+            columns: designerColumns.map(column => ({
+                name: column.name,
+                dataType: column.dataType,
+                isNullable: column.isNullable,
+                isAutoIncrement: column.isAutoIncrement,
+                isUnique: column.isUnique,
+                default: column.defaultValue.trim() === '' ? null : column.defaultValue,
+                check: column.check.trim() === '' ? null : column.check
+            })),
+            primaryKeyColumns: designerColumns
+                .filter(column => column.isPrimaryKey)
+                .map(column => column.name),
+            foreignKeys: designerForeignKeys.map(foreignKey => ({
+                column: foreignKey.column,
+                referencedTable: foreignKey.referencedTable,
+                referencedColumn: foreignKey.referencedColumn.trim() === '' ? null : foreignKey.referencedColumn,
+                onDelete: foreignKey.onDelete,
+                onUpdate: 'NO ACTION'
+            })),
+            indexes: designerIndexes.map(index => ({
+                name: index.name,
+                columns: index.columnsText.split(',').map(part => part.trim()).filter(part => part.length > 0),
+                isUnique: index.isUnique
+            }))
+        };
+    }
+
+    function renderDesignerColumns() {
+        if (!designerColumnsHost) {
+            return;
+        }
+        designerColumnsHost.replaceChildren();
+        designerColumns.forEach((column, index) => {
+            const row = element('div', 'studio-designer-row studio-designer-row--column');
+
+            const nameInput = element('input', 'scdb-input scdb-mono');
+            nameInput.type = 'text';
+            nameInput.value = column.name;
+            nameInput.placeholder = 'column';
+            nameInput.autocomplete = 'off';
+            nameInput.spellcheck = false;
+            nameInput.setAttribute('aria-label', `Column ${index + 1} name`);
+            nameInput.addEventListener('input', () => {
+                column.name = nameInput.value;
+                scheduleDesignerPreview();
+            });
+            nameInput.addEventListener('change', () => renderDesignerForeignKeys());
+            row.appendChild(nameInput);
+
+            const typeSelect = element('select', 'scdb-input');
+            typeSelect.setAttribute('aria-label', `Column ${index + 1} type`);
+            designerDataTypes.forEach(type => {
+                const option = document.createElement('option');
+                option.value = type;
+                option.textContent = type;
+                typeSelect.appendChild(option);
+            });
+            typeSelect.value = column.dataType;
+            typeSelect.addEventListener('change', () => {
+                column.dataType = typeSelect.value;
+                scheduleDesignerPreview();
+            });
+            row.appendChild(typeSelect);
+
+            row.appendChild(designerFlag('PK', 'Primary key', column.isPrimaryKey, checked => {
+                column.isPrimaryKey = checked;
+                scheduleDesignerPreview();
+            }, `Column ${index + 1} primary key`));
+            row.appendChild(designerFlag('AI', 'Auto-increment (single INTEGER/BIGINT primary key)', column.isAutoIncrement, checked => {
+                column.isAutoIncrement = checked;
+                scheduleDesignerPreview();
+            }, `Column ${index + 1} auto-increment`));
+            row.appendChild(designerFlag('Null', 'Nullable', column.isNullable, checked => {
+                column.isNullable = checked;
+                scheduleDesignerPreview();
+            }, `Column ${index + 1} nullable`));
+            row.appendChild(designerFlag('UQ', 'Unique constraint', column.isUnique, checked => {
+                column.isUnique = checked;
+                scheduleDesignerPreview();
+            }, `Column ${index + 1} unique`));
+
+            const defaultInput = element('input', 'scdb-input scdb-mono');
+            defaultInput.type = 'text';
+            defaultInput.value = column.defaultValue;
+            defaultInput.placeholder = 'default';
+            defaultInput.autocomplete = 'off';
+            defaultInput.spellcheck = false;
+            defaultInput.setAttribute('aria-label', `Column ${index + 1} default`);
+            defaultInput.addEventListener('input', () => {
+                column.defaultValue = defaultInput.value;
+                scheduleDesignerPreview();
+            });
+            row.appendChild(defaultInput);
+
+            const checkInput = element('input', 'scdb-input scdb-mono');
+            checkInput.type = 'text';
+            checkInput.value = column.check;
+            checkInput.placeholder = 'CHECK (…)';
+            checkInput.autocomplete = 'off';
+            checkInput.spellcheck = false;
+            checkInput.setAttribute('aria-label', `Column ${index + 1} check expression`);
+            checkInput.addEventListener('input', () => {
+                column.check = checkInput.value;
+                scheduleDesignerPreview();
+            });
+            row.appendChild(checkInput);
+
+            const removeButton = element('button', 'studio-grid__delete', '×');
+            removeButton.type = 'button';
+            removeButton.title = 'Remove column';
+            removeButton.setAttribute('aria-label', `Remove column ${index + 1}`);
+            removeButton.addEventListener('click', () => {
+                designerColumns.splice(index, 1);
+                renderDesigner();
+            });
+            row.appendChild(removeButton);
+
+            designerColumnsHost.appendChild(row);
+        });
+    }
+
+    function designerColumnNames() {
+        return designerColumns
+            .map(column => column.name.trim())
+            .filter(name => name.length > 0);
+    }
+
+    function renderDesignerForeignKeys() {
+        if (!designerForeignKeysHost) {
+            return;
+        }
+        designerForeignKeysHost.replaceChildren();
+        const names = designerColumnNames();
+        designerForeignKeys.forEach((foreignKey, index) => {
+            const row = element('div', 'studio-designer-row studio-designer-row--fk');
+
+            const columnSelect = element('select', 'scdb-input');
+            columnSelect.setAttribute('aria-label', `Foreign key ${index + 1} column`);
+            const emptyOption = document.createElement('option');
+            emptyOption.value = '';
+            emptyOption.textContent = 'column…';
+            columnSelect.appendChild(emptyOption);
+            const options = [...names];
+            if (foreignKey.column && !options.some(name => name.toLowerCase() === foreignKey.column.toLowerCase())) {
+                options.push(foreignKey.column);
+            }
+            options.forEach(name => {
+                const option = document.createElement('option');
+                option.value = name;
+                option.textContent = name;
+                columnSelect.appendChild(option);
+            });
+            columnSelect.value = foreignKey.column;
+            columnSelect.addEventListener('change', () => {
+                foreignKey.column = columnSelect.value;
+                scheduleDesignerPreview();
+            });
+            row.appendChild(columnSelect);
+
+            const tableInput = element('input', 'scdb-input scdb-mono');
+            tableInput.type = 'text';
+            tableInput.value = foreignKey.referencedTable;
+            tableInput.placeholder = 'references table';
+            tableInput.autocomplete = 'off';
+            tableInput.spellcheck = false;
+            tableInput.setAttribute('aria-label', `Foreign key ${index + 1} referenced table`);
+            tableInput.addEventListener('input', () => {
+                foreignKey.referencedTable = tableInput.value;
+                scheduleDesignerPreview();
+            });
+            row.appendChild(tableInput);
+
+            const targetColumnInput = element('input', 'scdb-input scdb-mono');
+            targetColumnInput.type = 'text';
+            targetColumnInput.value = foreignKey.referencedColumn;
+            targetColumnInput.placeholder = 'column (optional)';
+            targetColumnInput.autocomplete = 'off';
+            targetColumnInput.spellcheck = false;
+            targetColumnInput.setAttribute('aria-label', `Foreign key ${index + 1} referenced column`);
+            targetColumnInput.addEventListener('input', () => {
+                foreignKey.referencedColumn = targetColumnInput.value;
+                scheduleDesignerPreview();
+            });
+            row.appendChild(targetColumnInput);
+
+            const actionSelect = element('select', 'scdb-input');
+            actionSelect.setAttribute('aria-label', `Foreign key ${index + 1} on delete`);
+            designerFkActions.forEach(action => {
+                const option = document.createElement('option');
+                option.value = action;
+                option.textContent = action;
+                actionSelect.appendChild(option);
+            });
+            actionSelect.value = foreignKey.onDelete;
+            actionSelect.addEventListener('change', () => {
+                foreignKey.onDelete = actionSelect.value;
+                scheduleDesignerPreview();
+            });
+            row.appendChild(actionSelect);
+
+            const removeButton = element('button', 'studio-grid__delete', '×');
+            removeButton.type = 'button';
+            removeButton.title = 'Remove foreign key';
+            removeButton.setAttribute('aria-label', `Remove foreign key ${index + 1}`);
+            removeButton.addEventListener('click', () => {
+                designerForeignKeys.splice(index, 1);
+                renderDesigner();
+            });
+            row.appendChild(removeButton);
+
+            designerForeignKeysHost.appendChild(row);
+        });
+    }
+
+    function renderDesignerIndexes() {
+        if (!designerIndexesHost) {
+            return;
+        }
+        designerIndexesHost.replaceChildren();
+        designerIndexes.forEach((index, rowIndex) => {
+            const row = element('div', 'studio-designer-row studio-designer-row--index');
+
+            const nameInput = element('input', 'scdb-input scdb-mono');
+            nameInput.type = 'text';
+            nameInput.value = index.name;
+            nameInput.placeholder = 'index name';
+            nameInput.autocomplete = 'off';
+            nameInput.spellcheck = false;
+            nameInput.setAttribute('aria-label', `Index ${rowIndex + 1} name`);
+            nameInput.addEventListener('input', () => {
+                index.name = nameInput.value;
+                scheduleDesignerPreview();
+            });
+            row.appendChild(nameInput);
+
+            const columnsInput = element('input', 'scdb-input scdb-mono');
+            columnsInput.type = 'text';
+            columnsInput.value = index.columnsText;
+            columnsInput.placeholder = 'columns (comma separated)';
+            columnsInput.autocomplete = 'off';
+            columnsInput.spellcheck = false;
+            columnsInput.setAttribute('aria-label', `Index ${rowIndex + 1} columns`);
+            columnsInput.addEventListener('input', () => {
+                index.columnsText = columnsInput.value;
+                scheduleDesignerPreview();
+            });
+            row.appendChild(columnsInput);
+
+            row.appendChild(designerFlag('Unique', 'Unique index', index.isUnique, checked => {
+                index.isUnique = checked;
+                scheduleDesignerPreview();
+            }, `Index ${rowIndex + 1} unique`));
+
+            const removeButton = element('button', 'studio-grid__delete', '×');
+            removeButton.type = 'button';
+            removeButton.title = 'Remove index';
+            removeButton.setAttribute('aria-label', `Remove index ${rowIndex + 1}`);
+            removeButton.addEventListener('click', () => {
+                designerIndexes.splice(rowIndex, 1);
+                renderDesigner();
+            });
+            row.appendChild(removeButton);
+
+            designerIndexesHost.appendChild(row);
+        });
+    }
+
+    function renderDesigner() {
+        renderDesignerColumns();
+        renderDesignerForeignKeys();
+        renderDesignerIndexes();
+        scheduleDesignerPreview(0);
+    }
+
+    function renderDesignerErrors(errors) {
+        if (!designerErrors) {
+            return;
+        }
+        designerErrors.replaceChildren();
+        errors.forEach(message => designerErrors.appendChild(element('li', '', message)));
+    }
+
+    function updateDesignerActions(hasSql, isValid) {
+        if (designerOpenQueryButton) {
+            designerOpenQueryButton.disabled = hasSql !== true;
+        }
+        if (designerCreateButton) {
+            designerCreateButton.disabled = isValid !== true;
+        }
+    }
+
+    function resetDesignerState() {
+        seedDesigner();
+        if (designerTableInput) {
+            designerTableInput.value = '';
+        }
+        designerPreviewSql = '';
+        if (designerSql) {
+            designerSql.textContent = '';
+        }
+        renderDesignerErrors([]);
+        updateDesignerActions(false, false);
+        renderDesignerColumns();
+        renderDesignerForeignKeys();
+        renderDesignerIndexes();
+        setDesignerStatus('', '');
+    }
+
+    function scheduleDesignerPreview(delay) {
+        if (designerPreviewTimer !== null) {
+            window.clearTimeout(designerPreviewTimer);
+        }
+        designerPreviewTimer = window.setTimeout(() => {
+            designerPreviewTimer = null;
+            void runDesignerPreview();
+        }, typeof delay === 'number' ? delay : 250);
+    }
+
+    async function runDesignerPreview() {
+        if (!designerSql) {
+            return;
+        }
+        const seq = ++designerPreviewSeq;
+        const request = buildDesignerRequest();
+        try {
+            const response = await fetch('/api/schema/table/preview', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                    RequestVerificationToken: antiforgeryToken
+                },
+                body: JSON.stringify(request)
+            });
+            if (!response.ok) {
+                throw new Error(await readError(response, 'Preview failed'));
+            }
+            const preview = await response.json();
+            if (seq !== designerPreviewSeq) {
+                return;
+            }
+            const errors = Array.isArray(preview.errors) ? preview.errors : [];
+            designerPreviewSql = typeof preview.sql === 'string' ? preview.sql : '';
+            designerSql.textContent = designerPreviewSql.length > 0
+                ? designerPreviewSql
+                : 'Add a table name and at least one column to see the generated SQL.';
+            renderDesignerErrors(errors);
+            updateDesignerActions(designerPreviewSql.length > 0, designerPreviewSql.length > 0 && errors.length === 0);
+        } catch (error) {
+            if (seq !== designerPreviewSeq) {
+                return;
+            }
+            designerPreviewSql = '';
+            designerSql.textContent = '';
+            const message = error instanceof Error ? error.message : 'Preview failed.';
+            renderDesignerErrors([message]);
+            updateDesignerActions(false, false);
+        }
+    }
+
+    async function createDesignedTable() {
+        if (!antiforgeryToken) {
+            setDesignerStatus('Missing antiforgery token. Reload the page.', 'error');
+            return;
+        }
+        if (designerCreateButton) {
+            designerCreateButton.disabled = true;
+        }
+        setDesignerStatus('Creating the table…', 'working');
+        try {
+            const response = await fetch('/api/schema/table', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                    RequestVerificationToken: antiforgeryToken
+                },
+                body: JSON.stringify(buildDesignerRequest())
+            });
+            if (!response.ok) {
+                const message = await readError(response, 'Creating the table failed');
+                setDesignerStatus(message, 'error');
+                renderDesignerErrors([message]);
+                scheduleDesignerPreview(0);
+                return;
+            }
+
+            const outcome = await response.json();
+            designerDialog?.close();
+            resetDesignerState();
+            if (statusMessage) {
+                statusMessage.textContent = `Created table ${outcome.tableName} (${Number(outcome.executedStatements) || 1}`
+                    + ` statement(s) in ${Number(outcome.durationMs) || 0} ms).`;
+            }
+            await loadCatalog();
+            void inspectTable(outcome.tableName);
+        } catch (error) {
+            setDesignerStatus(error instanceof Error ? error.message : 'Creating the table failed.', 'error');
+            scheduleDesignerPreview(0);
+        }
+    }
+
+    document.getElementById('studio-designer-open')?.addEventListener('click', () => {
+        if (designerColumns.length === 0) {
+            resetDesignerState();
+        }
+        if (typeof designerDialog?.showModal === 'function') {
+            designerDialog.showModal();
+        }
+        designerTableInput?.focus();
+        scheduleDesignerPreview(0);
+    });
+    document.getElementById('studio-designer-close')?.addEventListener('click', () => designerDialog?.close());
+    document.getElementById('studio-designer-cancel')?.addEventListener('click', () => designerDialog?.close());
+    document.getElementById('studio-designer-add-column')?.addEventListener('click', () => {
+        designerColumns.push(createDesignerColumn('', 'TEXT'));
+        renderDesigner();
+    });
+    document.getElementById('studio-designer-add-fk')?.addEventListener('click', () => {
+        designerForeignKeys.push({ column: '', referencedTable: '', referencedColumn: '', onDelete: 'NO ACTION' });
+        renderDesigner();
+    });
+    document.getElementById('studio-designer-add-index')?.addEventListener('click', () => {
+        designerIndexes.push({ name: '', columnsText: '', isUnique: false });
+        renderDesigner();
+    });
+    designerTableInput?.addEventListener('input', () => scheduleDesignerPreview());
+    designerCreateButton?.addEventListener('click', () => { void createDesignedTable(); });
+    designerOpenQueryButton?.addEventListener('click', () => {
+        const sql = designerPreviewSql;
+        if (!sql) {
+            return;
+        }
+        const title = `Design: ${designerTableInput?.value.trim() || 'table'}`;
+        designerDialog?.close();
+        setStudioMode('query');
+        addTab(sql, title, '');
     });
 })();
 

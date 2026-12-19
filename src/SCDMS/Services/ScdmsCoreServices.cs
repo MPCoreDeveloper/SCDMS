@@ -54,6 +54,7 @@ public static class ScdmsCoreServices
         services.AddScoped<IViewerQueryService, ViewerQueryService>();
         services.AddScoped<ITableDataService, TableDataService>();
         services.AddScoped<ITableDataEditService, TableDataEditService>();
+        services.AddScoped<ITableDesignerService, TableDesignerService>();
     services.AddScoped<IDatabaseAccountService, DatabaseAccountService>();
     services.AddScoped<IDatabaseStorageConversionService, DatabaseStorageConversionService>();
         services.AddSingleton<CapabilityContractBuilder>();

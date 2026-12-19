@@ -1,6 +1,9 @@
 using Microsoft.Extensions.DependencyInjection;
 using SharpCoreDB;
+using SharpCoreDB.DataStructures;
 using SharpCoreDB.Interfaces;
+using Scdms.Models;
+using Scdms.Services;
 
 namespace Scdms.Tests;
 
@@ -154,6 +157,156 @@ public sealed class SchemaProbeTests
         {
             TryDeleteDirectory(databasePath);
         }
+    }
+
+    [Fact]
+    public async Task LocalDesignerDdl_RoundTripsConstraintsThroughTheEngine()
+    {
+        string databasePath = Path.Combine(
+            Path.GetTempPath(),
+            "scdms-schema-probe",
+            Guid.NewGuid().ToString("N"));
+        try
+        {
+            ServiceCollection services = new();
+            services.AddSharpCoreDB();
+            await using ServiceProvider provider = services.BuildServiceProvider();
+            DatabaseFactory factory = provider.GetRequiredService<DatabaseFactory>();
+            await using var database = await Task.Run(
+                () => factory.CreateWithOptions(
+                    databasePath,
+                    "schema-probe-password",
+                    DatabaseOptions.CreateDirectoryDefault()));
+
+            CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+            await database.ExecuteSQLAsync(
+                "CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT NOT NULL);",
+                cancellationToken);
+
+            var designer = new TableDesignerService(new DesignerMetadata(), new CapturingQueryService());
+            TableDesignPreview preview = await designer.PreviewAsync(
+                new TableDesignRequest
+                {
+                    TableName = "orders",
+                    Columns =
+                    [
+                        new TableDesignColumn { Name = "id", DataType = "INTEGER", IsNullable = false, IsAutoIncrement = true },
+                        new TableDesignColumn { Name = "customer_id", DataType = "INTEGER", IsNullable = false },
+                        new TableDesignColumn { Name = "status", DataType = "TEXT", IsNullable = false, Default = "'new'", Check = "length(\"status\") > 0" },
+                        new TableDesignColumn { Name = "email", DataType = "TEXT", IsUnique = true },
+                        new TableDesignColumn { Name = "total", DataType = "DECIMAL", Default = "0" }
+                    ],
+                    PrimaryKeyColumns = ["id"],
+                    ForeignKeys =
+                    [
+                        new TableDesignForeignKey { Column = "customer_id", ReferencedTable = "customers", ReferencedColumn = "id", OnDelete = "CASCADE" }
+                    ],
+                    Indexes =
+                    [
+                        new TableDesignIndex { Name = "ix_orders_customer", Columns = ["customer_id"] },
+                        new TableDesignIndex { Name = "ux_orders_email", Columns = ["email"], IsUnique = true }
+                    ]
+                },
+                cancellationToken);
+            Assert.True(preview.IsValid, string.Join(" | ", preview.Errors));
+
+            foreach (string statement in preview.Statements)
+            {
+                await database.ExecuteSQLAsync(statement, cancellationToken);
+            }
+
+            IMetadataProvider metadata = Assert.IsAssignableFrom<IMetadataProvider>(database);
+            var orders = Assert.Single(
+                metadata.GetTables(),
+                table => string.Equals(table.Name, "orders", StringComparison.OrdinalIgnoreCase));
+            Assert.Equal(["id"], orders.PrimaryKeyColumns);
+
+            var columns = metadata.GetColumns("orders");
+            var idColumn = Assert.Single(columns, column => column.Name == "id");
+            Assert.True(idColumn.IsPrimaryKey);
+            Assert.True(idColumn.IsAutoIncrement);
+            Assert.False(idColumn.IsNullable);
+            var statusColumn = Assert.Single(columns, column => column.Name == "status");
+            Assert.False(statusColumn.IsNullable);
+            Assert.Equal("new", statusColumn.DefaultValue?.ToString());
+            var emailColumn = Assert.Single(columns, column => column.Name == "email");
+            Assert.True(emailColumn.IsNullable);
+
+            var constraints = metadata.GetConstraints("orders");
+            var foreignKey = Assert.Single(constraints, constraint => constraint.Kind == ConstraintKind.ForeignKey);
+            Assert.Equal(["customer_id"], foreignKey.Columns);
+            Assert.Equal("customers", foreignKey.ReferencedTable);
+            Assert.Equal("id", foreignKey.ReferencedColumn);
+            Assert.Equal("CASCADE", foreignKey.OnDelete);
+            var check = Assert.Single(constraints, constraint => constraint.Kind == ConstraintKind.Check);
+            Assert.Contains("length", check.Expression ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains(
+                constraints,
+                constraint => constraint.Kind == ConstraintKind.Unique
+                    && constraint.Columns.Count == 1
+                    && constraint.Columns[0] == "email");
+
+            string? script = metadata.GetCreateTableScript("orders");
+            Assert.NotNull(script);
+            Assert.Contains("PRIMARY KEY", script, StringComparison.Ordinal);
+            Assert.Contains("AUTOINCREMENT", script, StringComparison.Ordinal);
+            Assert.Contains("UNIQUE (email)", script, StringComparison.Ordinal);
+            Assert.Contains("FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE", script, StringComparison.Ordinal);
+            Assert.Contains("DEFAULT 'new'", script, StringComparison.Ordinal);
+
+            await database.ExecuteSQLAsync(
+                "INSERT INTO orders (customer_id, status, email) VALUES (1, 'new', 'a@example.com');",
+                cancellationToken);
+            var rows = database.ExecuteQuery("SELECT id, status FROM orders", []);
+            var row = Assert.Single(rows);
+            Assert.Equal("new", row["status"]?.ToString());
+        }
+        finally
+        {
+            TryDeleteDirectory(databasePath);
+        }
+    }
+
+    private sealed class CapturingQueryService : IViewerQueryService
+    {
+        public Task<QueryExecutionResult> ExecuteAsync(
+            QueryExecutionRequest request,
+            CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("The engine probe executes the preview statements directly.");
+    }
+
+    private sealed class DesignerMetadata : IMetadataService
+    {
+        public Task<IReadOnlyList<string>> GetTableNamesAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<string>>(["customers"]);
+
+        public Task<IReadOnlyList<DatabaseObjectMetadata>> GetObjectsAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<DatabaseObjectMetadata>>(
+                [new DatabaseObjectMetadata { Name = "customers" }]);
+
+        public Task<IReadOnlyList<ProcedureMetadata>> GetProceduresAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<ProcedureMetadata>>([]);
+
+        public Task<ProcedureMetadata?> GetProcedureAsync(
+            string procedureName,
+            CancellationToken cancellationToken = default) => Task.FromResult<ProcedureMetadata?>(null);
+
+        public Task<TableMetadata?> GetTableMetadataAsync(
+            string tableName,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<TableMetadata?>(
+                string.Equals(tableName, "customers", StringComparison.OrdinalIgnoreCase)
+                    ? new TableMetadata
+                    {
+                        Name = "customers",
+                        PrimaryKeyColumns = ["id"],
+                        Columns =
+                        [
+                            new TableColumnMetadata { Name = "id", DataType = "INTEGER", IsNullable = false },
+                            new TableColumnMetadata { Name = "name", DataType = "TEXT", IsNullable = false }
+                        ]
+                    }
+                    : null);
     }
 
     private static void TryDeleteDirectory(string path)

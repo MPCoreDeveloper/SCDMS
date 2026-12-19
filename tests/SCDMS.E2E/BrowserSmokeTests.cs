@@ -766,6 +766,77 @@ public sealed class BrowserSmokeTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TableDesigner_CreatesTableWithColumnAndIndex()
+    {
+        IPage page = _page ?? throw new InvalidOperationException("Playwright page was not initialized.");
+        ScdmsTestServer server = _server ?? throw new InvalidOperationException("SCDMS test server was not initialized.");
+        List<string> failures = [];
+        void TrackFailure(object? sender, IResponse response)
+        {
+            if (response.Status >= 400)
+            {
+                failures.Add($"{response.Status} {response.Url}");
+            }
+        }
+
+        page.Response += TrackFailure;
+        await page.GotoAsync(server.BaseUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
+        await page.GotoAsync($"{server.BaseUrl}/studio", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
+        await EnsureSingleConnectionActiveAsync(page, server);
+        await page.WaitForFunctionAsync(
+            "() => document.querySelectorAll('#studio-table-list button[data-studio-table]').length > 0");
+
+        await page.Locator("#studio-designer-open").ClickAsync();
+        ILocator dialog = page.Locator("#studio-designer-dialog");
+        await dialog.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+
+        await page.Locator("#studio-designer-table").FillAsync("e2e_designer");
+        await page.Locator("#studio-designer-add-column").ClickAsync();
+        await page.Locator("#studio-designer-columns input[aria-label='Column 3 name']").FillAsync("status");
+        await page.Locator("#studio-designer-columns input[aria-label='Column 3 default']").FillAsync("'new'");
+
+        await page.Locator("#studio-designer-add-index").ClickAsync();
+        await page.Locator("#studio-designer-indexes input[aria-label='Index 1 name']").FillAsync("ix_e2e_designer_status");
+        await page.Locator("#studio-designer-indexes input[aria-label='Index 1 columns']").FillAsync("status");
+
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-designer-sql')?.textContent?.includes('CREATE TABLE \"e2e_designer\"') === true"
+            + " && document.getElementById('studio-designer-sql')?.textContent?.includes('CREATE INDEX \"ix_e2e_designer_status\"') === true"
+            + " && document.getElementById('studio-designer-create')?.disabled === false");
+        string previewSql = await page.Locator("#studio-designer-sql").InnerTextAsync();
+        Assert.Contains("AUTOINCREMENT", previewSql, StringComparison.Ordinal);
+        Assert.Contains("DEFAULT 'new'", previewSql, StringComparison.Ordinal);
+
+        await page.Locator("#studio-designer-create").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-designer-dialog')?.open === false"
+            + " && document.querySelector('#studio-table-list button[data-studio-table=\"e2e_designer\"]') !== null");
+
+        string inspectJson = await page.EvaluateAsync<string>(@"
+            async () => {
+                const response = await fetch('/api/catalog/inspect?name=e2e_designer');
+                return JSON.stringify(await response.json());
+            }");
+        using JsonDocument inspectDocument = JsonDocument.Parse(inspectJson);
+        JsonElement details = inspectDocument.RootElement;
+        Assert.Equal("e2e_designer", details.GetProperty("name").GetString());
+        string[] columnNames = details.GetProperty("columns").EnumerateArray()
+            .Select(column => column.GetProperty("name").GetString() ?? string.Empty)
+            .ToArray();
+        Assert.Equal(["id", "name", "status"], columnNames);
+        Assert.Equal("id", details.GetProperty("primaryKeyColumns")[0].GetString());
+        Assert.Contains(
+            details.GetProperty("indexes").EnumerateArray().Select(index => index.GetString() ?? string.Empty),
+            index => index.Contains("ix_e2e_designer_status", StringComparison.Ordinal));
+        Assert.False(details.GetProperty("ddlIsApproximate").GetBoolean());
+
+        page.Response -= TrackFailure;
+        Assert.True(
+            _browserErrors.Count == 0,
+            $"browser errors: {string.Join(" | ", _browserErrors)} / failed responses: {string.Join(" | ", failures)}");
+    }
+
+    [Fact]
     public async Task StudioObjectExplorer_DescribesProceduresAndTakesALocalBackup()
     {
         IPage page = _page ?? throw new InvalidOperationException("Playwright page was not initialized.");
