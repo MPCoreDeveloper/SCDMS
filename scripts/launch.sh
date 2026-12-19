@@ -3,23 +3,26 @@
 # SCDMS — Cross-platform dev launcher (Linux / macOS)
 # Builds (if needed) and starts SCDMS, then opens the browser.
 # Usage:
-#   ./launch.sh                  # build + run + open browser
-#   ./launch.sh --no-build       # run existing build
-#   ./launch.sh --port 5443      # custom port
+#   ./launch.sh                       # build + run + open browser
+#   ./launch.sh --no-build            # run existing build
+#   ./launch.sh --port 5443           # custom port
+#   ./launch.sh --trust-certificate   # also trust the self-signed localhost certificate
 # ============================================================================
 set -euo pipefail
 
 NO_BUILD=false
+TRUST_CERTIFICATE=false
 PORT=5443
 CONFIGURATION="Release"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --no-build)          NO_BUILD=true; shift ;;
-        --port)              PORT="$2"; shift 2 ;;
-        --configuration|-c)  CONFIGURATION="$2"; shift 2 ;;
+        --no-build)            NO_BUILD=true; shift ;;
+        --trust-certificate)   TRUST_CERTIFICATE=true; shift ;;
+        --port)                PORT="$2"; shift 2 ;;
+        --configuration|-c)    CONFIGURATION="$2"; shift 2 ;;
         --help|-h)
-            echo "Usage: $0 [--no-build] [--port 5443] [--configuration Release]"
+            echo "Usage: $0 [--no-build] [--port 5443] [--configuration Release] [--trust-certificate]"
             exit 0
             ;;
         *) echo "Unknown argument: $1"; exit 1 ;;
@@ -56,6 +59,30 @@ for _ in $(seq 1 40); do
 done
 
 if [[ "$READY" = true ]]; then
+    if [[ "$TRUST_CERTIFICATE" = true ]]; then
+        DATA_ROOT="${SCDMS__DataDirectory:-${XDG_DATA_HOME:-$HOME/.local/share}/SCDMS}"
+        PFX="$DATA_ROOT/certs/localhost.pfx"
+        KEY_FILE="$DATA_ROOT/certs/localhost.pfx.key"
+        CER="$DATA_ROOT/certs/localhost.cer"
+        if [[ -f "$PFX" && -f "$KEY_FILE" ]] \
+            && { openssl pkcs12 -in "$PFX" -clcerts -nokeys -out "$CER" -passin "pass:$(cat "$KEY_FILE")" 2>/dev/null \
+                 || openssl pkcs12 -legacy -in "$PFX" -clcerts -nokeys -out "$CER" -passin "pass:$(cat "$KEY_FILE")" 2>/dev/null; }; then
+            case "$(uname)" in
+                Darwin)
+                    security add-trusted-cert -d -r trustRoot -k "$HOME/Library/Keychains/login.keychain-db" "$CER" \
+                        && echo "Trusted $CER in the login keychain."
+                    ;;
+                *)
+                    sudo cp "$CER" /usr/local/share/ca-certificates/scdms-localhost.crt \
+                        && sudo update-ca-certificates \
+                        && echo "Trusted $CER in the system CA store."
+                    ;;
+            esac
+        else
+            echo "No usable SCDMS certificate at $PFX - start SCDMS once without --trust-certificate first." >&2
+        fi
+    fi
+
     echo "SCDMS running at $URL"
     if command -v xdg-open >/dev/null 2>&1; then
         xdg-open "$URL" >/dev/null 2>&1 || true

@@ -47,6 +47,35 @@ You need it when reconnecting manually (recent connection profiles intentionally
 - `DefaultDatabasePath` overrides the storage folder of the default database.
 - `SampleDatabasesDirectory` overrides the root folder for all built-in databases.
 
+## Localhost HTTPS certificate (self-signed)
+
+In desktop mode SCDMS terminates TLS itself with a **locally generated self-signed certificate**
+(`Services/LocalhostCertificateProvider`): `CN=localhost` with subject alternative names
+`localhost`, `127.0.0.1` and `::1`, valid for five years. It is generated on first start and cached in
+`%LOCALAPPDATA%\SCDMS\certs\localhost.pfx` (Linux/macOS: `~/.local/share/SCDMS/certs/`), next to the
+random PFX password in `localhost.pfx.key`; both files are restricted to the current user. A
+certificate that expires within seven days (or a deleted cache) is regenerated automatically — the
+new certificate has a new thumbprint.
+
+Because the certificate is self-signed, browsers show a certificate warning
+(`NET::ERR_CERT_AUTHORITY_INVALID`) until it is trusted. Three options:
+
+1. **Accept once per browser** — *Advanced → Proceed to localhost (unsafe)*. Fine for local use.
+2. **Trust it for the current user** (recommended):
+   - Windows: `.\scripts\launch.ps1 -TrustCertificate`, or import the public part:
+     `certutil -user -addstore Root "$env:LOCALAPPDATA\SCDMS\certs\localhost.cer"` (or double-click
+     the `.cer` → *Install Certificate → Current User → Trusted Root Certification Authorities*).
+   - macOS: `./scripts/launch.sh --trust-certificate` (adds the certificate to the login keychain
+     with `security add-trusted-cert`).
+   - Linux: `./scripts/launch.sh --trust-certificate` (copies the certificate to
+     `/usr/local/share/ca-certificates/scdms-localhost.crt` and runs `sudo update-ca-certificates`).
+   - Firefox keeps its own store: enable `security.enterprise_roots.enabled` in `about:config` to
+     reuse the OS store, or import the `.cer` under *Settings → Certificates → Authorities*.
+3. **Skip TLS entirely** — `SCDMS__EnableHttps=false` serves plain HTTP on `SCDMS__HttpPort` (8080);
+   intended for containers behind a TLS-terminating reverse proxy, not for desktop use.
+
+When the certificate is regenerated, repeat the trust step: the old trust entry no longer matches.
+
 ## Container deployment (Docker) & environment variables
 
 SCDMS can run as a container. In container mode SCDMS serves **plain HTTP** (default port `8080`) and a reverse proxy terminates TLS, and SCDMS connects to a SharpCoreDB server **over gRPC** (its server connection mode uses `SharpCoreDB.Client`/gRPC exclusively; the HTTPS management API of the server is not used for data traffic).
