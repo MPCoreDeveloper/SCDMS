@@ -21,11 +21,18 @@ public sealed record class TableDataPage
     /// <summary>Maximum number of rows the server was asked to return.</summary>
     public int Limit { get; init; }
 
+    /// <summary>Number of rows skipped before the page starts (zero-based).</summary>
+    public int Offset { get; init; }
+
     /// <summary>Column used for the stable preview order.</summary>
     public required string OrderBy { get; init; }
 
     public bool Descending { get; init; }
 
+    /// <summary>The filters applied to the preview, in canonical spelling.</summary>
+    public IReadOnlyList<TableDataFilter> Filters { get; init; } = [];
+
+    /// <summary>True when a row exists after this page.</summary>
     public bool HasMore { get; init; }
 
     public long DurationMs { get; init; }
@@ -57,7 +64,32 @@ public sealed record class TableDataColumn
 
     public bool IsIdentity { get; init; }
 
+    /// <summary>
+    /// True when the engine generates the column value (an <c>AUTOINCREMENT</c>/identity key). The insert
+    /// editor leaves such a column out unless a value is supplied, so the engine keeps generating it.
+    /// </summary>
+    public bool IsAutoIncrement { get; init; }
+
     public bool IsEditable { get; init; } = true;
+}
+
+/// <summary>
+/// One typed, parameterized filter for the bounded table preview. The browser sends only the column
+/// name, an allowlisted operator and a value; SCDMS validates the column against live metadata and
+/// binds the value as a parameter, so no SQL fragment ever comes from the client.
+/// </summary>
+public sealed record class TableDataFilter
+{
+    public required string Column { get; init; }
+
+    /// <summary>
+    /// <c>eq</c>, <c>ne</c>, <c>lt</c>, <c>lte</c>, <c>gt</c>, <c>gte</c>, <c>contains</c>,
+    /// <c>startsWith</c>, <c>endsWith</c>, <c>isNull</c> or <c>isNotNull</c>.
+    /// </summary>
+    public required string Operator { get; init; }
+
+    /// <summary>The comparison value; ignored for <c>isNull</c> and <c>isNotNull</c>.</summary>
+    public string? Value { get; init; }
 }
 
 /// <summary>

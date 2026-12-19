@@ -1,13 +1,15 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Extensions.Options;
 using Scdms.Models;
 
 namespace Scdms.Services;
 
 /// <summary>
-/// Builds safe table previews on top of the shared execution pipeline. The preview is bounded and
-/// reports whether more rows exist; staged editing is layered on the same row-identity metadata.
+/// Builds safe table previews on top of the shared execution pipeline. The preview is bounded,
+/// supports offset paging and typed <c>AND</c>-combined filters, and reports whether more rows
+/// exist; staged editing is layered on the same row-identity metadata.
 /// </summary>
 public sealed class TableDataService(
     IMetadataService metadataService,
@@ -17,10 +19,49 @@ public sealed class TableDataService(
 {
     public const int MaxPreviewRows = 200;
 
+    /// <summary>Maximum number of column filters one preview accepts.</summary>
+    public const int MaxFilters = 10;
+
+    private const char LikeEscapeCharacter = '~';
+
+    private static readonly Dictionary<string, string> FilterOperators = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["eq"] = "eq",
+        ["ne"] = "ne",
+        ["lt"] = "lt",
+        ["lte"] = "lte",
+        ["gt"] = "gt",
+        ["gte"] = "gte",
+        ["contains"] = "contains",
+        ["startsWith"] = "startsWith",
+        ["endsWith"] = "endsWith",
+        ["isNull"] = "isNull",
+        ["isNotNull"] = "isNotNull"
+    };
+
+    private static readonly Dictionary<string, string> ComparisonOperators = new(StringComparer.Ordinal)
+    {
+        ["eq"] = "=",
+        ["ne"] = "<>",
+        ["lt"] = "<",
+        ["lte"] = "<=",
+        ["gt"] = ">",
+        ["gte"] = ">="
+    };
+
     private readonly IMetadataService _metadataService = metadataService;
     private readonly IViewerQueryService _queryService = queryService;
     private readonly IViewerConnectionService _connectionService = connectionService;
     private readonly ScdmsOptions _options = options.Value;
+
+    /// <inheritdoc />
+    public Task<TableDataPage?> GetPageAsync(
+        string tableName,
+        int limit,
+        string? orderBy,
+        bool descending,
+        CancellationToken cancellationToken = default) =>
+        GetPageAsync(tableName, limit, orderBy, descending, offset: 0, filters: null, cancellationToken);
 
     /// <inheritdoc />
     public async Task<TableDataPage?> GetPageAsync(
@@ -28,6 +69,8 @@ public sealed class TableDataService(
         int limit,
         string? orderBy,
         bool descending,
+        int offset,
+        IReadOnlyList<TableDataFilter>? filters,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
@@ -80,13 +123,27 @@ public sealed class TableDataService(
             limit <= 0 ? 100 : limit,
             1,
             Math.Min(MaxPreviewRows, Math.Max(1, _options.ResultRowLimit)));
+        int pageOffset = Math.Max(0, offset);
+        IReadOnlyList<TableDataFilter> normalizedFilters = NormalizeFilters(filters, visibleColumns);
+        var parameters = new Dictionary<string, object?>(StringComparer.Ordinal);
+        string whereClause = BuildFilterSql(normalizedFilters, visibleColumns, parameters);
 
-        string sql = BuildPreviewSql(metadata.Name, selectColumns, orderColumn.Name, descending, pageLimit + 1);
+        string sql = BuildPreviewSql(
+            metadata.Name,
+            selectColumns,
+            orderColumn.Name,
+            descending,
+            pageLimit + 1,
+            pageOffset,
+            whereClause);
         QueryExecutionResult result = await _queryService
             .ExecuteAsync(
                 new QueryExecutionRequest
                 {
                     Sql = sql,
+                    ParametersJson = parameters.Count == 0
+                        ? string.Empty
+                        : JsonSerializer.Serialize(parameters),
                     ConfirmDestructive = false
                 },
                 cancellationToken)
@@ -114,14 +171,17 @@ public sealed class TableDataService(
                 IsNullable = column.IsNullable,
                 IsPrimaryKey = IsIdentityColumn(identityColumns, column.Name),
                 IsIdentity = IsIdentityColumn(identityColumns, column.Name),
+                IsAutoIncrement = column.IsAutoIncrement,
                 IsEditable = !IsIdentityColumn(identityColumns, column.Name)
             })],
             Rows = rows,
             IdentityColumns = identityColumns,
             RowKeys = rowKeys,
             Limit = pageLimit,
+            Offset = pageOffset,
             OrderBy = orderColumn.Name,
             Descending = descending,
+            Filters = normalizedFilters,
             HasMore = result.Truncated || returnedRows.Count > pageLimit,
             DurationMs = result.ExecutionTimeMs,
             Truncated = result.Truncated,
@@ -220,12 +280,199 @@ public sealed class TableDataService(
         return visibleColumns[0];
     }
 
+    /// <summary>
+    /// Validates the requested filters against the visible columns and the operator allowlist and
+    /// returns them in canonical spelling. The browser never supplies SQL, a column outside the table
+    /// or an unknown operator.
+    /// </summary>
+    private static IReadOnlyList<TableDataFilter> NormalizeFilters(
+        IReadOnlyList<TableDataFilter>? filters,
+        IReadOnlyList<TableColumnMetadata> visibleColumns)
+    {
+        if (filters is null || filters.Count == 0)
+        {
+            return [];
+        }
+
+        if (filters.Count > MaxFilters)
+        {
+            throw new ArgumentException(
+                $"A table preview accepts at most {MaxFilters} filters.",
+                nameof(filters));
+        }
+
+        var normalized = new List<TableDataFilter>(filters.Count);
+        foreach (TableDataFilter filter in filters)
+        {
+            ArgumentNullException.ThrowIfNull(filter);
+            if (string.IsNullOrWhiteSpace(filter.Column))
+            {
+                throw new ArgumentException("A filter needs a column name.", nameof(filters));
+            }
+
+            TableColumnMetadata column = visibleColumns.FirstOrDefault(candidate =>
+                    string.Equals(candidate.Name, filter.Column.Trim(), StringComparison.OrdinalIgnoreCase))
+                ?? throw new ArgumentException(
+                    $"Filter column '{filter.Column}' is not part of the selected table.",
+                    nameof(filters));
+
+            string operatorName = FilterOperators.TryGetValue(filter.Operator?.Trim() ?? string.Empty, out string? canonical)
+                ? canonical
+                : throw new ArgumentException(
+                    $"Filter operator '{filter.Operator}' is not supported. Use eq, ne, lt, lte, gt, gte, "
+                    + "contains, startsWith, endsWith, isNull or isNotNull.",
+                    nameof(filters));
+
+            bool isNullOperator = operatorName is "isNull" or "isNotNull";
+            if (!isNullOperator && filter.Value is null)
+            {
+                throw new ArgumentException(
+                    $"Filter '{operatorName}' on '{column.Name}' needs a value.",
+                    nameof(filters));
+            }
+
+            normalized.Add(new TableDataFilter
+            {
+                Column = column.Name,
+                Operator = operatorName,
+                Value = isNullOperator ? null : filter.Value
+            });
+        }
+
+        return normalized;
+    }
+
+
+    /// <summary>
+    /// Builds the parameterized <c>WHERE</c> clause for the validated filters. Every value is a bound
+    /// parameter; identifiers are quoted only after the metadata validation in <see cref="NormalizeFilters"/>.
+    /// </summary>
+    private static string BuildFilterSql(
+        IReadOnlyList<TableDataFilter> filters,
+        IReadOnlyList<TableColumnMetadata> visibleColumns,
+        IDictionary<string, object?> parameters)
+    {
+        if (filters.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var clauses = new List<string>(filters.Count);
+        for (var index = 0; index < filters.Count; index++)
+        {
+            TableDataFilter filter = filters[index];
+            TableColumnMetadata column = visibleColumns.First(candidate =>
+                string.Equals(candidate.Name, filter.Column, StringComparison.OrdinalIgnoreCase));
+            string quotedColumn = QuoteIdentifier(column.Name);
+
+            if (filter.Operator == "isNull")
+            {
+                clauses.Add($"{quotedColumn} IS NULL");
+                continue;
+            }
+
+            if (filter.Operator == "isNotNull")
+            {
+                clauses.Add($"{quotedColumn} IS NOT NULL");
+                continue;
+            }
+
+            string parameterName = $"@f{index.ToString(CultureInfo.InvariantCulture)}";
+            string value = filter.Value ?? string.Empty;
+            if (filter.Operator is "contains" or "startsWith" or "endsWith")
+            {
+                parameters[parameterName] = BuildLikePattern(filter.Operator, value);
+                clauses.Add($"{quotedColumn} LIKE {parameterName} ESCAPE '{LikeEscapeCharacter}'");
+                continue;
+            }
+
+            parameters[parameterName] = ConvertFilterValue(value, column.DataType, column.Name);
+            clauses.Add($"{quotedColumn} {ComparisonOperators[filter.Operator]} {parameterName}");
+        }
+
+        return string.Join(" AND ", clauses);
+    }
+
+    private static string BuildLikePattern(string operatorName, string value)
+    {
+        string escape = LikeEscapeCharacter.ToString();
+        string escaped = value
+            .Replace(escape, escape + escape, StringComparison.Ordinal)
+            .Replace("%", escape + "%", StringComparison.Ordinal)
+            .Replace("_", escape + "_", StringComparison.Ordinal);
+        return operatorName switch
+        {
+            "startsWith" => $"{escaped}%",
+            "endsWith" => $"%{escaped}",
+            _ => $"%{escaped}%"
+        };
+    }
+
+
+    /// <summary>
+    /// Converts a filter value to the column's CLR type so the bound parameter compares with the stored
+    /// value instead of comparing text. Unknown types (text, dates, GUID, JSON, …) stay strings.
+    /// </summary>
+    private static object ConvertFilterValue(string value, string dataType, string columnName)
+    {
+        string normalized = dataType.Trim().ToUpperInvariant();
+        if (normalized.StartsWith("INT", StringComparison.Ordinal)
+            || normalized.StartsWith("BIGINT", StringComparison.Ordinal)
+            || normalized.StartsWith("SMALLINT", StringComparison.Ordinal)
+            || normalized.StartsWith("TINYINT", StringComparison.Ordinal))
+        {
+            return long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long integer)
+                ? integer
+                : throw InvalidFilterValue(columnName, "an integer", value);
+        }
+
+        if (normalized.StartsWith("REAL", StringComparison.Ordinal)
+            || normalized.StartsWith("DOUBLE", StringComparison.Ordinal)
+            || normalized.StartsWith("FLOAT", StringComparison.Ordinal))
+        {
+            return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double number)
+                ? number
+                : throw InvalidFilterValue(columnName, "a number", value);
+        }
+
+        if (normalized.StartsWith("DECIMAL", StringComparison.Ordinal)
+            || normalized.StartsWith("NUMERIC", StringComparison.Ordinal))
+        {
+            return decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out decimal number)
+                ? number
+                : throw InvalidFilterValue(columnName, "a decimal number", value);
+        }
+
+        if (normalized.StartsWith("BOOL", StringComparison.Ordinal))
+        {
+            if (bool.TryParse(value, out bool boolean))
+            {
+                return boolean;
+            }
+
+            if (value is "1" or "0")
+            {
+                return value == "1";
+            }
+
+            throw InvalidFilterValue(columnName, "true/false or 1/0", value);
+        }
+
+        return value;
+    }
+
+    private static ArgumentException InvalidFilterValue(string columnName, string expected, string value) =>
+        new($"Filter on column '{columnName}' expects {expected}; received '{value}'.");
+
+
     private static string BuildPreviewSql(
         string tableName,
         IReadOnlyList<TableColumnMetadata> columns,
         string orderBy,
         bool descending,
-        int limit)
+        int limit,
+        int offset,
+        string whereClause)
     {
         var builder = new StringBuilder("SELECT ");
         for (var index = 0; index < columns.Count; index++)
@@ -239,9 +486,19 @@ public sealed class TableDataService(
         }
 
         builder.Append(" FROM ").Append(QuoteIdentifier(tableName));
+        if (whereClause.Length > 0)
+        {
+            builder.Append(" WHERE ").Append(whereClause);
+        }
+
         builder.Append(" ORDER BY ").Append(QuoteIdentifier(orderBy));
         builder.Append(descending ? " DESC" : " ASC");
         builder.Append(" LIMIT ").Append(limit.ToString(CultureInfo.InvariantCulture));
+        if (offset > 0)
+        {
+            builder.Append(" OFFSET ").Append(offset.ToString(CultureInfo.InvariantCulture));
+        }
+
         return builder.ToString();
     }
 

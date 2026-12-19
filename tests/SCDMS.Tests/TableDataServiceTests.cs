@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Extensions.Options;
 using Scdms.Models;
 using Scdms.Services;
@@ -354,6 +355,178 @@ public sealed class TableDataServiceTests
         Assert.Contains("no primary key", keylessPage.EditingReason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task GetPageAsync_AppendsOffsetAndBindsFiltersAsParameters()
+    {
+        FakeQueryService queryService = new();
+        TableDataService service = CreateService(queryService);
+
+        TableDataPage page = Assert.IsType<TableDataPage>(await service.GetPageAsync(
+            "people",
+            limit: 2,
+            orderBy: null,
+            descending: false,
+            offset: 20,
+            filters:
+            [
+                new TableDataFilter { Column = "name", Operator = "contains", Value = "gr%_~" },
+                new TableDataFilter { Column = "id", Operator = "gte", Value = "5" }
+            ],
+            TestContext.Current.CancellationToken));
+
+        Assert.Equal(
+            "SELECT \"id\", \"name\" FROM \"people\" WHERE \"name\" LIKE @f0 ESCAPE '~' AND \"id\" >= @f1 ORDER BY \"id\" ASC LIMIT 3 OFFSET 20",
+            queryService.LastRequest?.Sql);
+        Assert.False(string.IsNullOrEmpty(queryService.LastRequest?.ParametersJson));
+
+        using JsonDocument parameters = JsonDocument.Parse(queryService.LastRequest!.ParametersJson);
+        Assert.Equal("%gr~%~_~~%", parameters.RootElement.GetProperty("@f0").GetString());
+        Assert.Equal(5, parameters.RootElement.GetProperty("@f1").GetInt64());
+        Assert.Equal(20, page.Offset);
+        Assert.Collection(
+            page.Filters,
+            filter =>
+            {
+                Assert.Equal("name", filter.Column);
+                Assert.Equal("contains", filter.Operator);
+                Assert.Equal("gr%_~", filter.Value);
+            },
+            filter =>
+            {
+                Assert.Equal("id", filter.Column);
+                Assert.Equal("gte", filter.Operator);
+                Assert.Equal("5", filter.Value);
+            });
+    }
+
+    [Fact]
+    public async Task GetPageAsync_NormalizesOperatorsAndSupportsNullChecks()
+    {
+        FakeQueryService queryService = new();
+        TableDataService service = CreateService(queryService);
+
+        TableDataPage page = Assert.IsType<TableDataPage>(await service.GetPageAsync(
+            "people",
+            limit: 10,
+            orderBy: null,
+            descending: false,
+            offset: -5,
+            filters:
+            [
+                new TableDataFilter { Column = " NAME ", Operator = "STARTSWITH", Value = "A" },
+                new TableDataFilter { Column = "name", Operator = "ISNULL" },
+                new TableDataFilter { Column = "id", Operator = "isNotNull" },
+                new TableDataFilter { Column = "id", Operator = "NE", Value = "3" }
+            ],
+            TestContext.Current.CancellationToken));
+
+        Assert.Equal(
+            "SELECT \"id\", \"name\" FROM \"people\" WHERE \"name\" LIKE @f0 ESCAPE '~' AND \"name\" IS NULL AND \"id\" IS NOT NULL AND \"id\" <> @f3 ORDER BY \"id\" ASC LIMIT 11",
+            queryService.LastRequest?.Sql);
+        Assert.Equal(["startsWith", "isNull", "isNotNull", "ne"], page.Filters.Select(filter => filter.Operator));
+        Assert.Null(page.Filters[1].Value);
+        Assert.Equal("name", page.Filters[0].Column);
+        Assert.Equal(0, page.Offset);
+
+        using JsonDocument parameters = JsonDocument.Parse(queryService.LastRequest!.ParametersJson);
+        Assert.Equal("A%", parameters.RootElement.GetProperty("@f0").GetString());
+        Assert.Equal(3, parameters.RootElement.GetProperty("@f3").GetInt64());
+    }
+
+    [Fact]
+    public async Task GetPageAsync_ReportsAutoIncrementColumnsForTheInsertEditor()
+    {
+        TableDataService service = CreateService(new FakeQueryService());
+
+        TableDataPage page = Assert.IsType<TableDataPage>(await service.GetPageAsync(
+            "people",
+            limit: 10,
+            orderBy: null,
+            descending: false,
+            TestContext.Current.CancellationToken));
+
+        Assert.True(page.Columns[0].IsAutoIncrement);
+        Assert.False(page.Columns[1].IsAutoIncrement);
+        Assert.Empty(page.Filters);
+    }
+
+    [Fact]
+    public async Task GetPageAsync_ConvertsTypedFilterValuesAndRejectsInvalidInput()
+    {
+        FakeQueryService queryService = new();
+        TableDataService service = CreateService(queryService);
+
+        _ = await service.GetPageAsync(
+            "people",
+            limit: 10,
+            orderBy: null,
+            descending: false,
+            offset: 0,
+            filters: [new TableDataFilter { Column = "id", Operator = "gt", Value = "4" }],
+            TestContext.Current.CancellationToken);
+
+        using JsonDocument parameters = JsonDocument.Parse(queryService.LastRequest!.ParametersJson);
+        Assert.Equal(JsonValueKind.Number, parameters.RootElement.GetProperty("@f0").ValueKind);
+        Assert.Equal(4, parameters.RootElement.GetProperty("@f0").GetInt64());
+
+        ArgumentException invalidNumber = await Assert.ThrowsAsync<ArgumentException>(() =>
+            service.GetPageAsync(
+                "people",
+                limit: 10,
+                orderBy: null,
+                descending: false,
+                offset: 0,
+                filters: [new TableDataFilter { Column = "id", Operator = "eq", Value = "not-a-number" }],
+                TestContext.Current.CancellationToken));
+        Assert.Contains("expects an integer", invalidNumber.Message, StringComparison.OrdinalIgnoreCase);
+
+        ArgumentException unknownColumn = await Assert.ThrowsAsync<ArgumentException>(() =>
+            service.GetPageAsync(
+                "people",
+                limit: 10,
+                orderBy: null,
+                descending: false,
+                offset: 0,
+                filters: [new TableDataFilter { Column = "secret", Operator = "eq", Value = "1" }],
+                TestContext.Current.CancellationToken));
+        Assert.Contains("not part", unknownColumn.Message, StringComparison.OrdinalIgnoreCase);
+
+        ArgumentException unknownOperator = await Assert.ThrowsAsync<ArgumentException>(() =>
+            service.GetPageAsync(
+                "people",
+                limit: 10,
+                orderBy: null,
+                descending: false,
+                offset: 0,
+                filters: [new TableDataFilter { Column = "name", Operator = "matches", Value = "A" }],
+                TestContext.Current.CancellationToken));
+        Assert.Contains("not supported", unknownOperator.Message, StringComparison.OrdinalIgnoreCase);
+
+        ArgumentException missingValue = await Assert.ThrowsAsync<ArgumentException>(() =>
+            service.GetPageAsync(
+                "people",
+                limit: 10,
+                orderBy: null,
+                descending: false,
+                offset: 0,
+                filters: [new TableDataFilter { Column = "name", Operator = "eq", Value = null }],
+                TestContext.Current.CancellationToken));
+        Assert.Contains("needs a value", missingValue.Message, StringComparison.OrdinalIgnoreCase);
+
+        TableDataFilter[] tooMany = [.. Enumerable.Range(0, TableDataService.MaxFilters + 1)
+            .Select(_ => new TableDataFilter { Column = "name", Operator = "eq", Value = "A" })];
+        ArgumentException tooManyError = await Assert.ThrowsAsync<ArgumentException>(() =>
+            service.GetPageAsync(
+                "people",
+                limit: 10,
+                orderBy: null,
+                descending: false,
+                offset: 0,
+                filters: tooMany,
+                TestContext.Current.CancellationToken));
+        Assert.Contains("at most", tooManyError.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static ViewerSessionState LocalSession() => new()
     {
         Name = "test",
@@ -524,7 +697,8 @@ public sealed class TableDataServiceTests
                     {
                         Name = "id",
                         DataType = "INTEGER",
-                        IsNullable = false
+                        IsNullable = false,
+                        IsAutoIncrement = true
                     },
                     new TableColumnMetadata
                     {

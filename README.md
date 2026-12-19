@@ -3,7 +3,7 @@
 **SCDMS** is the official database studio for [SharpCoreDB](https://github.com/MPCoreDeveloper/SharpCoreDB) — like SSMS, but for SharpCoreDB. A local-first, cross-platform web UI that runs on your machine and opens in your browser.
 
 - 🔎 Table explorer & metadata browser (columns, primary/unique keys, `_rowid`, indexes, triggers, views and stored procedures)
-- 📊 Bounded data activity with sorting, staged cell/row editing and atomic local saves
+- 📊 Bounded data activity with sorting, typed filters, offset paging, staged cell/row/insert editing and atomic saves
 - ⚡ SQL editor with multi-statement execution, named parameters, saved queries & history
 - 🔀 Local databases (directory or single-file `.scdb`) **and** remote SharpCoreDB servers (gRPC)
 - 💾 Backups: local snapshots/logical copies through the engine and server backups over the typed client
@@ -124,7 +124,7 @@ again. See [docs/security.md](docs/security.md) and [ADR-0006](docs/adr/0006-cre
 
 SCDMS is container-ready and talks to SharpCoreDB **exclusively over gRPC** in server mode.
 
-> **Server-mode status:** verified against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.11`. Server mode is
+> **Server-mode status:** verified against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.15` with [`tools/ServerProbe`](tools/ServerProbe/Program.cs) (21 checks). Server mode is
 > feature-complete for a database studio: `Connect` issues the JWT the client sends as `Bearer`, queries,
 > parameter binding, result metadata (names *and* types, also for zero-row results), `sqlite_master`,
 > `rowsAffected`, `GetSchema` (including views, foreign keys, stored procedures and an opt-in round-trip

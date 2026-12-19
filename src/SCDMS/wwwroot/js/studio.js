@@ -40,8 +40,18 @@
     const dataTableSelect = document.getElementById('studio-data-table');
     const dataLimitSelect = document.getElementById('studio-data-limit');
     const dataRefreshButton = document.getElementById('studio-data-refresh');
+    const dataAddRowButton = document.getElementById('studio-data-add-row');
     const dataSaveButton = document.getElementById('studio-data-save');
     const dataDiscardButton = document.getElementById('studio-data-discard');
+    const dataPrevButton = document.getElementById('studio-data-prev');
+    const dataNextButton = document.getElementById('studio-data-next');
+    const dataPageLabel = document.getElementById('studio-data-page');
+    const dataFilterColumn = document.getElementById('studio-data-filter-column');
+    const dataFilterOperator = document.getElementById('studio-data-filter-operator');
+    const dataFilterValue = document.getElementById('studio-data-filter-value');
+    const dataFilterAdd = document.getElementById('studio-data-filter-add');
+    const dataFilterClear = document.getElementById('studio-data-filter-clear');
+    const dataFilterList = document.getElementById('studio-data-filters');
     const dataMode = document.getElementById('studio-data-mode');
     const dataStatus = document.getElementById('studio-data-status');
     const dataGrid = document.getElementById('studio-data-grid');
@@ -79,7 +89,12 @@
     let dataPage = null;
     let dataRequestId = 0;
     let stagedChanges = [];
+    let stagedInserts = [];
+    let nextInsertId = 1;
+    let dataFilters = [];
+    let dataOffset = 0;
     let dataDirty = false;
+    const maxDataFilters = 10;
     let paletteCommands = [];
     let paletteFiltered = [];
     let paletteIndex = 0;
@@ -1818,6 +1833,8 @@
         const columns = Array.isArray(page.columns) ? page.columns : [];
         const rows = Array.isArray(page.rows) ? page.rows : [];
         const editing = page.editingSupported === true;
+        syncDataFilterColumns(columns);
+        renderDataFilters();
         updateDataBanners(page, rows, editing);
         renderDataNotes(page, editing);
 
@@ -1835,12 +1852,17 @@
         rows.forEach((values, rowIndex) => {
             body.appendChild(buildDataRow(values, rowIndex, columns, editing));
         });
+        if (editing) {
+            stagedInserts.forEach(draft => {
+                body.appendChild(buildInsertRow(draft, columns));
+            });
+        }
         table.appendChild(body);
         scroller.appendChild(table);
         dataGrid.appendChild(scroller);
 
-        if (rows.length === 0) {
-            renderDataEmpty('No rows', 'The selected table is empty.');
+        if (rows.length === 0 && stagedInserts.length === 0) {
+            renderDataEmpty('No rows', 'The selected table returned no rows for this view.');
         }
     }
 
@@ -1850,14 +1872,91 @@
             dataMode.dataset.tone = editing ? 'editing' : '';
         }
         if (dataCaption) {
-            dataCaption.textContent = `${page.table} · sorted by ${page.orderBy} ${page.descending ? 'desc' : 'asc'}`;
+            const filterCount = dataFilters.length > 0 ? ` · ${dataFilters.length} filter(s)` : '';
+            dataCaption.textContent =
+                `${page.table} · sorted by ${page.orderBy} ${page.descending ? 'desc' : 'asc'}${filterCount}`;
         }
         if (dataMeta) {
-            const staged = stagedChanges.length > 0 ? ` · ${stagedChanges.length} staged change(s)` : '';
-            dataMeta.textContent = `${rows.length} row(s) · ${Number(page.durationMs) || 0} ms`
+            const offset = Number(page.offset) || 0;
+            const range = rows.length > 0 ? `rows ${offset + 1}–${offset + rows.length}` : 'no rows';
+            const stagedCount = stagedChanges.length + stagedInserts.length;
+            const staged = stagedCount > 0 ? ` · ${stagedCount} staged change(s)` : '';
+            dataMeta.textContent = `${range} · ${Number(page.durationMs) || 0} ms`
                 + (page.hasMore ? ' · more rows available' : '')
                 + staged;
         }
+        updateDataPager(page, rows);
+    }
+
+    function updateDataPager(page, rows) {
+        const offset = Number(page.offset) || 0;
+        if (dataPageLabel) {
+            dataPageLabel.textContent = rows.length > 0 ? `Rows ${offset + 1}–${offset + rows.length}` : 'No rows';
+        }
+        if (dataPrevButton) {
+            dataPrevButton.disabled = offset <= 0;
+        }
+        if (dataNextButton) {
+            dataNextButton.disabled = page.hasMore !== true;
+        }
+        if (dataAddRowButton) {
+            dataAddRowButton.disabled = page.editingSupported !== true;
+        }
+    }
+
+    function syncDataFilterColumns(columns) {
+        if (!dataFilterColumn) {
+            return;
+        }
+        const current = dataFilterColumn.value;
+        dataFilterColumn.replaceChildren();
+        columns.forEach(column => {
+            const option = document.createElement('option');
+            option.value = column.name;
+            option.textContent = column.name;
+            dataFilterColumn.appendChild(option);
+        });
+        dataFilterColumn.disabled = columns.length === 0;
+        if (columns.some(column => column.name === current)) {
+            dataFilterColumn.value = current;
+        }
+        if (dataFilterAdd) {
+            dataFilterAdd.disabled = columns.length === 0;
+        }
+    }
+
+    function filterDisplayText(filter) {
+        const labels = {
+            eq: '=', ne: '≠', lt: '<', lte: '≤', gt: '>', gte: '≥',
+            contains: 'contains', startsWith: 'starts with', endsWith: 'ends with',
+            isNull: 'is null', isNotNull: 'is not null'
+        };
+        const operator = labels[filter.operator] || filter.operator;
+        if (filter.operator === 'isNull' || filter.operator === 'isNotNull') {
+            return `${filter.column} ${operator}`;
+        }
+        return `${filter.column} ${operator} “${filter.value}”`;
+    }
+
+    function renderDataFilters() {
+        if (dataFilterClear) {
+            dataFilterClear.hidden = dataFilters.length === 0;
+        }
+        if (!dataFilterList) {
+            return;
+        }
+        dataFilterList.replaceChildren();
+        dataFilters.forEach((filter, index) => {
+            const chip = element('li', 'studio-filter-chip');
+            chip.appendChild(element('span', '', filterDisplayText(filter)));
+            const remove = element('button', 'studio-filter-chip__remove', '×');
+            remove.type = 'button';
+            remove.dataset.removeFilter = String(index);
+            remove.title = 'Remove filter';
+            remove.setAttribute('aria-label', `Remove filter ${filterDisplayText(filter)}`);
+            chip.appendChild(remove);
+            dataFilterList.appendChild(chip);
+        });
     }
 
     function renderDataEmpty(title, detail) {
@@ -1901,10 +2000,10 @@
         if (page.editingReason) {
             notes.push(page.editingReason);
         } else if (editing) {
-            notes.push('Double-click an editable cell to stage a value. Use × to stage a row delete; an empty input writes NULL.');
+            notes.push('Double-click an editable cell to stage a value; an empty input writes NULL. Use × to stage a row delete or drop a new row, and Add row to stage an insert.');
         }
         if (page.hasMore) {
-            notes.push(`Showing the first ${page.limit} rows. Refine the sort or limit to narrow the preview.`);
+            notes.push('Use Next for the following page, or add a filter to narrow the preview.');
         }
         dataNote.textContent = notes.join(' ');
         dataNote.hidden = notes.length === 0;
@@ -1973,6 +2072,48 @@
         return actions;
     }
 
+    function buildInsertRow(draft, columns) {
+        const row = document.createElement('tr');
+        row.className = 'studio-grid__row studio-grid__row--insert';
+        row.dataset.insertId = String(draft.id);
+        row.appendChild(element('td', 'studio-grid__row-number', '+'));
+
+        columns.forEach((column, columnIndex) => {
+            const cell = element('td');
+            cell.dataset.insertId = String(draft.id);
+            cell.dataset.columnIndex = String(columnIndex);
+            cell.dataset.insertEditable = 'true';
+            cell.classList.add('studio-grid__cell--editable');
+            cell.title = 'Double-click to set the insert value';
+            const hasValue = Object.hasOwn(draft.values, column.name);
+            const value = hasValue ? draft.values[column.name] : undefined;
+            if (!hasValue) {
+                cell.textContent = '—';
+                cell.classList.add('studio-grid__value--unset');
+            } else if (value === null) {
+                cell.textContent = 'NULL';
+                cell.classList.add('studio-grid__value--null');
+            } else {
+                cell.textContent = String(value);
+                applyCellType(cell, column.dataType);
+            }
+            if (hasValue) {
+                cell.classList.add('studio-grid__cell--dirty');
+            }
+            row.appendChild(cell);
+        });
+
+        const actions = element('td', 'studio-grid__actions');
+        const removeButton = element('button', 'studio-grid__delete', '×');
+        removeButton.type = 'button';
+        removeButton.dataset.removeInsert = String(draft.id);
+        removeButton.title = 'Remove this new row';
+        removeButton.setAttribute('aria-label', 'Remove this new row');
+        actions.appendChild(removeButton);
+        row.appendChild(actions);
+        return row;
+    }
+
     function keyFingerprint(key) {
         return Object.keys(key || {})
             .sort((left, right) => left.localeCompare(right))
@@ -1992,14 +2133,55 @@
         return stagedChanges.find(change => keyFingerprint(change.key) === fingerprint) || null;
     }
 
+    function stagedChangeCount() {
+        return stagedChanges.length + stagedInserts.length;
+    }
+
     function updateDataDirtyState() {
-        dataDirty = stagedChanges.length > 0;
+        dataDirty = stagedChangeCount() > 0;
         if (dataSaveButton) {
             dataSaveButton.disabled = !dataDirty;
         }
         if (dataDiscardButton) {
             dataDiscardButton.disabled = !dataDirty;
         }
+    }
+
+    function stageInsertEdit(insertId, columnIndex, nextValue) {
+        if (!dataPage || !Array.isArray(dataPage.columns)) {
+            return;
+        }
+        const draft = stagedInserts.find(item => item.id === insertId);
+        const column = dataPage.columns[columnIndex];
+        if (!draft || !column) {
+            return;
+        }
+        draft.values[column.name] = nextValue;
+        renderDataPage(dataPage);
+        updateDataDirtyState();
+        setDataStatus(`${stagedChangeCount()} staged change(s)`, 'warning');
+    }
+
+    function addInsertRow() {
+        if (!dataPage || dataPage.editingSupported !== true) {
+            return;
+        }
+        stagedInserts.push({ id: nextInsertId, values: {} });
+        nextInsertId += 1;
+        renderDataPage(dataPage);
+        updateDataDirtyState();
+        setDataStatus('New row staged. Double-click a cell to set its value; untouched cells are left out of the INSERT.', 'warning');
+    }
+
+    function removeInsertRow(insertId) {
+        stagedInserts = stagedInserts.filter(item => item.id !== insertId);
+        if (dataPage) {
+            renderDataPage(dataPage);
+        }
+        updateDataDirtyState();
+        setDataStatus(
+            stagedChangeCount() > 0 ? `${stagedChangeCount()} staged change(s)` : 'Preview ready',
+            stagedChangeCount() > 0 ? 'warning' : 'neutral');
     }
 
     function stageCellEdit(rowIndex, columnIndex, originalValue, nextValue) {
@@ -2052,7 +2234,7 @@
         renderDataPage(dataPage);
         updateDataDirtyState();
         setDataStatus(
-            dataDirty ? `${stagedChanges.length} staged change(s)` : 'Preview ready',
+            dataDirty ? `${stagedChangeCount()} staged change(s)` : 'Preview ready',
             dataDirty ? 'warning' : 'neutral');
     }
 
@@ -2087,7 +2269,7 @@
         }
         renderDataPage(dataPage);
         updateDataDirtyState();
-        setDataStatus(`${stagedChanges.length} staged change(s)`, 'warning');
+        setDataStatus(`${stagedChangeCount()} staged change(s)`, 'warning');
     }
 
     function beginCellEdit(cell) {
@@ -2139,11 +2321,62 @@
     }
 
 
+    function beginInsertCellEdit(cell) {
+        if (dataPage?.editingSupported !== true || cell.dataset.editing === 'true') {
+            return;
+        }
+        const insertId = Number.parseInt(cell.dataset.insertId || '', 10);
+        const columnIndex = Number.parseInt(cell.dataset.columnIndex || '', 10);
+        const draft = stagedInserts.find(item => item.id === insertId);
+        const column = Array.isArray(dataPage.columns) ? dataPage.columns[columnIndex] : null;
+        if (!draft || !column) {
+            return;
+        }
+
+        const hasValue = Object.hasOwn(draft.values, column.name);
+        const current = hasValue ? draft.values[column.name] : null;
+        const input = element('input', 'studio-grid__editor');
+        input.type = 'text';
+        input.value = current === null || current === undefined ? '' : String(current);
+        input.placeholder = 'NULL';
+        input.autocomplete = 'off';
+        input.spellcheck = false;
+        cell.replaceChildren(input);
+        cell.dataset.editing = 'true';
+        input.focus();
+        input.select();
+
+        let finished = false;
+        const finish = commit => {
+            if (finished) {
+                return;
+            }
+            finished = true;
+            if (commit) {
+                const next = input.value === '' ? null : input.value;
+                stageInsertEdit(insertId, columnIndex, next);
+            } else {
+                renderDataPage(dataPage);
+            }
+        };
+
+        input.addEventListener('keydown', event => {
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                finish(true);
+            } else if (event.key === 'Escape') {
+                event.preventDefault();
+                finish(false);
+            }
+        });
+        input.addEventListener('blur', () => finish(true));
+    }
+
     function confirmDiscardStagedChanges() {
         if (!dataDirty) {
             return true;
         }
-        return window.confirm(`Discard ${stagedChanges.length} staged change(s)?`);
+        return window.confirm(`Discard ${stagedChangeCount()} staged change(s)?`);
     }
 
     function confirmDataNavigation() {
@@ -2152,6 +2385,7 @@
         }
         if (dataDirty) {
             stagedChanges = [];
+            stagedInserts = [];
             dataDirty = false;
             updateDataDirtyState();
         }
@@ -2163,6 +2397,7 @@
             return;
         }
         stagedChanges = [];
+        stagedInserts = [];
         dataDirty = false;
         updateDataDirtyState();
         if (dataPage) {
@@ -2173,15 +2408,23 @@
     }
 
     async function saveStagedChanges() {
-        if (!dataPage || stagedChanges.length === 0) {
+        if (!dataPage || stagedChangeCount() === 0) {
             return;
         }
         if (!antiforgeryToken) {
             setDataStatus('Missing antiforgery token. Reload the page.', 'error');
             return;
         }
+        if (stagedInserts.some(draft => Object.keys(draft.values).length === 0)) {
+            setDataStatus('Set at least one value for every new row, or remove it before saving.', 'error');
+            return;
+        }
 
-        const count = stagedChanges.length;
+        const count = stagedChangeCount();
+        const changes = [
+            ...stagedChanges,
+            ...stagedInserts.map(draft => ({ kind: 'insert', values: draft.values }))
+        ];
         const proceed = window.confirm(
             `Apply ${count} staged change(s) to ${dataPage.table}? The whole set is committed in one transaction.`);
         if (!proceed) {
@@ -2205,7 +2448,7 @@
                         RequestVerificationToken: antiforgeryToken
                     },
                     body: JSON.stringify({
-                        changes: stagedChanges,
+                        changes,
                         confirmDestructive: true
                     })
                 });
@@ -2218,6 +2461,7 @@
             const orderBy = dataPage.orderBy;
             const descending = dataPage.descending === true;
             stagedChanges = [];
+            stagedInserts = [];
             dataDirty = false;
             updateDataDirtyState();
             await loadDataPage(table, orderBy, descending);
@@ -2233,6 +2477,14 @@
     function applyDataPage(page) {
         dataPage = page;
         selectedTableName = page.table;
+        dataOffset = Number(page.offset) || 0;
+        dataFilters = Array.isArray(page.filters)
+            ? page.filters.map(filter => ({
+                column: filter.column,
+                operator: filter.operator,
+                value: filter.value === undefined ? null : filter.value
+            }))
+            : [];
         if (dataTableSelect) {
             dataTableSelect.value = page.table;
         }
@@ -2252,6 +2504,19 @@
             dataNote.hidden = true;
             dataNote.textContent = '';
         }
+        if (dataPrevButton) {
+            dataPrevButton.disabled = true;
+        }
+        if (dataNextButton) {
+            dataNextButton.disabled = true;
+        }
+        if (dataAddRowButton) {
+            dataAddRowButton.disabled = true;
+        }
+        if (dataPageLabel) {
+            dataPageLabel.textContent = 'No rows';
+        }
+        renderDataFilters();
         dataGrid.replaceChildren();
         const empty = element('div', 'studio-empty');
         empty.appendChild(element('strong', '', 'Preview failed'));
@@ -2271,6 +2536,12 @@
         if (orderBy) {
             params.set('orderBy', orderBy);
             params.set('descending', descending === true ? 'true' : 'false');
+        }
+        if (dataOffset > 0) {
+            params.set('offset', String(dataOffset));
+        }
+        if (dataFilters.length > 0) {
+            params.set('filters', JSON.stringify(dataFilters));
         }
 
         setDataStatus('Loading…', 'working');
@@ -2303,6 +2574,82 @@
         }
     }
 
+    function reloadDataView() {
+        const table = dataPage?.table || dataTableSelect?.value || selectedTableName;
+        if (table) {
+            void loadDataPage(table, dataPage?.orderBy, dataPage?.descending === true);
+        }
+    }
+
+    function goToDataPage(delta) {
+        if (!dataPage) {
+            return;
+        }
+        const pageSize = Number(dataPage.limit) || 100;
+        const currentOffset = Number(dataPage.offset) || 0;
+        const nextOffset = Math.max(0, currentOffset + (delta * pageSize));
+        if (nextOffset === currentOffset) {
+            return;
+        }
+        if (!confirmDataNavigation()) {
+            return;
+        }
+        dataOffset = nextOffset;
+        reloadDataView();
+    }
+
+    function addDataFilter() {
+        if (!dataPage || !dataFilterColumn || !dataFilterOperator) {
+            return;
+        }
+        const column = dataFilterColumn.value;
+        const operator = dataFilterOperator.value;
+        if (!column || !operator) {
+            return;
+        }
+        if (dataFilters.length >= maxDataFilters) {
+            setDataStatus(`At most ${maxDataFilters} filters are allowed.`, 'warning');
+            return;
+        }
+        const isNullOperator = operator === 'isNull' || operator === 'isNotNull';
+        const value = isNullOperator ? null : (dataFilterValue?.value ?? '');
+        if (!confirmDataNavigation()) {
+            return;
+        }
+        dataFilters.push({ column, operator, value });
+        dataOffset = 0;
+        if (dataFilterValue) {
+            dataFilterValue.value = '';
+        }
+        reloadDataView();
+    }
+
+    function removeDataFilter(index) {
+        if (!Number.isInteger(index) || index < 0 || index >= dataFilters.length) {
+            return;
+        }
+        if (!confirmDataNavigation()) {
+            return;
+        }
+        dataFilters.splice(index, 1);
+        dataOffset = 0;
+        renderDataFilters();
+        reloadDataView();
+    }
+
+    function clearDataFilters() {
+        if (dataFilters.length === 0) {
+            return;
+        }
+        if (!confirmDataNavigation()) {
+            return;
+        }
+        dataFilters = [];
+        dataOffset = 0;
+        renderDataFilters();
+        reloadDataView();
+    }
+
     function setStudioMode(mode) {
         const next = mode === 'data' ? 'data' : 'query';
         studioMode = next;
@@ -2329,6 +2676,10 @@
                 setDataStatus('No tables available.', 'error');
                 return;
             }
+            if (!dataPage || dataPage.table !== table) {
+                dataFilters = [];
+                dataOffset = 0;
+            }
             selectedTableName = table;
             if (dataTableSelect) {
                 dataTableSelect.value = table;
@@ -2344,6 +2695,12 @@
     });
 
     dataGrid?.addEventListener('click', event => {
+        const removeInsertButton = event.target.closest('button[data-remove-insert]');
+        if (removeInsertButton) {
+            removeInsertRow(Number.parseInt(removeInsertButton.dataset.removeInsert || '', 10));
+            return;
+        }
+
         const deleteButton = event.target.closest('button[data-delete-row]');
         if (deleteButton && dataPage?.editingSupported === true) {
             stageRowDelete(Number.parseInt(deleteButton.dataset.deleteRow || '', 10));
@@ -2359,18 +2716,50 @@
         }
         const column = button.dataset.dataSort || '';
         const descending = dataPage.orderBy === column ? !dataPage.descending : false;
+        dataOffset = 0;
         void loadDataPage(dataPage.table, column, descending);
     });
 
     dataGrid?.addEventListener('dblclick', event => {
+        const insertCell = event.target.closest('td[data-insert-editable="true"]');
+        if (insertCell) {
+            beginInsertCellEdit(insertCell);
+            return;
+        }
         const cell = event.target.closest('td[data-editable="true"]');
         if (cell) {
             beginCellEdit(cell);
         }
     });
 
+    dataAddRowButton?.addEventListener('click', addInsertRow);
     dataSaveButton?.addEventListener('click', saveStagedChanges);
     dataDiscardButton?.addEventListener('click', discardStagedChanges);
+    dataPrevButton?.addEventListener('click', () => goToDataPage(-1));
+    dataNextButton?.addEventListener('click', () => goToDataPage(1));
+    dataFilterAdd?.addEventListener('click', addDataFilter);
+    dataFilterClear?.addEventListener('click', clearDataFilters);
+    dataFilterValue?.addEventListener('keydown', event => {
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            addDataFilter();
+        }
+    });
+    dataFilterOperator?.addEventListener('change', () => {
+        const isNullOperator = dataFilterOperator.value === 'isNull' || dataFilterOperator.value === 'isNotNull';
+        if (dataFilterValue) {
+            dataFilterValue.disabled = isNullOperator;
+            if (isNullOperator) {
+                dataFilterValue.value = '';
+            }
+        }
+    });
+    dataFilterList?.addEventListener('click', event => {
+        const removeButton = event.target.closest('button[data-remove-filter]');
+        if (removeButton) {
+            removeDataFilter(Number.parseInt(removeButton.dataset.removeFilter || '', 10));
+        }
+    });
 
     dataRefreshButton?.addEventListener('click', () => {
         const table = dataPage?.table || dataTableSelect?.value || selectedTableName;
@@ -2387,12 +2776,15 @@
             return;
         }
         selectedTableName = dataTableSelect.value;
+        dataFilters = [];
+        dataOffset = 0;
         void loadDataPage(selectedTableName, null, false);
     });
 
     dataLimitSelect?.addEventListener('change', () => {
         const table = dataPage?.table || dataTableSelect?.value || selectedTableName;
         if (table && confirmDataNavigation()) {
+            dataOffset = 0;
             void loadDataPage(table, dataPage?.orderBy, dataPage?.descending === true);
         }
     });

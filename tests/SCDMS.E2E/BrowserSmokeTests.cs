@@ -642,6 +642,130 @@ public sealed class BrowserSmokeTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task DataActivity_PagesFiltersAndInsertsRows()
+    {
+        IPage page = _page ?? throw new InvalidOperationException("Playwright page was not initialized.");
+        ScdmsTestServer server = _server ?? throw new InvalidOperationException("SCDMS test server was not initialized.");
+
+        await page.GotoAsync(server.BaseUrl, new PageGotoOptions
+        {
+            WaitUntil = WaitUntilState.DOMContentLoaded
+        });
+        await page.GotoAsync($"{server.BaseUrl}/studio", new PageGotoOptions
+        {
+            WaitUntil = WaitUntilState.DOMContentLoaded
+        });
+        await EnsureSingleConnectionActiveAsync(page, server);
+        await page.WaitForFunctionAsync(
+            "() => document.querySelectorAll('#studio-table-list button[data-studio-table]').length > 0");
+
+        // Offset paging: the second single-row page starts at the second row.
+        IAPIResponse offsetResponse = await page.APIRequest.GetAsync(
+            $"{server.BaseUrl}/api/data/table?name=welcome&limit=1&offset=1");
+        Assert.True(
+            offsetResponse.Ok,
+            $"GET /api/data/table failed with HTTP {offsetResponse.Status}: {await offsetResponse.TextAsync()}");
+        using JsonDocument offsetDocument = JsonDocument.Parse(await offsetResponse.TextAsync());
+        JsonElement offsetPage = offsetDocument.RootElement;
+        Assert.Equal(1, offsetPage.GetProperty("offset").GetInt32());
+        Assert.Equal(1, offsetPage.GetProperty("rows").GetArrayLength());
+        Assert.Equal("2", offsetPage.GetProperty("rows")[0][0].GetString());
+        Assert.True(offsetPage.GetProperty("hasMore").GetBoolean());
+
+        // A typed filter narrows the preview and is echoed back in canonical spelling.
+        string filterJson = Uri.EscapeDataString(
+            "[{\"column\":\"message\",\"operator\":\"contains\",\"value\":\"SharpCoreDB\"}]");
+        IAPIResponse filterResponse = await page.APIRequest.GetAsync(
+            $"{server.BaseUrl}/api/data/table?name=welcome&limit=10&filters={filterJson}");
+        Assert.True(
+            filterResponse.Ok,
+            $"Filtered GET /api/data/table failed with HTTP {filterResponse.Status}: {await filterResponse.TextAsync()}");
+        using JsonDocument filterDocument = JsonDocument.Parse(await filterResponse.TextAsync());
+        JsonElement filterPage = filterDocument.RootElement;
+        Assert.Equal(1, filterPage.GetProperty("rows").GetArrayLength());
+        Assert.Equal("1", filterPage.GetProperty("rows")[0][0].GetString());
+        Assert.Equal("message", filterPage.GetProperty("filters")[0].GetProperty("column").GetString());
+        Assert.Equal("contains", filterPage.GetProperty("filters")[0].GetProperty("operator").GetString());
+
+        await page.Locator("[data-studio-mode-target='data']").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-data-workspace')?.hidden === false"
+            + " && document.getElementById('studio-data-status')?.textContent === 'Preview ready'");
+
+        ILocator dataGrid = page.Locator("#studio-data-workspace table.studio-grid");
+        await dataGrid.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+        Assert.Equal("Rows 1–3", await page.Locator("#studio-data-page").InnerTextAsync());
+        Assert.True(await page.Locator("#studio-data-prev").IsDisabledAsync());
+        Assert.True(await page.Locator("#studio-data-next").IsDisabledAsync());
+
+        await page.Locator("#studio-data-filter-column").SelectOptionAsync("message");
+        await page.Locator("#studio-data-filter-operator").SelectOptionAsync("contains");
+        await page.Locator("#studio-data-filter-value").FillAsync("SharpCoreDB");
+        await page.Locator("#studio-data-filter-add").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.querySelectorAll('#studio-data-workspace table.studio-grid tbody tr').length === 1"
+            + " && document.getElementById('studio-data-status')?.textContent === 'Preview ready'");
+        Assert.Contains(
+            "message contains",
+            await page.Locator("#studio-data-filters").InnerTextAsync(),
+            StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(
+            "1 filter(s)",
+            await page.Locator("#studio-data-caption").InnerTextAsync(),
+            StringComparison.OrdinalIgnoreCase);
+
+        await page.Locator("#studio-data-filter-clear").ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.querySelectorAll('#studio-data-workspace table.studio-grid tbody tr').length === 3"
+            + " && document.getElementById('studio-data-status')?.textContent === 'Preview ready'");
+
+        // Stage an insert row: only the message cell is set, so the AUTOINCREMENT id stays engine-generated.
+        await page.Locator("#studio-data-add-row").ClickAsync();
+        ILocator insertRow = dataGrid.Locator("tbody tr.studio-grid__row--insert");
+        await insertRow.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+        ILocator insertCell = insertRow.Locator("td").Nth(2);
+        await insertCell.DblClickAsync();
+        ILocator insertEditor = insertCell.Locator("input.studio-grid__editor");
+        await insertEditor.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+        await insertEditor.FillAsync("Inserted from E2E");
+        await insertEditor.PressAsync("Enter");
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-data-save')?.disabled === false");
+
+        bool saveDialogSeen = false;
+        void AcceptSaveDialog(object? sender, IDialog dialog)
+        {
+            saveDialogSeen = true;
+            _ = dialog.AcceptAsync();
+        }
+
+        page.Dialog += AcceptSaveDialog;
+        try
+        {
+            await page.Locator("#studio-data-save").ClickAsync();
+            await page.WaitForFunctionAsync(
+                "() => document.getElementById('studio-data-status')?.textContent?.includes('Saved') === true");
+        }
+        finally
+        {
+            page.Dialog -= AcceptSaveDialog;
+        }
+
+        Assert.True(saveDialogSeen);
+        string insertedJson = await page.EvaluateAsync<string>(@"
+            async () => {
+                const response = await fetch('/api/data/table?name=welcome&limit=10&orderBy=id&descending=false');
+                return JSON.stringify(await response.json());
+            }");
+        using JsonDocument insertedDocument = JsonDocument.Parse(insertedJson);
+        JsonElement insertedRows = insertedDocument.RootElement.GetProperty("rows");
+        Assert.Contains(
+            insertedRows.EnumerateArray(),
+            row => row[1].GetString() == "Inserted from E2E");
+        Assert.Empty(_browserErrors);
+    }
+
+    [Fact]
     public async Task StudioObjectExplorer_DescribesProceduresAndTakesALocalBackup()
     {
         IPage page = _page ?? throw new InvalidOperationException("Playwright page was not initialized.");

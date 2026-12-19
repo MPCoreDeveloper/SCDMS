@@ -28,9 +28,9 @@ dotnet test tests/SCDMS.Tests/SCDMS.Tests.csproj
   row limits and cleanup.
 - `TableDataServiceTests`: bounded read-only previews, identifier validation/quoting, sort directions,
   limit clamping, `hasMore` semantics and explicit editing-unavailable metadata.
-- `SchemaProbeTests`: SharpCoreDB 2.3.11 SQL contract for quoted identifiers, `LIMIT`/`OFFSET` and descending sorts.
+- `SchemaProbeTests`: SharpCoreDB 2.3.15 SQL contract for quoted identifiers, `LIMIT`/`OFFSET`, parameterized filters (`LIKE … ESCAPE`) and descending sorts.
 - `ViewerSessionStateTests`: connection display semantics and password non-disclosure.
-- `MetadataServiceTests`: the embedded metadata route against a real 2.3.11 database — constraints, foreign
+- `MetadataServiceTests`: the embedded metadata route against a real 2.3.15 database — constraints, foreign
   keys, the engine's round-trip `CREATE TABLE`, the `ddlIsApproximate` flag, declared index definitions and
   stored procedures with their parameters and `CREATE PROCEDURE` script (issue #658).
 - `DatabaseBackupServiceTests`: the local backup route against the real engine (issue #660) — a backup opens
@@ -38,9 +38,9 @@ dotnet test tests/SCDMS.Tests/SCDMS.Tests.csproj
   a local restore is refused because a backup *is* a database.
 - `DatabaseStorageConversionServiceTests`: directory ⇄ single-file conversion through the engine's logical
   copy, an existing target is refused, and server/read-only sessions are refused.
-- `SharpCoreDbIntegrationTests`: real SharpCoreDB 2.3.11 directory database write/read/reopen cycle.
+- `SharpCoreDbIntegrationTests`: real SharpCoreDB 2.3.15 directory database write/read/reopen cycle.
 
-Server mode is verified against a running `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.11` container with
+Server mode is verified against a running `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.15` container with
 [`tools/ServerProbe`](../../tools/ServerProbe/Program.cs) — 21 checks, including procedures and the backup
 surface — and the recipe in
 [`docs/container-and-aspire-guide.md`](../../docs/container-and-aspire-guide.md) — it needs Docker, so it is

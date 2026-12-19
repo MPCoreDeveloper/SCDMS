@@ -165,15 +165,46 @@
                 </select>
             </label>
             <button type="button" id="studio-data-refresh" class="studio-button">Refresh</button>
+            <button type="button" id="studio-data-add-row" class="studio-button" disabled
+                    title="Stage a new row for insertion">Add row</button>
             <button type="button" id="studio-data-save" class="studio-button studio-button--primary" disabled>
                 Save changes
             </button>
             <button type="button" id="studio-data-discard" class="studio-button" disabled>
                 Discard
             </button>
+            <div class="studio-data-pager" aria-label="Preview paging">
+                <button type="button" id="studio-data-prev" class="studio-button" disabled
+                        title="Previous page">‹ Prev</button>
+                <span id="studio-data-page" class="studio-data-page">Rows 0</span>
+                <button type="button" id="studio-data-next" class="studio-button" disabled
+                        title="Next page">Next ›</button>
+            </div>
             <output id="studio-data-status" class="studio-data-status" aria-live="polite">
                 Choose a table
             </output>
+        </div>
+
+        <div class="studio-data-filters" aria-label="Table filters">
+            <select id="studio-data-filter-column" class="studio-data-select" aria-label="Filter column"></select>
+            <select id="studio-data-filter-operator" class="studio-data-select" aria-label="Filter operator">
+                <option value="contains">contains</option>
+                <option value="eq">equals</option>
+                <option value="ne">not equals</option>
+                <option value="startsWith">starts with</option>
+                <option value="endsWith">ends with</option>
+                <option value="gt">&gt;</option>
+                <option value="gte">&gt;=</option>
+                <option value="lt">&lt;</option>
+                <option value="lte">&lt;=</option>
+                <option value="isNull">is null</option>
+                <option value="isNotNull">is not null</option>
+            </select>
+            <input id="studio-data-filter-value" class="studio-filter studio-data-filter-value" type="text"
+                   placeholder="Filter value" aria-label="Filter value" autocomplete="off" spellcheck="false" />
+            <button type="button" id="studio-data-filter-add" class="studio-button">Add filter</button>
+            <button type="button" id="studio-data-filter-clear" class="studio-button" hidden>Clear filters</button>
+            <ul id="studio-data-filters" class="studio-filter-chips" aria-label="Active filters"></ul>
         </div>
 
         <p id="studio-data-note" class="studio-data-note" hidden></p>

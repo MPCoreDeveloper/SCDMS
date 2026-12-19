@@ -88,6 +88,74 @@ public sealed class SchemaProbeTests
         }
     }
 
+    [Fact]
+    public async Task LocalSelect_SupportsParameterizedFiltersAndOffsetPaging()
+    {
+        string databasePath = Path.Combine(
+            Path.GetTempPath(),
+            "scdms-schema-probe",
+            Guid.NewGuid().ToString("N"));
+        try
+        {
+            ServiceCollection services = new();
+            services.AddSharpCoreDB();
+            await using ServiceProvider provider = services.BuildServiceProvider();
+            DatabaseFactory factory = provider.GetRequiredService<DatabaseFactory>();
+            await using var database = await Task.Run(
+                () => factory.CreateWithOptions(
+                    databasePath,
+                    "schema-probe-password",
+                    DatabaseOptions.CreateDirectoryDefault()));
+
+            CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+            await database.ExecuteSQLAsync(
+                "CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT, note TEXT);",
+                cancellationToken);
+            await database.ExecuteSQLAsync(
+                "INSERT INTO people (id, name, note) VALUES (1, 'Ada', NULL);",
+                cancellationToken);
+            await database.ExecuteSQLAsync(
+                "INSERT INTO people (id, name, note) VALUES (2, 'Grace', 'navy');",
+                cancellationToken);
+            await database.ExecuteSQLAsync(
+                "INSERT INTO people (id, name, note) VALUES (3, 'Linus', 'kernel');",
+                cancellationToken);
+            await database.ExecuteSQLAsync(
+                "INSERT INTO people (id, name, note) VALUES (4, '100% sure', NULL);",
+                cancellationToken);
+            await database.ExecuteSQLAsync(
+                "INSERT INTO people (id, name, note) VALUES (5, '1000', NULL);",
+                cancellationToken);
+
+            // The exact SQL the table preview builds: a bound LIKE pattern plus ESCAPE, where ~, % and _
+            // in the user value are literal characters.
+            var contains = database.ExecuteQuery(
+                "SELECT \"id\" FROM \"people\" WHERE \"name\" LIKE @f0 ESCAPE '~' ORDER BY \"id\" ASC LIMIT 11",
+                new Dictionary<string, object?> { ["@f0"] = "%a%" });
+            Assert.Equal(["1", "2"], contains.Select(row => row["id"]?.ToString()));
+
+            var escaped = database.ExecuteQuery(
+                "SELECT \"id\" FROM \"people\" WHERE \"name\" LIKE @f0 ESCAPE '~' ORDER BY \"id\" ASC LIMIT 11",
+                new Dictionary<string, object?> { ["@f0"] = "%100~%%" });
+            Assert.Equal(["4"], escaped.Select(row => row["id"]?.ToString()));
+
+            // A typed comparison parameter and LIMIT/OFFSET skip a page and return the next one.
+            var paged = database.ExecuteQuery(
+                "SELECT \"id\" FROM \"people\" WHERE \"id\" >= @f0 ORDER BY \"id\" ASC LIMIT 2 OFFSET 1",
+                new Dictionary<string, object?> { ["@f0"] = 2L });
+            Assert.Equal(["3", "4"], paged.Select(row => row["id"]?.ToString()));
+
+            var nulls = database.ExecuteQuery(
+                "SELECT \"id\" FROM \"people\" WHERE \"note\" IS NULL ORDER BY \"id\" ASC LIMIT 11",
+                []);
+            Assert.Equal(["1", "4", "5"], nulls.Select(row => row["id"]?.ToString()));
+        }
+        finally
+        {
+            TryDeleteDirectory(databasePath);
+        }
+    }
+
     private static void TryDeleteDirectory(string path)
     {
         try

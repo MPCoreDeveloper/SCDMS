@@ -17,7 +17,7 @@ public sealed class CapabilityContractBuilder
         "round-trip CREATE TABLE script (SharpCoreDB 2.3.11).";
 
     private const string ServerEditReason =
-        "Double-click a cell to stage an update, or use × to stage a row delete; Save applies the set in one " +
+        "Double-click a cell to stage an update, use × to stage a row delete or drop a new row, and Add row to stage an insert; Save applies the set in one " +
         "server transaction, and SharpCoreDB rolls it back as soon as the session closes or expires.";
 
     public CapabilityContract Build(ViewerSessionState? session)
@@ -86,7 +86,7 @@ public sealed class CapabilityContractBuilder
             SafeModeStudioState(session),
             SafeModeStudioReason(session)),
         Feature("schema.metadata", CapabilityState.Available, CapabilityState.Available, MetadataReason(isServer)),
-        Feature("data.browse", engineSqlState, CapabilityState.Available, "The Data activity shows a bounded, sorted table preview."),
+        Feature("data.browse", engineSqlState, CapabilityState.Available, "The Data activity shows a bounded, sorted table preview with typed filters and offset paging."),
         Feature(
             "data.edit",
             CapabilityState.Available,
@@ -230,7 +230,7 @@ public sealed class CapabilityContractBuilder
 
         return localReadOnly
             ? "This local connection is read-only, so staged saves cannot be applied."
-            : "Double-click a cell to stage an update, or use × to stage a row delete; Save applies the set atomically.";
+            : "Double-click a cell to stage an update, use × to stage a row delete or drop a new row, and Add row to stage an insert; Save applies the set atomically.";
     }
 
     private static CapabilityState ServerMetricsEngineState(bool isServer) =>

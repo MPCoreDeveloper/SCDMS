@@ -360,25 +360,48 @@ internal static class ScdmsEndpoints
 
     private static void MapDataPreview(WebApplication app)
     {
-        // Bounded, read-only table preview for the Studio Data activity. Table and sort identifiers are
-        // validated against live metadata before they are quoted into SQL; this endpoint never mutates data.
+        // Bounded, read-only table preview for the Studio Data activity. Table, sort, filter and paging
+        // identifiers are validated against live metadata before they are quoted into SQL; filter values
+        // are bound as parameters. This endpoint never mutates data.
         app.MapGet("/api/data/table", async (
             string name,
             int? limit,
             string? orderBy,
             bool? descending,
+            int? offset,
+            string? filters,
             HttpContext context,
             ITableDataService tableDataService,
             CancellationToken cancellationToken) =>
         {
             try
             {
+                IReadOnlyList<TableDataFilter>? parsedFilters = null;
+                if (!string.IsNullOrWhiteSpace(filters))
+                {
+                    try
+                    {
+                        parsedFilters = JsonSerializer.Deserialize<List<TableDataFilter>>(
+                            filters,
+                            ExecutionJsonOptions);
+                    }
+                    catch (JsonException)
+                    {
+                        return Results.BadRequest(new
+                        {
+                            error = "filters must be a JSON array of { column, operator, value } entries."
+                        });
+                    }
+                }
+
                 TableDataPage? page = await tableDataService
                     .GetPageAsync(
                         name,
                         limit ?? 100,
                         orderBy,
                         descending ?? false,
+                        offset ?? 0,
+                        parsedFilters,
                         cancellationToken)
                     .ConfigureAwait(false);
                 context.Response.Headers.CacheControl = NoStore;
