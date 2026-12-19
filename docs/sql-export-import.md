@@ -104,6 +104,8 @@ Per-dialect details and known limits:
     name and columns for the catalog and the export, and a directory-mode drop must repeat the
     quoting the index was created with: `DROP INDEX "ix"` works, `DROP INDEX ix` reports that it is
     not a table index.
+  - Both findings are tracked upstream as
+    [SharpCoreDB #778](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/778).
 
 ## Capabilities
 
