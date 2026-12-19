@@ -357,7 +357,7 @@ public static class SqlScriptWriter
 
             string name = SqlExportDialect.UnquoteReportedName(index.Name);
             List<string> columns = [.. index.Columns
-                .Select(column => column.Trim())
+                .Select(static column => SqlExportDialect.UnquoteReportedName(column))
                 .Where(visibleNames.Contains)
                 .Distinct(StringComparer.OrdinalIgnoreCase)];
             if (name.Length == 0 || columns.Count == 0)

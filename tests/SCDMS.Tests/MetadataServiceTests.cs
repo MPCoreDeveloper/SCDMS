@@ -142,6 +142,58 @@ public sealed class MetadataServiceTests
     }
 
     [Fact]
+    public async Task LocalMetadata_ReportsQuotedCreateIndexWithBareNamesInDirectoryMode()
+    {
+        string databasePath = CreateDatabasePath();
+        try
+        {
+            ServiceCollection services = new();
+            services.AddSharpCoreDB();
+            await using ServiceProvider provider = services.BuildServiceProvider();
+            DatabaseFactory factory = provider.GetRequiredService<DatabaseFactory>();
+
+            await using (var database = await Task.Run(() => factory.CreateWithOptions(
+                databasePath, Password, DatabaseOptions.CreateDirectoryDefault())))
+            {
+                await database.ExecuteSQLAsync(
+                    "CREATE TABLE \"invoices\" (\"id\" INTEGER PRIMARY KEY, \"customer\" TEXT, \"amount\" INTEGER);",
+                    TestContext.Current.CancellationToken);
+                await database.ExecuteSQLAsync(
+                    "CREATE INDEX \"ix_invoices_customer\" ON \"invoices\" (\"customer\", \"amount\");",
+                    TestContext.Current.CancellationToken);
+                await database.ExecuteSQLAsync(
+                    "CREATE UNIQUE INDEX \"ux_invoices_amount\" ON \"invoices\" (\"amount\");",
+                    TestContext.Current.CancellationToken);
+            }
+
+            MetadataService metadata = new(new FakeConnectionService(CreateSession(databasePath)), factory);
+
+            TableMetadata invoices = Assert.IsType<TableMetadata>(
+                await metadata.GetTableMetadataAsync("invoices", TestContext.Current.CancellationToken));
+
+            // Directory mode reports the information_schema.indexes name and column tokens with their
+            // quotes (single-file mode reports bare names). The quoted CREATE INDEX is exactly what the
+            // ANSI export and the table designer emit, so the metadata route normalizes both layouts:
+            // otherwise the catalog shows quoted column names and the SQL export drops the index.
+            TableIndexMetadata composite = Assert.Single(
+                invoices.IndexDefinitions,
+                index => index.Name == "ix_invoices_customer");
+            Assert.Equal(["customer", AmountColumn], composite.Columns);
+            Assert.False(composite.IsUnique);
+
+            TableIndexMetadata unique = Assert.Single(
+                invoices.IndexDefinitions,
+                index => index.Name == "ux_invoices_amount");
+            Assert.Equal([AmountColumn], unique.Columns);
+            Assert.True(unique.IsUnique);
+        }
+        finally
+        {
+            TryDeleteDirectory(databasePath);
+        }
+    }
+
+    [Fact]
     public async Task LocalMetadata_ReportsTheMaterializedFlagOfAView()
     {
         string databasePath = CreateDatabasePath();

@@ -93,9 +93,17 @@ Per-dialect details and known limits:
   PostgreSQL rather than SharpCoreDB.
 - T-SQL scripts use `GO` as a client batch separator (SSMS/sqlcmd) and target SQL Server; MySQL
   scripts use backtick identifiers and target MySQL. Import into SharpCoreDB expects ANSI syntax.
-- Engine note (SharpCoreDB 2.3.15): the provider's `DROP TABLE` does not accept a double-quoted
-  table name — `DROP TABLE "t"` reports that the table does not exist while `DROP TABLE t` works.
-  Scripts that drop quoted tables need that adjustment before importing.
+- Engine notes (SharpCoreDB 2.3.15, directory-mode databases):
+  - `DROP TABLE` does not accept a quoted name: `DROP TABLE "t"` (also `[t]` and `` `t` ``) reports
+    that the table does not exist, and `DROP TABLE IF EXISTS "t"` silently does nothing, while
+    `DROP TABLE t` works and `CREATE TABLE`, `INSERT`, `ALTER TABLE` and indexes do handle quoted
+    names. Single-file (`.scdb`) databases accept every form. Unquote the name in a `DROP TABLE`
+    statement before importing into a directory-mode database.
+  - A quoted `CREATE INDEX "ix" ON "t" ("col")` is catalogued with its quotes in
+    `information_schema.indexes` (single-file mode strips them). Studio unquotes the reported index
+    name and columns for the catalog and the export, and a directory-mode drop must repeat the
+    quoting the index was created with: `DROP INDEX "ix"` works, `DROP INDEX ix` reports that it is
+    not a table index.
 
 ## Capabilities
 

@@ -948,7 +948,11 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
                 []))
             {
                 object?[] values = [.. row.Values];
-                string name = CellText(values, 0);
+                // Directory mode registers a quoted CREATE INDEX token verbatim, so the view reports the
+                // name and each column with their quotes (`"ix_orders"`, `"customer_id"`); single-file mode
+                // and the gRPC route report bare names. Unquote here so every consumer — catalog, designer,
+                // SQL export — sees one spelling.
+                string name = SqlExportDialect.UnquoteReportedName(CellText(values, 0));
                 if (name.Length == 0)
                 {
                     continue;
@@ -978,6 +982,8 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
                     .SelectMany(static row => row.Column.Split(
                         ',',
                         StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                    .Select(static column => SqlExportDialect.UnquoteReportedName(column))
+                    .Where(static column => column.Length > 0)
                     .Distinct(StringComparer.OrdinalIgnoreCase)],
                 Type = group.First().Type,
                 IsUnique = group.Any(static row => row.IsUnique),

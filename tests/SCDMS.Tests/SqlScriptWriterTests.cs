@@ -160,6 +160,24 @@ public sealed class SqlScriptWriterTests
     }
 
     [Fact]
+    public void BuildIndexStatements_UnquotesReportedColumnNames()
+    {
+        // Directory mode reports the column tokens of a quoted CREATE INDEX with their quotes; the
+        // writer must still match them to the table's columns instead of dropping the index.
+        TableMetadata table = OrdersTable() with
+        {
+            IndexDefinitions =
+            [
+                new TableIndexMetadata { Name = "\"ix_orders_status\"", Columns = ["\"status\""], Type = "BTREE" }
+            ]
+        };
+
+        IReadOnlyList<string> ansi = SqlScriptWriter.BuildIndexStatements(table, SqlExportDialect.Parse("ansi"));
+
+        Assert.Equal(["CREATE INDEX \"ix_orders_status\" ON \"orders\" (\"status\");"], ansi);
+    }
+
+    [Fact]
     public void BuildViewStatement_EmitsDefinitionAndFlagsMaterializedOnlyWhereSupported()
     {
         var view = new TableMetadata
