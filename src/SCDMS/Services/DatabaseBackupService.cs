@@ -6,7 +6,7 @@ using Scdms.Models;
 namespace Scdms.Services;
 
 /// <summary>
-/// Implements <see cref="IDatabaseBackupService"/> on top of SharpCoreDB 2.3.11: the embedded
+/// Implements <see cref="IDatabaseBackupService"/> on top of SharpCoreDB 2.3.15: the embedded
 /// <c>DatabaseFactory.CreateBackup</c> (issue #660) for a local database and the typed client wrapper
 /// (issue #659) for a server database. Every call opens its own handle or connection with the session's
 /// credentials, so a backup never disturbs the connection the studio is using.
@@ -183,14 +183,16 @@ public sealed class DatabaseBackupService(
         BackupMode mode = request.Mode == DatabaseBackupMode.Snapshot
             ? BackupMode.Snapshot
             : BackupMode.LogicalCopy;
-        DatabaseOptions options = session.LocalStorageMode switch
-        {
-            DatabaseStorageMode.SingleFile => DatabaseOptions.CreateSingleFileDefault(),
-            _ => DatabaseOptions.CreateDirectoryDefault()
-        };
 
         try
         {
+            // Let the engine detect the storage mode per path instead of handing it one options instance for
+            // both sides. Since SharpCoreDB 2.3.13 a single-file database created with a password is really
+            // encrypted (GHSA-86xv), and CreateBackup reuses a caller-supplied options object for the source
+            // *and* the target after filling in the source's EncryptionPassword — a backup with a different
+            // target password then opened with that password failed with an authentication-tag mismatch.
+            // With options: null the engine detects the source layout and the target layout (.scdb versus a
+            // directory) separately and encrypts the target with targetPassword.
             BackupResult result = await Task.Run(
                 () => _databaseFactory.CreateBackup(
                     session.LocalDatabasePath,
@@ -199,7 +201,7 @@ public sealed class DatabaseBackupService(
                     targetPassword,
                     mode,
                     config: null,
-                    options),
+                    options: null),
                 cancellationToken).ConfigureAwait(false);
 
             return result.Success

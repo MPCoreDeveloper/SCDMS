@@ -36,20 +36,40 @@
          RestoreBackupAsync with BackupKind, BackupDescriptor and RestoreOutcome) that reuses the
          connection's own channel and token. It also carries the server-side per-session
          transaction coordinator from #564, so two sessions can each hold their own logical
-         transaction with a serialized commit. There are no breaking API changes, and the satellite
-         packages and the server image carry the same 2.3.11 version, so the whole release train
-         moves together. -->
-    <SharpCoreDBVersion>2.3.12</SharpCoreDBVersion>
-    <!-- The network client follows the published 2.3.11 server image. -->
-    <SharpCoreDBClientVersion>2.3.12</SharpCoreDBClientVersion>
-    <!-- The Aspire hosting integration moves with them to 2.3.11: 2.1.4 required Aspire.Hosting
-         13.6.5 exactly, while 2.2.0+ (2.3.11 included) requires 17.0.0, so SCDMS pins Aspire.Hosting
-         17.0.1 (see the ItemGroup below). -->
-    <SharpCoreDBAspireVersion>2.3.12</SharpCoreDBAspireVersion>
-    <!-- Official Model Context Protocol C# SDK (stable 2.4.1). ModelContextProtocol carries the
+         transaction with a serialized commit.
+         2.3.12 fixes async teardown of a directory database (#663: IDatabase.DisposeAsync kept
+         the table .dat/.ovf handles alive) and hardens the data-file path resolution against
+         escaping the database directory plus the vector-artifact cleanup pass.
+         2.3.13 is the tool-facing and security release: it closes GHSA-86xv (a single-file
+         database created with a password is encrypted, and a plaintext .scdb is refused when a
+         password is supplied) and GHSA-64x6 (the ADO.NET pool is keyed by path and exact
+         password); it locks a database to one process for both storage layouts (#675) with one
+         shared writer per database per process; adds a read-only mode that never writes,
+         DatabaseProbe.Identify(path), distinct open failures a tool can tell apart, and the
+         schema collections tools ask for first (GetSchema("Indexes"/"DataTypes"), unrestricted
+         GetSchema("Columns")); it stops parameter values travelling through SQL text (#674), and
+         brings SQLite parser parity (UNION/INTERSECT/EXCEPT, CASE, NOT EXISTS, WHERE NOT,
+         group_concat/string_agg, correlated scalar subqueries, duplicate CREATE TABLE errors) and
+         docs/TOOL_AUTHORS.md plus SampleDatabase.Seed(db) (#676). 2.3.14 is the performance
+         follow-up (DELETE without payload decrypt, PK point-lookup fast path, one appendLock per
+         contiguous UPDATE batch, literal-SQL UPDATE classifier), drops a table's cached handles on
+         DROP TABLE, and requires a JSON object prefix before DatabaseProbe reads a directory
+         meta.dat as plaintext (#768). 2.3.15 adds the append-only record read cache (read 1.495x,
+         insert 1.090x, update 1.451x vs SQLite on the pk-default arm) and keeps the original
+         4-parameter Storage constructor as an overload, so nothing is removed or breaks. The
+         satellite packages and the server image carry the same 2.3.15 version, so the whole
+         release train moves together. -->
+    <SharpCoreDBVersion>2.3.15</SharpCoreDBVersion>
+    <!-- The network client follows the published 2.3.15 server image. -->
+    <SharpCoreDBClientVersion>2.3.15</SharpCoreDBClientVersion>
+    <!-- The Aspire hosting integration moves with them to 2.3.15: 2.1.4 required Aspire.Hosting
+         13.6.5 exactly, while 2.2.0+ (2.3.15 included) requires 17.0.0, so SCDMS pins Aspire.Hosting
+         17.0.2 (see the ItemGroup below). -->
+    <SharpCoreDBAspireVersion>2.3.15</SharpCoreDBAspireVersion>
+    <!-- Official Model Context Protocol C# SDK (stable 2.5.0). ModelContextProtocol carries the
          server/client + hosting/DI extensions; ModelContextProtocol.AspNetCore adds the HTTP
          (Streamable HTTP) transport used by the optional /mcp endpoint. -->
-    <McpSdkVersion>2.4.1</McpSdkVersion>
+    <McpSdkVersion>2.5.0</McpSdkVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageVersion Include="SharpCoreDB" Version="$(SharpCoreDBVersion)" />
@@ -59,19 +79,20 @@
          client on 2.3.11 (see above). -->
     <PackageVersion Include="SharpCoreDB.Aspire.Hosting" Version="$(SharpCoreDBAspireVersion)" />
     <PackageVersion Include="SafeWebCore" Version="1.10.0" />
-    <PackageVersion Include="SharpDispatch" Version="1.0.2" />
+    <!-- SharpDispatch 2.0.0 targets net11.0 only (SCDMS already does) with zero package dependencies. -->
+    <PackageVersion Include="SharpDispatch" Version="2.0.0" />
     <!-- Model Context Protocol C# SDK (server-side; see McpSdkVersion). -->
     <PackageVersion Include="ModelContextProtocol" Version="$(McpSdkVersion)" />
     <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="$(McpSdkVersion)" />
   </ItemGroup>
 
   <ItemGroup>
-    <!-- SharpCoreDB.Aspire.Hosting 2.3.11 requires Aspire.Hosting 17.0.0+ (2.1.4 pinned 13.6.5).
-         Pin 17.0.1 across SCDMS and the AppHost: newest patch of the 17.0 line. -->
-    <PackageVersion Include="Aspire.Hosting" Version="17.0.1" />
+    <!-- SharpCoreDB.Aspire.Hosting 2.3.15 requires Aspire.Hosting 17.0.0+ (2.1.4 pinned 13.6.5).
+         Pin 17.0.2 across SCDMS and the AppHost: newest patch of the 17.0 line. -->
+    <PackageVersion Include="Aspire.Hosting" Version="17.0.2" />
     <!-- xUnit v3 on Microsoft.Testing.Platform (net11). -->
     <PackageVersion Include="xunit.v3.mtp-v2" Version="4.0.4" />
     <!-- Browser E2E library (xUnit v3 test assembly consumes the Playwright API directly). -->
-    <PackageVersion Include="Microsoft.Playwright" Version="1.66.0" />
+    <PackageVersion Include="Microsoft.Playwright" Version="1.66.1" />
   </ItemGroup>
 </Project>

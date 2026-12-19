@@ -3,7 +3,7 @@
 This Aspire host runs SharpCoreDB server and SCDMS as one application, the same topology as the
 production Docker Compose sample in [`samples/docker/`](../../../samples/docker/README.md):
 
-- **SharpCoreDB server** container (`ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.11`) — HTTPS gRPC
+- **SharpCoreDB server** container (`ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.15`) — HTTPS gRPC
   on container port 5001, HTTPS REST API on container port 8443.
 - **SCDMS** web studio container (`ghcr.io/mpcoredeveloper/scdms`) — plain HTTP on container
   port 8080, auto-wired to the server over **gRPC**.
