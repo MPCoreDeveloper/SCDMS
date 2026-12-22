@@ -22,7 +22,10 @@ public interface IUpdateCheckService
     Task<UpdateCheckResult> CheckAsync(bool force = false, CancellationToken cancellationToken = default);
 }
 
-public sealed class GitHubUpdateCheckService(HttpClient httpClient, ScdmsOptions options) : IUpdateCheckService
+public sealed class GitHubUpdateCheckService(
+    HttpClient httpClient,
+    ScdmsOptions options,
+    string? cacheDirectory = null) : IUpdateCheckService
 {
     private static readonly TimeSpan CacheLifetime = TimeSpan.FromHours(24);
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -38,8 +41,8 @@ public sealed class GitHubUpdateCheckService(HttpClient httpClient, ScdmsOptions
             return new UpdateCheckResult(false, currentVersion, null, null, DateTimeOffset.UtcNow);
         }
 
-        var cacheFilePath = Path.Combine(ScdmsPaths.RootDirectory, "update-check.json");
-        if (!force && TryReadCache(cacheFilePath, out var cached))
+        var cacheFilePath = Path.Combine(cacheDirectory ?? ScdmsPaths.RootDirectory, "update-check.json");
+        if (!force && TryReadCache(cacheFilePath, currentVersion, out var cached))
         {
             return cached;
         }
@@ -97,7 +100,7 @@ public sealed class GitHubUpdateCheckService(HttpClient httpClient, ScdmsOptions
         return Version.TryParse(padded, out version!); // NOSONAR(S8970): .NET's TryParse out parameter is Version?, so the null-forgiving operator is required.
     }
 
-    private static bool TryReadCache(string cacheFilePath, out UpdateCheckResult cached)
+    private static bool TryReadCache(string cacheFilePath, string currentVersion, out UpdateCheckResult cached)
     {
         cached = null!; // NOSONAR(S8970): required to satisfy the non-nullable out parameter before the early-return path.
         try
@@ -108,7 +111,11 @@ public sealed class GitHubUpdateCheckService(HttpClient httpClient, ScdmsOptions
             }
 
             var result = JsonSerializer.Deserialize<UpdateCheckResult>(File.ReadAllText(cacheFilePath), JsonOptions);
-            if (result is null || DateTimeOffset.UtcNow - result.CheckedAtUtc > CacheLifetime)
+            if (result is null
+                || DateTimeOffset.UtcNow - result.CheckedAtUtc > CacheLifetime
+                // A result written by another build must not outlive that build: an upgrade would
+                // otherwise keep the "update available" banner for up to 24 hours.
+                || !string.Equals(result.CurrentVersion, currentVersion, StringComparison.Ordinal))
             {
                 return false;
             }
@@ -126,7 +133,7 @@ public sealed class GitHubUpdateCheckService(HttpClient httpClient, ScdmsOptions
     {
         try
         {
-            Directory.CreateDirectory(ScdmsPaths.RootDirectory);
+            Directory.CreateDirectory(Path.GetDirectoryName(cacheFilePath)!);
             File.WriteAllText(cacheFilePath, JsonSerializer.Serialize(result, JsonOptions));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
