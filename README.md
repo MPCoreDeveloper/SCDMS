@@ -33,9 +33,9 @@ scdms-open   # starts the server and opens https://localhost:5443
 scdms        # starts the server only
 ```
 
-The new asynchronous studio shell is available at `https://localhost:5443/studio`. The classic UI
-remains available at `/` while feature parity is completed. Studio keeps multiple local/server
-connections open and lets you switch them from the header; credentials remain server-side and each
+The asynchronous Studio shell is the default UI: `https://localhost:5443/` (and `/studio`) open it.
+The classic Razor UI remains available at `/classic` while feature parity is completed. Studio
+keeps multiple local/server connections open and lets you switch them from the header; credentials remain server-side and each
 connection carries its own capability contract. Successful resultsets can be exported as full CSV or
 JSON through a server-side spooler. Safe Mode is on by default and requires explicit confirmation for
 DROP/TRUNCATE/ALTER and unbounded UPDATE/DELETE. See [docs/multi-connection.md](docs/multi-connection.md),

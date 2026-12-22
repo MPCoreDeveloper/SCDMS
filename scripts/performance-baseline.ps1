@@ -96,14 +96,15 @@ try {
 
     $startup.Stop()
 
-    # Establish the browser-like session/cookie and default local connection.
-    $warmup = $client.GetByteArrayAsync($baseUrl).GetAwaiter().GetResult()
+    # Establish the browser-like session/cookie and default local connection through the classic
+    # bootstrap page; "/" redirects to the Studio shell, so the classic page is measured at /classic.
+    $warmup = $client.GetByteArrayAsync("$baseUrl/classic").GetAwaiter().GetResult()
 
     $latencies = [System.Collections.Generic.List[double]]::new()
     $homepageBytes = 0
     for ($sample = 0; $sample -lt $Samples; $sample++) {
         $watch = [System.Diagnostics.Stopwatch]::StartNew()
-        $bytes = $client.GetByteArrayAsync($baseUrl).GetAwaiter().GetResult()
+        $bytes = $client.GetByteArrayAsync("$baseUrl/classic").GetAwaiter().GetResult()
         $watch.Stop()
         $latencies.Add($watch.Elapsed.TotalMilliseconds)
         $homepageBytes = $bytes.Length

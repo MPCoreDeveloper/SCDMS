@@ -188,5 +188,9 @@ builder.Services.AddSingleton<IQueryExportService, QueryExportService>();
         app.UseRouting();
         app.UseSession();
         app.MapRazorPages();
+
+        // The asynchronous Studio shell is the default UI: "/" lands on /studio. The classic Razor page
+        // lives at /classic (Pages/Index.cshtml) and stays reachable from the Studio header and palette.
+        app.MapGet("/", () => Results.Redirect("/studio"));
     }
 }

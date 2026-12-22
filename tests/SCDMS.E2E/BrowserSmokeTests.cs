@@ -50,12 +50,31 @@ public sealed class BrowserSmokeTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Shell_ConnectsExecutesQueryAndOpensCommandPalette()
+    public async Task Root_LandsOnTheStudioShell()
     {
         IPage page = _page ?? throw new InvalidOperationException("Playwright page was not initialized."); // NOSONAR(S1192): test-only fixture
         ScdmsTestServer server = _server ?? throw new InvalidOperationException("SCDMS test server was not initialized."); // NOSONAR(S1192): test-only fixture
 
         await page.GotoAsync(server.BaseUrl, new PageGotoOptions
+        {
+            WaitUntil = WaitUntilState.DOMContentLoaded
+        });
+
+        // "/" redirects to the Studio shell. Without a session the shell bounces through the classic
+        // bootstrap page (/classic), which auto-connects the seeded database, and back to /studio.
+        await page.WaitForFunctionAsync("() => window.location.pathname.toLowerCase() === '/studio'");
+        await page.WaitForFunctionAsync("() => document.querySelector('.studio-workspace')?.hidden === false");
+
+        Assert.Empty(_browserErrors);
+    }
+
+    [Fact]
+    public async Task ClassicUi_ConnectsExecutesQueryAndOpensCommandPalette()
+    {
+        IPage page = _page ?? throw new InvalidOperationException("Playwright page was not initialized."); // NOSONAR(S1192): test-only fixture
+        ScdmsTestServer server = _server ?? throw new InvalidOperationException("SCDMS test server was not initialized."); // NOSONAR(S1192): test-only fixture
+
+        await page.GotoAsync($"{server.BaseUrl}/classic", new PageGotoOptions
         {
             WaitUntil = WaitUntilState.DOMContentLoaded
         });
@@ -525,12 +544,12 @@ public sealed class BrowserSmokeTests : IAsyncLifetime
         IPage page = _page ?? throw new InvalidOperationException("Playwright page was not initialized.");
         ScdmsTestServer server = _server ?? throw new InvalidOperationException("SCDMS test server was not initialized.");
 
-        // Bootstrap the browser session through the connect page first: /studio redirects to /Index
-        // while the session has no connection, and the Index page is what connects the seeded "scdb"
-        // database. Waiting for that explicitly keeps this test independent of that redirect chain —
-        // a raw APIRequest could otherwise beat the session cookie the chain just set, and the data
-        // endpoints resolve the active connection from the session (Chromium-only failure in
-        // run 48995298946).
+        // Bootstrap the browser session first: the root lands on /studio, and while the session has no
+        // connection the Studio bounces through the classic bootstrap page (/classic), which connects the
+        // seeded "scdb" database and redirects back. Waiting for that explicitly keeps this test
+        // independent of that redirect chain — a raw APIRequest could otherwise beat the session cookie
+        // the chain just set, and the data endpoints resolve the active connection from the session
+        // (Chromium-only failure in run 48995298946).
         await page.GotoAsync(server.BaseUrl, new PageGotoOptions
         {
             WaitUntil = WaitUntilState.DOMContentLoaded

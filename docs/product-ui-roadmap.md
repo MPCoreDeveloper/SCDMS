@@ -216,7 +216,7 @@ De doorlooptijden zijn indicatief voor twee ervaren ontwikkelaars met deelijds U
 
 ### Fase 1 — Nieuwe shell en dagelijkse navigatie (2–3 weken, P0)
 
-- **(Deels afgerond)** Design tokens, Activity Rail, documenttabs en een eerste responsieve Studio-shell bestaan op `/studio`; multi-connection en de volledige componentbibliotheek resteren.
+- **(Deels afgerond)** Design tokens, Activity Rail, documenttabs en een eerste responsieve Studio-shell bestaan op `/studio` en zijn de standaard-UI op `/` (de klassieke pagina staat op `/classic`); multi-connection en de volledige componentbibliotheek resteren.
 - Multi-connection registry, Start/Home, omgevingslabels en Safe Mode.
 - Lazy Object Explorer met filter, Inspector en contextacties; querytabs krijgen een zichtbaar target.
 - Open Anything en command palette combineren objecten, documenten en acties.
@@ -323,7 +323,7 @@ Analytics en Vector Search vormen de eerste publieke differentiator; Graph volgt
 6. **(Afgerond)** Multi-connection registry met credential- en targetisolatie, stabiele ids, per-connection capabilities en veilige switch/remove-API.
 7. Design system en nieuwe shell achter een feature flag.
 8. **(Afgerond)** Lazy Object Explorer met live tree-refresh voor tabellen én views, Inspector met kolommen/constraints/indexes/triggers/view-definitie/DDL-acties en Open Anything voor objecten, saved queries, history en commands.
-9. **(Deels afgerond)** Editor met persistente querytabs, saved queries en history werkt in `/studio`; snippetmigratie en volledige editorpariteit volgen.
+9. **(Deels afgerond)** Editor met persistente querytabs, saved queries en history werkt in `/studio` (de standaard-UI op `/`, met de klassieke pagina op `/classic`); snippetmigratie en volledige editorpariteit volgen.
 10. **(Afgerond)** Streaming execution, SSE/polling-fallback en typed multi-resultsetmodel.
 11. **(Afgerond)** Virtualized resultgrid, volledige gespoolde CSV/JSON-exports en per-connection Safe Mode met expliciete bevestiging.
 12. Twee afzonderlijke proof-of-concepts: Analytics-builder en Vector Search vertical slice.

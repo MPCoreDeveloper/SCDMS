@@ -144,7 +144,7 @@ the full result into the DOM. See [exports.md](exports.md) for formats, limits a
 
 ## Studio shell
 
-`/studio` is the first UI consumer:
+`/studio` (the default UI: `/` redirects to it) is the first UI consumer:
 
 - server-rendered session/table bootstrap;
 - the existing CSP-safe SQL highlighting script;
@@ -155,8 +155,8 @@ the full result into the DOM. See [exports.md](exports.md) for formats, limits a
 - Objects, Saved and History sidebar panes;
 - virtualized grid rendering above 120 rows, with bounded server row limits still authoritative;
 - capability-gated transaction controls with the engine reason in the tooltip.
-- link back to the classic UI.
+- link to the classic UI (`/classic`).
 
-The page redirects through the classic bootstrap when no session exists, so first-launch connection
-creation remains in one place. The API and shell will replace the classic query flow only after
-transaction, history, saved-query and editing parity exists.
+The page redirects through the classic bootstrap page (`/classic`) when no session exists, so
+first-launch connection creation remains in one place. The API and shell will replace the classic
+query flow only after transaction, history, saved-query and editing parity exists.

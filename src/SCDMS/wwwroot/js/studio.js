@@ -669,7 +669,7 @@
             { label: 'Import SQL Script', hint: 'SQL File', action: () => document.getElementById('studio-sqlfile-open')?.click() },
             { label: 'Show Database Accounts', hint: '', action: () => document.getElementById('studio-accounts-open')?.click() },
             { label: 'Convert Storage Layout', hint: 'Local', action: () => document.getElementById('studio-convert-open')?.click() },
-            { label: 'Open Classic UI', hint: '', action: () => { window.location.href = '/'; } }
+            { label: 'Open Classic UI', hint: '', action: () => { window.location.href = '/classic'; } }
         ];
 
         if (!finished) {
