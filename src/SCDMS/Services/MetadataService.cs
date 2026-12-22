@@ -900,13 +900,7 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
 
             ArgumentException.ThrowIfNullOrWhiteSpace(session.LocalDatabasePath);
 
-            var options = session.LocalStorageMode switch
-            {
-                DatabaseStorageMode.SingleFile => DatabaseOptions.CreateSingleFileDefault(),
-                _ => DatabaseOptions.CreateDirectoryDefault()
-            };
-
-            options.IsReadOnly = session.LocalReadOnly;
+            var options = LocalDatabaseOptions.Create(session);
             return _databaseFactory.CreateWithOptions(session.LocalDatabasePath, session.Password, options);
         }, cancellationToken).ConfigureAwait(false);
     }

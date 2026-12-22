@@ -13,6 +13,12 @@ public sealed record class ConnectionProfile
 
     public DatabaseStorageMode LocalStorageMode { get; init; } = DatabaseStorageMode.Directory;
 
+    /// <summary>SQL dialect profile of a local connection (SharpCoreDB 2.3.16).</summary>
+    public SqlDialectProfile LocalSqlDialect { get; init; } = SqlDialectProfile.Native;
+
+    /// <summary>SQLite rowid mode of a local connection (SharpCoreDB 2.3.16).</summary>
+    public SqliteRowIdBehavior LocalSqliteRowIdMode { get; init; } = SqliteRowIdBehavior.NativeUlid;
+
     public bool LocalReadOnly { get; init; }
 
     public bool SafeModeEnabled { get; init; } = true;
@@ -49,6 +55,37 @@ public enum DatabaseStorageMode
 }
 
 /// <summary>
+/// SQL dialect profile of a local connection (SharpCoreDB 2.3.16). The engine never guesses a dialect
+/// per statement, so the studio passes the selected profile on every local open and query connection.
+/// </summary>
+public enum SqlDialectProfile
+{
+    /// <summary>Default: SQLite-like semantics plus the SharpCoreDB extensions.</summary>
+    Native = 0,
+
+    /// <summary>Strict SQLite compatibility; implies 64-bit INTEGER affinity.</summary>
+    Sqlite = 1,
+
+    /// <summary>PostgreSQL profile (casts, SERIAL, PostgreSQL functions; rowid names refused).</summary>
+    Postgres = 2,
+
+    /// <summary>T-SQL / SQL Server profile (TOP, OUTPUT, DECLARE, GO, T-SQL functions and catalogs).</summary>
+    TSql = 3
+}
+
+/// <summary>
+/// How <c>rowid</c>/<c>oid</c>/<c>_rowid_</c> resolve on a keyless table (SharpCoreDB 2.3.16).
+/// </summary>
+public enum SqliteRowIdBehavior
+{
+    /// <summary>Default: the native hidden ULID <c>_rowid</c>; plain <c>rowid</c> is refused on keyless tables.</summary>
+    NativeUlid = 0,
+
+    /// <summary>SQLite compatibility: keyless tables also carry a persisted virtual integer rowid.</summary>
+    VirtualInteger = 1
+}
+
+/// <summary>
 /// Internal registry entry. <see cref="Session"/> contains credentials and must never be serialized
 /// to a client response; use <see cref="ConnectionDescriptor"/> for UI/API data.
 /// </summary>
@@ -80,6 +117,10 @@ public sealed record class ConnectionDescriptor
     public required string DisplayTarget { get; init; }
 
     public string? LocalStorageMode { get; init; }
+
+    public string? LocalSqlDialect { get; init; }
+
+    public string? LocalSqliteRowIdMode { get; init; }
 
     public bool LocalReadOnly { get; init; }
 

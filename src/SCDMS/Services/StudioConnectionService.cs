@@ -72,6 +72,12 @@ public sealed class StudioConnectionService(
             LocalStorageMode = session.ConnectionMode == ViewerConnectionMode.Local
                 ? session.LocalStorageMode.ToString()
                 : null,
+            LocalSqlDialect = session.ConnectionMode == ViewerConnectionMode.Local
+                ? session.LocalSqlDialect.ToString()
+                : null,
+            LocalSqliteRowIdMode = session.ConnectionMode == ViewerConnectionMode.Local
+                ? session.LocalSqliteRowIdMode.ToString()
+                : null,
             LocalReadOnly = session.LocalReadOnly,
             SafeModeEnabled = session.SafeModeEnabled,
             IsActive = connection.Id == activeId,

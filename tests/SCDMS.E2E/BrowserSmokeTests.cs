@@ -215,6 +215,25 @@ public sealed class BrowserSmokeTests : IAsyncLifetime
             State = WaitForSelectorState.Hidden
         });
 
+        // SharpCoreDB 2.3.16 dialect selection lives on the New Connection form, which the classic page
+        // shows once the session is disconnected.
+        await page.Locator("form[action*='handler=Disconnect'] button").First.ClickAsync();
+        ILocator dialectSelect = page.Locator("select[name='Connection.LocalSqlDialect']");
+        await dialectSelect.WaitForAsync(new LocatorWaitForOptions
+        {
+            State = WaitForSelectorState.Visible
+        });
+        Assert.Equal(
+            4,
+            await dialectSelect.Locator("option").CountAsync());
+        Assert.Equal(1, await dialectSelect.Locator("option[value='TSql']").CountAsync());
+        Assert.Equal(
+            2,
+            await page.Locator("select[name='Connection.LocalSqliteRowIdMode'] option").CountAsync());
+        Assert.Equal(
+            1,
+            await page.Locator("select[name='Connection.LocalSqliteRowIdMode'] option[value='VirtualInteger']").CountAsync());
+
         Assert.Empty(_browserErrors);
     }
 
@@ -485,6 +504,9 @@ public sealed class BrowserSmokeTests : IAsyncLifetime
                     connectionMode = 0,
                     localDatabasePath = secondPath,
                     localStorageMode = 0,
+                    // SharpCoreDB 2.3.16: SQLite dialect (1) with the virtual integer rowid mode (1).
+                    localSqlDialect = 1,
+                    localSqliteRowIdMode = 1,
                     localReadOnly = false,
                     password = "scdb"
                 }
@@ -496,10 +518,11 @@ public sealed class BrowserSmokeTests : IAsyncLifetime
         using JsonDocument listDocument = JsonDocument.Parse(await listed.TextAsync());
         JsonElement connections = listDocument.RootElement.GetProperty("connections");
         Assert.Equal(2, connections.GetArrayLength());
-        Guid secondId = connections.EnumerateArray()
-            .First(connection => connection.GetProperty("name").GetString() == "E2E second database")
-            .GetProperty("id")
-            .GetGuid();
+        JsonElement secondConnection = connections.EnumerateArray()
+            .First(connection => connection.GetProperty("name").GetString() == "E2E second database");
+        Assert.Equal("Sqlite", secondConnection.GetProperty("localSqlDialect").GetString());
+        Assert.Equal("VirtualInteger", secondConnection.GetProperty("localSqliteRowIdMode").GetString());
+        Guid secondId = secondConnection.GetProperty("id").GetGuid();
         Guid firstId = connections.EnumerateArray()
             .First(connection => connection.GetProperty("id").GetGuid() != secondId)
             .GetProperty("id")

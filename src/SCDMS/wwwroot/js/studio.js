@@ -509,7 +509,7 @@
             option.textContent = `${connection.name} · ${connection.connectionMode === 1 ? 'Server' : 'Local'}`;
             const features = Array.isArray(connection.capabilities?.features) ? connection.capabilities.features : [];
             const offered = features.filter(feature => feature.isOffered === true).length;
-            option.title = `${connection.displayTarget}\n${offered}/${features.length} capabilities offered${connection.localReadOnly ? '\nRead-only' : ''}${connection.safeModeEnabled ? '\nSafe Mode on' : '\nSafe Mode off'}`;
+            option.title = `${connection.displayTarget}\n${offered}/${features.length} capabilities offered${connection.localReadOnly ? '\nRead-only' : ''}${connection.safeModeEnabled ? '\nSafe Mode on' : '\nSafe Mode off'}${connection.localSqlDialect ? `\nSQL dialect: ${connection.localSqlDialect}` : ''}${connection.localSqliteRowIdMode ? `\nSQLite rowid: ${connection.localSqliteRowIdMode}` : ''}`;
             connectionSelect.appendChild(option);
         });
         connectionSelect.value = activeId;

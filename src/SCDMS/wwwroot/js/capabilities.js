@@ -90,6 +90,12 @@
         addMeta('Studio', `SCDMS ${contract.engine.studioVersion}`);
         addMeta('Protocol', contract.connection.protocol);
         addMeta('Storage', contract.connection.storageMode);
+        if (contract.connection.sqlDialect) {
+            addMeta('SQL dialect', contract.connection.sqlDialect);
+        }
+        if (contract.connection.sqliteRowIdMode) {
+            addMeta('SQLite rowid', contract.connection.sqliteRowIdMode);
+        }
         addMeta('Access', contract.connection.readOnly ? 'Read-only' : 'Read/write');
 
         contract.features.forEach(feature => list.appendChild(renderFeature(feature)));

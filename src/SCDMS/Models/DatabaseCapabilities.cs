@@ -53,6 +53,12 @@ public sealed record class CapabilityConnectionInfo
     public bool SafeMode { get; init; }
 
     public required string Protocol { get; init; }
+
+    /// <summary>SQL dialect profile of a local connection (SharpCoreDB 2.3.16); null on server connections.</summary>
+    public string? SqlDialect { get; init; }
+
+    /// <summary>SQLite rowid mode of a local connection (SharpCoreDB 2.3.16); null on server connections.</summary>
+    public string? SqliteRowIdMode { get; init; }
 }
 
 /// <summary>

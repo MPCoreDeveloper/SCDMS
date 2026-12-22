@@ -202,6 +202,24 @@
                                 </select>
                             </div>
                             <div class="scdb-form-group">
+                                <label class="scdb-label" asp-for="Connection.LocalSqlDialect"
+                                       title="SharpCoreDB 2.3.16 SQL dialect profile; the engine never guesses a dialect per statement">SQL dialect</label>
+                                <select class="scdb-select" asp-for="Connection.LocalSqlDialect">
+                                    <option value="Native">Native (SharpCoreDB)</option>
+                                    <option value="Sqlite">SQLite (strict compatibility)</option>
+                                    <option value="Postgres">PostgreSQL</option>
+                                    <option value="TSql">T-SQL (SQL Server)</option>
+                                </select>
+                            </div>
+                            <div class="scdb-form-group">
+                                <label class="scdb-label" asp-for="Connection.LocalSqliteRowIdMode"
+                                       title="rowid/oid/_rowid_ on a keyless table (SharpCoreDB 2.3.16)">SQLite rowid</label>
+                                <select class="scdb-select" asp-for="Connection.LocalSqliteRowIdMode">
+                                    <option value="NativeUlid">Native ULID (_rowid only)</option>
+                                    <option value="VirtualInteger">Virtual integer rowid (SQLite)</option>
+                                </select>
+                            </div>
+                            <div class="scdb-form-group">
                                 <label class="scdb-form-checkbox-label">
                                     <input type="checkbox" asp-for="Connection.LocalReadOnly" />
                                     Open read-only
@@ -288,6 +306,13 @@
                             <dd>@Model.ActiveSession?.ConnectionMode</dd>
                             <dt>Safe Mode</dt>
                             <dd>@(Model.ActiveSession?.SafeModeEnabled == true ? "Enabled" : "Disabled")</dd>
+                            @if (Model.ActiveSession?.ConnectionMode == Scdms.Models.ViewerConnectionMode.Local)
+                            {
+                                <dt>SQL dialect</dt>
+                                <dd>@Model.ActiveSession?.LocalSqlDialect</dd>
+                                <dt>SQLite rowid</dt>
+                                <dd>@Model.ActiveSession?.LocalSqliteRowIdMode</dd>
+                            }
                             @if (!string.IsNullOrWhiteSpace(Model.ActiveSession?.LocalDatabasePath))
                             {
                                 <dt>Path</dt>

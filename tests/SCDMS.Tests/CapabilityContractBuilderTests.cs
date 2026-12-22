@@ -46,6 +46,7 @@ public sealed class CapabilityContractBuilderTests
                 "sql.parameters",
                 "sql.transactions", // NOSONAR(S1192): test-only fixture
                 "sql.safe-mode",
+                "sql.dialect",
                 "schema.metadata",
                 "schema.design",
                 "data.browse",
@@ -82,6 +83,14 @@ public sealed class CapabilityContractBuilderTests
         Assert.True(safeMode.IsOffered);
         Assert.True(contract.Connection?.SafeMode);
         Assert.Contains("confirmation", safeMode.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        Assert.Equal("Native", contract.Connection?.SqlDialect);
+        Assert.Equal("NativeUlid", contract.Connection?.SqliteRowIdMode);
+        FeatureCapability dialect = GetFeature(contract, "sql.dialect");
+        Assert.True(dialect.IsOffered);
+        Assert.Equal(CapabilityState.Available, dialect.Engine);
+        Assert.Equal(CapabilityState.Available, dialect.Studio);
+        Assert.Contains("2.3.16", dialect.Reason ?? string.Empty, StringComparison.Ordinal);
 
         FeatureCapability metadata = GetFeature(contract, "schema.metadata");
         Assert.True(metadata.IsOffered);
@@ -142,6 +151,22 @@ public sealed class CapabilityContractBuilderTests
         FeatureCapability localMetrics = GetFeature(contract, "server.metrics");
         Assert.Equal(CapabilityState.Unavailable, localMetrics.Engine);
         Assert.Contains("embedded", localMetrics.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Build_LocalWithSqliteDialect_ReportsTheSelectedProfile()
+    {
+        ViewerSessionState session = CreateLocalSession(DatabaseStorageMode.Directory, readOnly: false) with
+        {
+            LocalSqlDialect = SqlDialectProfile.Sqlite,
+            LocalSqliteRowIdMode = SqliteRowIdBehavior.VirtualInteger
+        };
+
+        CapabilityContract contract = _builder.Build(session);
+
+        Assert.Equal("Sqlite", contract.Connection?.SqlDialect);
+        Assert.Equal("VirtualInteger", contract.Connection?.SqliteRowIdMode);
+        Assert.True(GetFeature(contract, "sql.dialect").IsOffered);
     }
 
     [Fact]
@@ -245,6 +270,15 @@ public sealed class CapabilityContractBuilderTests
         FeatureCapability metrics = GetFeature(contract, "server.metrics");
         Assert.Equal(CapabilityState.Unknown, metrics.Engine);
         Assert.Contains("GetMetrics", metrics.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        // The server chooses a database's dialect in its own configuration; the gRPC session cannot pick one.
+        Assert.Null(contract.Connection?.SqlDialect);
+        Assert.Null(contract.Connection?.SqliteRowIdMode);
+        FeatureCapability serverDialect = GetFeature(contract, "sql.dialect");
+        Assert.False(serverDialect.IsOffered);
+        Assert.Equal(CapabilityState.Available, serverDialect.Engine);
+        Assert.Equal(CapabilityState.Unavailable, serverDialect.Studio);
+        Assert.Contains("server", serverDialect.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
 
         // SharpCoreDB 2.3.11 wraps the server's backup RPCs (issue #659), so a server connection can
         // back up and restore; the administrator-only rule belongs in the reason, not in a throttle.

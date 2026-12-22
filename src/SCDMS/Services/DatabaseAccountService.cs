@@ -82,11 +82,7 @@ public sealed class DatabaseAccountService(
         ViewerSessionState session = RequireWritableLocalSession();
         ArgumentException.ThrowIfNullOrWhiteSpace(session.LocalDatabasePath);
 
-        var options = session.LocalStorageMode switch
-        {
-            DatabaseStorageMode.SingleFile => DatabaseOptions.CreateSingleFileDefault(),
-            _ => DatabaseOptions.CreateDirectoryDefault()
-        };
+        var options = LocalDatabaseOptions.Create(session);
 
         // The studio session holds the database open; the directory rewrite needs that handle gone.
         await _connectionService.DisconnectAsync(cancellationToken).ConfigureAwait(false);
@@ -144,6 +140,8 @@ public sealed class DatabaseAccountService(
                     ConnectionMode = session.ConnectionMode,
                     LocalDatabasePath = session.LocalDatabasePath,
                     LocalStorageMode = session.LocalStorageMode,
+                    LocalSqlDialect = session.LocalSqlDialect,
+                    LocalSqliteRowIdMode = session.LocalSqliteRowIdMode,
                     LocalReadOnly = session.LocalReadOnly,
                     Password = password
                 },
@@ -174,13 +172,7 @@ public sealed class DatabaseAccountService(
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentException.ThrowIfNullOrWhiteSpace(session.LocalDatabasePath);
 
-        var options = session.LocalStorageMode switch
-        {
-            DatabaseStorageMode.SingleFile => DatabaseOptions.CreateSingleFileDefault(),
-            _ => DatabaseOptions.CreateDirectoryDefault()
-        };
-
-        options.IsReadOnly = readOnly;
+        var options = LocalDatabaseOptions.Create(session, readOnly);
         return new ValueTask<IDatabase>(Task.Run(
             () => _databaseFactory.CreateWithOptions(session.LocalDatabasePath, session.Password, options),
             cancellationToken));

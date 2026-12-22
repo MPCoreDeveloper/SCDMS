@@ -47,6 +47,41 @@ You need it when reconnecting manually (recent connection profiles intentionally
 - `DefaultDatabasePath` overrides the storage folder of the default database.
 - `SampleDatabasesDirectory` overrides the root folder for all built-in databases.
 
+## SQL dialect profile and SQLite rowid (local connections)
+
+SharpCoreDB 2.3.16 selects a **SQL dialect profile** and a **SQLite rowid mode** per connection; the
+engine never guesses a dialect per statement. SCDMS passes the selected values to the engine on every
+local open (`DatabaseOptions.DatabaseConfig`) and in the provider connection string of every query,
+data preview, SQL export/import and MCP call.
+
+| SQL dialect (`LocalSqlDialect`) | Semantics |
+|---|---|
+| `Native` (default) | SQLite-like semantics plus the SharpCoreDB extensions. |
+| `Sqlite` | Strict SQLite compatibility; implies 64-bit `INTEGER` affinity (`Long`). |
+| `Postgres` | PostgreSQL profile: casts, `SERIAL`, PostgreSQL functions; `rowid` names refused. |
+| `TSql` | T-SQL / SQL Server profile: `TOP`, `OUTPUT`, `DECLARE`, `GO`, T-SQL functions and catalogs. |
+
+| SQLite rowid (`LocalSqliteRowIdMode`) | Keyless tables |
+|---|---|
+| `NativeUlid` (default) | Hidden ULID `_rowid` only; plain `rowid`/`oid`/`_rowid_` is refused. |
+| `VirtualInteger` | Also carries a persisted virtual integer `rowid` with SQLite's max+1 semantics. |
+
+- Pick both in the classic **New Connection** form (*SQL dialect*, *SQLite rowid*), or send them to
+  `POST /api/connections` as `localSqlDialect` (`0` Native, `1` Sqlite, `2` Postgres, `3` TSql) and
+  `localSqliteRowIdMode` (`0` NativeUlid, `1` VirtualInteger). Recent connection profiles remember both.
+- The active values appear in the classic Active Session panel, in the Studio connection tooltip and in
+  the Capabilities dialog (`connection.sqlDialect`, `connection.sqliteRowIdMode`, feature `sql.dialect`).
+- Server connections cannot select a dialect per gRPC session: the SharpCoreDB server configures a
+  database's dialect in its own configuration (`ServerConfiguration.Dialect`), so the capability
+  contract reports `sql.dialect` as engine-available and studio-unavailable for server connections.
+- The setting is per connection, not persisted inside the database: reopen a database with the same
+  profile when its schema relies on it (for example `Sqlite`'s 64-bit `INTEGER` affinity or
+  `VirtualInteger` rowids). Existing columns keep their recorded type.
+- The rest of the 2.3.16 SQL surface — generated columns, identity columns, defaults and named
+  constraints through `ALTER TABLE`, sequences, schemas, `MERGE`, savepoints and CTEs before DML — is
+  ordinary SQL in the query editor; Safe Mode still classifies it by its top-level statement (`DROP`,
+  `TRUNCATE` and `ALTER` need confirmation).
+
 ## Localhost HTTPS certificate (self-signed)
 
 In desktop mode SCDMS terminates TLS itself with a **locally generated self-signed certificate**

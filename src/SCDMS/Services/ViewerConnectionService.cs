@@ -120,7 +120,10 @@ public sealed class ViewerConnectionService(
             Path = session.LocalDatabasePath,
             Password = session.Password,
             ReadOnly = session.LocalReadOnly,
-            Cache = "Private"
+            Cache = "Private",
+            // SharpCoreDB 2.3.16 selects the SQL dialect profile and SQLite rowid mode per connection.
+            Dialect = LocalDatabaseOptions.ToEngineDialect(session.LocalSqlDialect),
+            SqliteRowIdMode = LocalDatabaseOptions.ToEngineRowIdMode(session.LocalSqliteRowIdMode)
         };
 
         return builder.ConnectionString;
@@ -193,7 +196,7 @@ public sealed class ViewerConnectionService(
         return await Task.Run(() =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var databaseOptions = CreateDatabaseOptions(sessionState.LocalStorageMode, sessionState.LocalReadOnly);
+            var databaseOptions = LocalDatabaseOptions.Create(sessionState);
             var localPath = sessionState.LocalDatabasePath;
             ArgumentException.ThrowIfNullOrWhiteSpace(localPath);
             return _databaseFactory.CreateWithOptions(localPath, sessionState.Password, databaseOptions);
@@ -213,6 +216,8 @@ public sealed class ViewerConnectionService(
             ConnectionMode = ViewerConnectionMode.Local,
             LocalDatabasePath = normalizedPath,
             LocalStorageMode = request.LocalStorageMode,
+            LocalSqlDialect = request.LocalSqlDialect,
+            LocalSqliteRowIdMode = request.LocalSqliteRowIdMode,
             LocalReadOnly = request.LocalReadOnly,
             SafeModeEnabled = request.SafeModeEnabled,
             Password = request.Password,
@@ -240,18 +245,6 @@ public sealed class ViewerConnectionService(
             Password = request.Password,
             ConnectedAtUtc = DateTimeOffset.UtcNow
         };
-    }
-
-    private static DatabaseOptions CreateDatabaseOptions(DatabaseStorageMode storageMode, bool readOnly)
-    {
-        var options = storageMode switch
-        {
-            DatabaseStorageMode.SingleFile => DatabaseOptions.CreateSingleFileDefault(),
-            _ => DatabaseOptions.CreateDirectoryDefault()
-        };
-
-        options.IsReadOnly = readOnly;
-        return options;
     }
 
     /// <summary>

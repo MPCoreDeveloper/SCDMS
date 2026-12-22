@@ -19,6 +19,12 @@ public sealed class ConnectionRequest
     [Display(Name = "Storage mode")]
     public DatabaseStorageMode LocalStorageMode { get; set; } = DatabaseStorageMode.Directory;
 
+    [Display(Name = "SQL dialect")]
+    public SqlDialectProfile LocalSqlDialect { get; set; } = SqlDialectProfile.Native;
+
+    [Display(Name = "SQLite rowid")]
+    public SqliteRowIdBehavior LocalSqliteRowIdMode { get; set; } = SqliteRowIdBehavior.NativeUlid;
+
     [Display(Name = "Read-only")]
     public bool LocalReadOnly { get; set; }
 

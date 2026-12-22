@@ -8,6 +8,7 @@
 - 📄 SQL file export/import: whole-database `.sql` scripts in ANSI, T-SQL, PostgreSQL or MySQL dialect, and statement-by-statement script import with a failure report
 - ⚡ SQL editor with multi-statement execution, named parameters, saved queries & history
 - 🔀 Local databases (directory or single-file `.scdb`) **and** remote SharpCoreDB servers (gRPC)
+- 🧭 Per-connection SQL dialect profile (Native, SQLite, PostgreSQL, T-SQL) and SQLite rowid mode (SharpCoreDB 2.3.16)
 - 💾 Backups: local snapshots/logical copies through the engine and server backups over the typed client
 - 🛡️ Secure-by-default: HTTPS, SafeWebCore strict A+ headers, no password persistence
 - 🪟🐧🍎 Windows, Linux & macOS — no .NET installation required

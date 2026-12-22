@@ -13,6 +13,12 @@ public sealed record class ViewerSessionState
 
     public DatabaseStorageMode LocalStorageMode { get; init; } = DatabaseStorageMode.Directory;
 
+    /// <summary>SQL dialect profile of a local connection (SharpCoreDB 2.3.16).</summary>
+    public SqlDialectProfile LocalSqlDialect { get; init; } = SqlDialectProfile.Native;
+
+    /// <summary>SQLite rowid mode of a local connection (SharpCoreDB 2.3.16).</summary>
+    public SqliteRowIdBehavior LocalSqliteRowIdMode { get; init; } = SqliteRowIdBehavior.NativeUlid;
+
     public bool LocalReadOnly { get; init; }
 
     /// <summary>When true, destructive statements require explicit confirmation before execution.</summary>

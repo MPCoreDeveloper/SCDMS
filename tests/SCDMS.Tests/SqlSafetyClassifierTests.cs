@@ -16,6 +16,15 @@ public sealed class SqlSafetyClassifierTests
     [InlineData("UPDATE people SET name='Ada' WHERE id=1;")]
     [InlineData("DELETE FROM people WHERE id=1;")]
     [InlineData("DELETE FROM people WHERE id IN (SELECT id FROM people WHERE name='x');")]
+    // Statements introduced with SharpCoreDB 2.3.16 stay classified without a new keyword list.
+    [InlineData("MERGE INTO people USING other ON people.id = other.id WHEN MATCHED THEN UPDATE SET name = 'x';")]
+    [InlineData("REPLACE INTO people (id, name) VALUES (1, 'Ada');")]
+    [InlineData("INSERT OR REPLACE INTO people (id, name) VALUES (1, 'Ada');")]
+    [InlineData("SAVEPOINT sp1;")]
+    [InlineData("RELEASE SAVEPOINT sp1;")]
+    [InlineData("ROLLBACK TO SAVEPOINT sp1;")]
+    [InlineData("CREATE SEQUENCE seq_orders START WITH 1 INCREMENT BY 1;")]
+    [InlineData("CREATE SCHEMA sales;")]
     public void NonDestructiveStatements_PassSafeMode(string sql)
     {
         Assert.Null(SqlSafetyClassifier.GetDestructiveReason(sql));
@@ -28,8 +37,12 @@ public sealed class SqlSafetyClassifierTests
     [InlineData("UPDATE people SET id=(SELECT id FROM other WHERE id=1);", "without a top-level WHERE")]
     [InlineData("WITH x AS (SELECT 1) UPDATE people SET name='Ada';", "without a top-level WHERE")]
     [InlineData("DROP TABLE people;", "DROP")]
+    [InlineData("DROP SEQUENCE seq_orders;", "DROP")]
+    [InlineData("DROP SCHEMA sales;", "DROP")]
     [InlineData("TRUNCATE TABLE people;", "TRUNCATE")]
     [InlineData("ALTER TABLE people ADD COLUMN age INTEGER;", "ALTER")]
+    [InlineData("ALTER TABLE people DROP CONSTRAINT ck_people_name;", "ALTER")]
+    [InlineData("ALTER TABLE people ALTER COLUMN name SET DEFAULT 'x';", "ALTER")]
     [InlineData("DROP TABLE people; -- WHERE", "DROP")]
     [InlineData("FROBNICATE TABLE people;", "does not recognise")]
     public void DestructiveStatements_AreBlocked(string sql, string reasonFragment)

@@ -61,7 +61,9 @@ public sealed class CapabilityContractBuilder
                 StorageMode = session.LocalStorageMode.ToString(),
                 ReadOnly = !isServer && session.LocalReadOnly,
                 SafeMode = session.SafeModeEnabled,
-                Protocol = isServer ? "gRPC" : "Embedded"
+                Protocol = isServer ? "gRPC" : "Embedded",
+                SqlDialect = isServer ? null : session.LocalSqlDialect.ToString(),
+                SqliteRowIdMode = isServer ? null : session.LocalSqliteRowIdMode.ToString()
             },
             Features = BuildFeatures(session, isServer, engineSqlState, engineSqlReason)
         };
@@ -85,6 +87,11 @@ public sealed class CapabilityContractBuilder
             CapabilityState.Available,
             SafeModeStudioState(session),
             SafeModeStudioReason(session)),
+        Feature(
+            "sql.dialect",
+            CapabilityState.Available,
+            isServer ? CapabilityState.Unavailable : CapabilityState.Available,
+            DialectReason(isServer)),
         Feature("schema.metadata", CapabilityState.Available, CapabilityState.Available, MetadataReason(isServer)),
         Feature(
             "schema.design",
@@ -183,6 +190,15 @@ public sealed class CapabilityContractBuilder
 
     private static CapabilityState TransactionStudioState(ViewerSessionState session, bool isServer) =>
         !isServer && session.LocalReadOnly ? CapabilityState.Limited : CapabilityState.Available;
+
+    /// <summary>
+    /// SharpCoreDB 2.3.16 selects a SQL dialect profile (Native, SQLite, PostgreSQL, T-SQL) and the SQLite
+    /// rowid mode per local connection; a server database picks its dialect in the server's own
+    /// configuration, so the studio cannot select one per gRPC session.
+    /// </summary>
+    private static string DialectReason(bool isServer) => isServer
+        ? "The SharpCoreDB server chooses a database's SQL dialect in its own configuration; the gRPC client contract does not select a dialect per session."
+        : "SharpCoreDB 2.3.16 selects a SQL dialect profile (Native, SQLite, PostgreSQL, T-SQL) and the SQLite rowid mode per local connection; the studio passes the selected profile to the engine on every open.";
 
     /// <summary>
     /// Both routes exist since SharpCoreDB 2.3.11: the embedded <c>DatabaseFactory.CreateBackup</c>
