@@ -192,5 +192,9 @@ builder.Services.AddSingleton<IQueryExportService, QueryExportService>();
         // The asynchronous Studio shell is the default UI: "/" lands on /studio. The classic Razor page
         // lives at /classic (Pages/Index.cshtml) and stays reachable from the Studio header and palette.
         app.MapGet("/", () => Results.Redirect("/studio"));
+        // A classic page loaded before that move still posts its forms to "/" (?handler=...). Forward
+        // those requests to /classic with the method and body intact, so an open tab keeps working.
+        app.MapMethods("/", ["POST", "PUT", "PATCH", "DELETE"], (HttpContext context) =>
+            Results.Redirect($"/classic{context.Request.QueryString}", permanent: false, preserveMethod: true));
     }
 }

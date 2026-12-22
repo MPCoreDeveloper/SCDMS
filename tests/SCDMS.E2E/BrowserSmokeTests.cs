@@ -65,6 +65,15 @@ public sealed class BrowserSmokeTests : IAsyncLifetime
         await page.WaitForFunctionAsync("() => window.location.pathname.toLowerCase() === '/studio'");
         await page.WaitForFunctionAsync("() => document.querySelector('.studio-workspace')?.hidden === false");
 
+        // A classic page opened before the move still posts its forms to "/" (?handler=...); the server
+        // forwards those requests to /classic with the method preserved (307), so an open tab keeps working.
+        IAPIResponse legacyPost = await page.APIRequest.PostAsync(
+            $"{server.BaseUrl}/?handler=Disconnect",
+            new APIRequestContextOptions { MaxRedirects = 0 });
+        Assert.Equal(307, legacyPost.Status);
+        Assert.True(legacyPost.Headers.TryGetValue("location", out string? legacyLocation));
+        Assert.Contains("/classic?handler=Disconnect", legacyLocation, StringComparison.Ordinal);
+
         Assert.Empty(_browserErrors);
     }
 
