@@ -41,7 +41,7 @@ Consequences for testing:
 | Compose/Aspire with `localhost` + self-signed dev cert | ✅ Works | ⚠️ Fails certificate validation; the browser also warns |
 | Server container + SCDMS **run on the host** with a **trusted** dev cert | ✅ Works | ✅ Works — this is the recipe in §5 |
 
-The recipes below verify the container and the wiring. Server mode is complete against the 2.3.15 image (verified with `tools/ServerProbe`, 21 checks):
+The recipes below verify the container and the wiring. Server mode is complete against the 2.3.16 image (verified with `tools/ServerProbe`, 21 checks):
 `Connect` issues a JWT, and queries, parameters, schema metadata (`GetSchema`), the table preview and
 **real transactions** all run over gRPC — provided SCDMS trusts the certificate the gRPC endpoint serves
 and the credentials match a server account. Because transactions truly enlist statements, server-side
@@ -57,14 +57,14 @@ staged editing works too: a changeset is applied in one server transaction and a
   plus dynamically allocated Aspire ports.
 - Container images:
 
-  - `ghcr.io/mpcoredeveloper/sharpcoredb-server` — **published** (`2.3.15` / `latest`;
-    `2.3.14`, `2.3.13`, `2.3.12` and `2.3.11` are the earlier tags; `latest` pointed at `2.1.4` before
-    2026-12-04 because no `v*` tag made the Docker workflow run). SCDMS pins the image to `2.3.15`, matching the
+  - `ghcr.io/mpcoredeveloper/sharpcoredb-server` — **published** (`2.3.16` / `latest`;
+    `2.3.15`, `2.3.14`, `2.3.13`, `2.3.12` and `2.3.11` are the earlier tags; `latest` pointed at `2.1.4` before
+    2026-12-04 because no `v*` tag made the Docker workflow run). SCDMS pins the image to `2.3.16`, matching the
     local embedded engine/provider, the network client and the `SharpCoreDB.Aspire.Hosting` package —
     that package requires `Aspire.Hosting` 17.0.0+ since 2.2.0, so SCDMS and the AppHost pin Aspire
     **17.0.2**.
 
-  > **2.3.15 image notes:** SCDMS defaults to HTTP/2 (`SCDMS__DefaultServerPreferHttp3=false`) because
+  > **2.3.16 image notes:** SCDMS defaults to HTTP/2 (`SCDMS__DefaultServerPreferHttp3=false`) because
   > the samples publish TCP only (no UDP/QUIC). The image starts from its shipped configuration — the
   > duplicate-`master` startup failure of 2.3.1 is fixed, so no `Server__SystemDatabases__*` override
   > is needed. It ships the development accounts `admin`, `writer` and `reader`, and it rejects an
@@ -240,7 +240,7 @@ cd <repo-root>/SCDMS
 docker build -t ghcr.io/mpcoredeveloper/scdms:latest .
 
 # 2) Pull the published server image
-docker pull ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.15
+docker pull ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.16
 
 # 3) Development certificate for the server container
 cd examples/Aspire/SCDMS.AppHost
@@ -311,7 +311,7 @@ docker run -d --name scdb-test \
   -e Server__Security__TlsCertificatePath=/certs/server.pfx \
   -e Server__Security__TlsCertificatePassword=devonly \
   -v "$(pwd)/server-certs:/certs:ro" \
-  ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.15
+  ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.16
 
 # 2) Health check the server
 curl -fsk https://localhost:8443/api/v1/health

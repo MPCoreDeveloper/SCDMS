@@ -93,19 +93,19 @@ Per-dialect details and known limits:
   PostgreSQL rather than SharpCoreDB.
 - T-SQL scripts use `GO` as a client batch separator (SSMS/sqlcmd) and target SQL Server; MySQL
   scripts use backtick identifiers and target MySQL. Import into SharpCoreDB expects ANSI syntax.
-- Engine notes (SharpCoreDB 2.3.15, directory-mode databases):
-  - `DROP TABLE` does not accept a quoted name: `DROP TABLE "t"` (also `[t]` and `` `t` ``) reports
-    that the table does not exist, and `DROP TABLE IF EXISTS "t"` silently does nothing, while
-    `DROP TABLE t` works and `CREATE TABLE`, `INSERT`, `ALTER TABLE` and indexes do handle quoted
-    names. Single-file (`.scdb`) databases accept every form. Unquote the name in a `DROP TABLE`
-    statement before importing into a directory-mode database.
-  - A quoted `CREATE INDEX "ix" ON "t" ("col")` is catalogued with its quotes in
-    `information_schema.indexes` (single-file mode strips them). Studio unquotes the reported index
-    name and columns for the catalog and the export, and a directory-mode drop must repeat the
-    quoting the index was created with: `DROP INDEX "ix"` works, `DROP INDEX ix` reports that it is
-    not a table index.
-  - Both findings are tracked upstream as
-    [SharpCoreDB #778](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/778).
+- Engine notes (directory-mode databases):
+  - Since **SharpCoreDB 2.3.16** every DDL/DML identifier is read as one token from the statement
+    text, so quoted and unquoted spellings name the same object (#778): `DROP TABLE "t"`, `[t]` and
+    `` `t` `` drop the table, `DROP TABLE IF EXISTS "t"` drops it instead of silently doing nothing,
+    and a quoted `CREATE INDEX "ix" ON "t" ("col")` is catalogued with bare names and columns, so
+    `DROP INDEX ix` and `DROP INDEX "ix"` both find the index.
+  - On **2.3.15 and older** (directory mode only) `DROP TABLE "t"` reported that the table did not
+    exist and a quoted `CREATE INDEX` was catalogued with its quotes in
+    `information_schema.indexes`; single-file (`.scdb`) databases accepted every form. Studio still
+    unquotes the reported index name and columns, so exports from both engine lines are identical;
+    on an older engine unquote the name in a `DROP TABLE` statement before importing.
+  - Tracked upstream as [SharpCoreDB #778](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/778)
+    (fixed in 2.3.16).
 
 ## Capabilities
 

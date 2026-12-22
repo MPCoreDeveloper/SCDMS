@@ -56,16 +56,20 @@
          DROP TABLE, and requires a JSON object prefix before DatabaseProbe reads a directory
          meta.dat as plaintext (#768). 2.3.15 adds the append-only record read cache (read 1.495x,
          insert 1.090x, update 1.451x vs SQLite on the pk-default arm) and keeps the original
-         4-parameter Storage constructor as an overload, so nothing is removed or breaks. The
-         satellite packages and the server image carry the same 2.3.15 version, so the whole
-         release train moves together. -->
-    <SharpCoreDBVersion>2.3.15</SharpCoreDBVersion>
-    <!-- The network client follows the published 2.3.15 server image. -->
-    <SharpCoreDBClientVersion>2.3.15</SharpCoreDBClientVersion>
-    <!-- The Aspire hosting integration moves with them to 2.3.15: 2.1.4 required Aspire.Hosting
-         13.6.5 exactly, while 2.2.0+ (2.3.15 included) requires 17.0.0, so SCDMS pins Aspire.Hosting
+         4-parameter Storage constructor as an overload, so nothing is removed or breaks. 2.3.16
+         resolves quoted identifiers in DDL and DML table targets (#778: DROP TABLE / IF EXISTS,
+         DROP INDEX, CREATE INDEX catalogues bare names and columns, ALTER TABLE) and brings SQLite
+         parity fixes (ON CONFLICT ... RETURNING after a key move, UPDATE ... FROM, LIMIT/OFFSET
+         expressions, generated columns) plus PostgreSQL wire catalog queries (#868). The satellite
+         packages and the server image carry the same 2.3.16 version, so the whole release train
+         moves together. -->
+    <SharpCoreDBVersion>2.3.16</SharpCoreDBVersion>
+    <!-- The network client follows the published 2.3.16 server image. -->
+    <SharpCoreDBClientVersion>2.3.16</SharpCoreDBClientVersion>
+    <!-- The Aspire hosting integration moves with them to 2.3.16: 2.1.4 required Aspire.Hosting
+         13.6.5 exactly, while 2.2.0+ (2.3.16 included) requires 17.0.0, so SCDMS pins Aspire.Hosting
          17.0.2 (see the ItemGroup below). -->
-    <SharpCoreDBAspireVersion>2.3.15</SharpCoreDBAspireVersion>
+    <SharpCoreDBAspireVersion>2.3.16</SharpCoreDBAspireVersion>
     <!-- Official Model Context Protocol C# SDK (stable 2.5.0). ModelContextProtocol carries the
          server/client + hosting/DI extensions; ModelContextProtocol.AspNetCore adds the HTTP
          (Streamable HTTP) transport used by the optional /mcp endpoint. -->
@@ -76,7 +80,7 @@
     <PackageVersion Include="SharpCoreDB.Data.Provider" Version="$(SharpCoreDBVersion)" />
     <PackageVersion Include="SharpCoreDB.Client" Version="$(SharpCoreDBClientVersion)" />
     <!-- Aspire hosting integration for the SharpCoreDB server container; aligned with the engine and
-         client on 2.3.11 (see above). -->
+         client on 2.3.16 (see above). -->
     <PackageVersion Include="SharpCoreDB.Aspire.Hosting" Version="$(SharpCoreDBAspireVersion)" />
     <PackageVersion Include="SafeWebCore" Version="1.10.0" />
     <!-- SharpDispatch 2.0.0 targets net11.0 only (SCDMS already does) with zero package dependencies. -->
@@ -87,7 +91,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- SharpCoreDB.Aspire.Hosting 2.3.15 requires Aspire.Hosting 17.0.0+ (2.1.4 pinned 13.6.5).
+    <!-- SharpCoreDB.Aspire.Hosting 2.3.16 requires Aspire.Hosting 17.0.0+ (2.1.4 pinned 13.6.5).
          Pin 17.0.2 across SCDMS and the AppHost: newest patch of the 17.0 line. -->
     <PackageVersion Include="Aspire.Hosting" Version="17.0.2" />
     <!-- xUnit v3 on Microsoft.Testing.Platform (net11). -->

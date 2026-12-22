@@ -942,16 +942,22 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
         List<(string Name, string Column, string Type, bool IsUnique, bool IsPrimary)> rows = [];
         try
         {
+            // The view emits one row per index column in declaration order (IndexCatalog.Describe); 2.3.16
+            // split a composite index into rows where 2.3.15 reported one joined column list. No ORDER BY
+            // column_name here: that would sort the columns alphabetically and lose the declared order of a
+            // composite index (the export writes that order back into CREATE INDEX). Index ordering is
+            // applied client-side below.
             foreach (var row in database.ExecuteQuery(
                 "SELECT index_name, column_name, index_type, is_unique, is_primary FROM information_schema.indexes "
-                + $"WHERE table_name = '{escapedTableName}' ORDER BY index_name, column_name",
+                + $"WHERE table_name = '{escapedTableName}'",
                 []))
             {
                 object?[] values = [.. row.Values];
-                // Directory mode registers a quoted CREATE INDEX token verbatim, so the view reports the
-                // name and each column with their quotes (`"ix_orders"`, `"customer_id"`); single-file mode
-                // and the gRPC route report bare names. Unquote here so every consumer — catalog, designer,
-                // SQL export — sees one spelling.
+                // SharpCoreDB 2.3.15 and older register a quoted CREATE INDEX token verbatim in directory
+                // mode, so the view reports the name and each column with their quotes (`"ix_orders"`,
+                // `"customer_id"`); 2.3.16 unquotes at creation (#778), and single-file mode and the gRPC
+                // route always reported bare names. Unquote here anyway so every consumer — catalog,
+                // designer, SQL export — sees one spelling on both engine lines.
                 string name = SqlExportDialect.UnquoteReportedName(CellText(values, 0));
                 if (name.Length == 0)
                 {

@@ -254,6 +254,11 @@ public sealed class SchemaProbeTests
             Assert.Contains("FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE", script, StringComparison.Ordinal);
             Assert.Contains("DEFAULT 'new'", script, StringComparison.Ordinal);
 
+            // 2.3.16 enforces the declared foreign key on INSERT (SQLite parity), so the referenced
+            // customer has to exist first.
+            await database.ExecuteSQLAsync(
+                "INSERT INTO customers (id, name) VALUES (1, 'Ada');",
+                cancellationToken);
             await database.ExecuteSQLAsync(
                 "INSERT INTO orders (customer_id, status, email) VALUES (1, 'new', 'a@example.com');",
                 cancellationToken);

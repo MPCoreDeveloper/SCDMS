@@ -30,21 +30,25 @@ Al het SCDMS ⇄ SharpCoreDB-dataverkeer loopt over **gRPC**. Browser-URL in de 
 1. ✅ **Server-image gepubliceerd** → `ghcr.io/mpcoredeveloper/sharpcoredb-server`
    (`linux/amd64` + `linux/arm64`, getagd op elke `v*`-tag én via `workflow_dispatch` met een
    `version`-input). Sinds 2026-12-05 staan `2.3.6` en `latest` in het register (2.3.7 sinds 2026-12-09,
-   2.3.9 en 2.3.10 sinds 2026-12-10, 2.3.11 sinds 2026-12-11, 2.3.12–2.3.14 sinds 2026-12-17/18 en
-   **2.3.15** sinds 2026-12-18); vóór 2026-12-04 was
+   2.3.9 en 2.3.10 sinds 2026-12-10, 2.3.11 sinds 2026-12-11, 2.3.12–2.3.14 sinds 2026-12-17/18,
+   2.3.15 sinds 2026-12-18 en **2.3.16** sinds 2026-12-22); vóór 2026-12-04 was
    `latest` nog `2.1.4`, omdat geen enkele release sinds 2.1.4 een `v*`-tag had gemaakt en de
    Docker-workflow dus nooit draaide.
-2. ✅ **`SharpCoreDB.Aspire.Hosting`-pakket gepubliceerd** → versie `2.3.15`
+2. ✅ **`SharpCoreDB.Aspire.Hosting`-pakket gepubliceerd** → versie `2.3.16`
    (dependency: `Aspire.Hosting` 17.0.0+, net11.0; SCDMS pint 17.0.2).
 
 > **Versies:** de lokale embedded engine, de ADO.NET-provider én de netwerkclient gebruiken SharpCoreDB
-> **2.3.15**. Die release bouwt op 2.3.11 voort: 2.3.12 maakt `IDatabase.DisposeAsync` van een
+> **2.3.16**. Die release bouwt op 2.3.11 voort: 2.3.12 maakt `IDatabase.DisposeAsync` van een
 > directory-database echt schoon (#663) en hardt de datapad-resolutie; 2.3.13 is de tool- en
 > securityrelease (GHSA-86xv en GHSA-64x6 gedicht, één proces per database op beide opslaglayouts
 > (#675), read-only open zonder schrijfactie, `DatabaseProbe.Identify`, `GetSchema("Indexes"/
 > "DataTypes")`, parameters niet langer door SQL-tekst (#674), SQLite-parserpariteit en
 > `docs/TOOL_AUTHORS.md`); 2.3.14 en 2.3.15 zijn de performancevervolgstappen (PK point-lookup,
-> tombstone-commit, append-only record read cache). 2.3.11 bundelt alles sinds 2.3.3: de serverfixes uit #550/2.3.3 (echte transacties,
+> tombstone-commit, append-only record read cache); 2.3.16 leest identifiers in DDL en DML als één
+> token uit de statementtekst (#778: `DROP TABLE`/`IF EXISTS`, `DROP INDEX`, `CREATE INDEX`-catalogus
+> met kale namen en kolommen, `ALTER TABLE`), brengt SQLite-pariteit (o.a. `ON CONFLICT … RETURNING`
+> na een sleutelverhuizing, `UPDATE … FROM`, `LIMIT`/`OFFSET`-expressies, generated columns) en
+> PostgreSQL-wire-catalogqueries (#868). 2.3.11 bundelt alles sinds 2.3.3: de serverfixes uit #550/2.3.3 (echte transacties,
 > `sqlite_master`-projectie, `rowsAffected`, getypeerde/lege resultaatmetadata, client-`GetSchema` en
 > monitoring), de #563-fix uit 2.3.5 (een sessie geeft haar opslagtransactie vrij op elk verwijderpad en de
 > 30-minuten-expiry draait echt), de #566-fix uit 2.3.6 (de client beëindigt haar sessie bij
@@ -56,13 +60,13 @@ Al het SCDMS ⇄ SharpCoreDB-dataverkeer loopt over **gRPC**. Browser-URL in de 
 > **2.3.11** sluit daarbovenop de drie gaten waarop SCDMS wachtte: procedures in metadata (#658),
 > een getypeerde backup-wrapper in `SharpCoreDB.Client` (#659) en een publieke embedded backup-API (#660),
 > plus de per-sessie transactiecoördinator uit #564. Engine, provider, client, `Aspire.Hosting` én de
-> serverimage zijn nu alle op 2.3.15 gepubliceerd, dus de hele trein staat op 2.3.15; 2.3.9 blijft de
+> serverimage zijn nu alle op 2.3.16 gepubliceerd, dus de hele trein staat op 2.3.16; 2.3.9 blijft de
 > release die de catalogus persisteert en 2.3.10 de log-hygiënepatch daarbovenop. Ook de
 > **`SharpCoreDB.Aspire.Hosting`-integratie staat op
-> 2.3.15**: sinds 2.2.0 hangt dat pakket aan `Aspire.Hosting` 17.0.0 (nuspec), dus SCDMS en de AppHost
+> 2.3.16**: sinds 2.2.0 hangt dat pakket aan `Aspire.Hosting` 17.0.0 (nuspec), dus SCDMS en de AppHost
 > zijn van 13.6.5 naar **17.0.2** gegaan. De AppHost gebruikt daarbij de nieuwe SDK-vorm
 > (`Microsoft.NET.Sdk` + expliciete `Aspire.Hosting.AppHost`/`Aspire.Hosting.Dotnet`-referenties), omdat
-> `Aspire.AppHost.Sdk` in Aspire 17 obsolete is (ASPIRE012). De **serverimage is 2.3.15** en wordt
+> `Aspire.AppHost.Sdk` in Aspire 17 obsolete is (ASPIRE012). De **serverimage is 2.3.16** en wordt
 > expliciet gepind; de image-tag is geen pakketafhankelijkheid.
 >
 > **Servermode is compleet:** `Connect` levert een JWT dat de client als `Bearer` meestuurt; queries,

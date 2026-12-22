@@ -6,7 +6,7 @@ using Scdms.Models;
 namespace Scdms.Services;
 
 /// <summary>
-/// Implements <see cref="IDatabaseBackupService"/> on top of SharpCoreDB 2.3.15: the embedded
+/// Implements <see cref="IDatabaseBackupService"/> on top of SharpCoreDB 2.3.16: the embedded
 /// <c>DatabaseFactory.CreateBackup</c> (issue #660) for a local database and the typed client wrapper
 /// (issue #659) for a server database. Every call opens its own handle or connection with the session's
 /// credentials, so a backup never disturbs the connection the studio is using.

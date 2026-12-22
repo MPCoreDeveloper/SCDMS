@@ -171,10 +171,11 @@ public sealed class MetadataServiceTests
             TableMetadata invoices = Assert.IsType<TableMetadata>(
                 await metadata.GetTableMetadataAsync("invoices", TestContext.Current.CancellationToken));
 
-            // Directory mode reports the information_schema.indexes name and column tokens with their
-            // quotes (single-file mode reports bare names). The quoted CREATE INDEX is exactly what the
-            // ANSI export and the table designer emit, so the metadata route normalizes both layouts:
-            // otherwise the catalog shows quoted column names and the SQL export drops the index.
+            // The quoted CREATE INDEX is exactly what the ANSI export and the table designer emit.
+            // SharpCoreDB 2.3.15 and older catalogued that statement with its quotes in directory mode
+            // (2.3.16 strips them, #778; single-file always reported bare names), so the metadata route
+            // unquotes the reported name and columns: the catalog never shows quotes and the SQL export
+            // keeps the index on either engine line.
             TableIndexMetadata composite = Assert.Single(
                 invoices.IndexDefinitions,
                 index => index.Name == "ix_invoices_customer");

@@ -126,7 +126,7 @@ again. See [docs/security.md](docs/security.md) and [ADR-0006](docs/adr/0006-cre
 
 SCDMS is container-ready and talks to SharpCoreDB **exclusively over gRPC** in server mode.
 
-> **Server-mode status:** verified against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.15` with [`tools/ServerProbe`](tools/ServerProbe/Program.cs) (21 checks). Server mode is
+> **Server-mode status:** verified against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.16` with [`tools/ServerProbe`](tools/ServerProbe/Program.cs) (21 checks). Server mode is
 > feature-complete for a database studio: `Connect` issues the JWT the client sends as `Bearer`, queries,
 > parameter binding, result metadata (names *and* types, also for zero-row results), `sqlite_master`,
 > `rowsAffected`, `GetSchema` (including views, foreign keys, stored procedures and an opt-in round-trip

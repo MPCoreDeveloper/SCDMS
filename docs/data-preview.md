@@ -1,7 +1,7 @@
 # Data activity and staged editing
 
 Studio's **Data** activity is a bounded table browser with typed filters, offset paging and staged
-cell, row and insert editing. It is the first end-to-end data workflow built on SharpCoreDB 2.3.15
+cell, row and insert editing. It is the first end-to-end data workflow built on SharpCoreDB 2.3.16
 row identity and local provider transactions.
 
 ## Using it
@@ -137,9 +137,9 @@ concurrent row change produces a `409` and the whole transaction rolls back.
 
 ## Engine contract
 
-SharpCoreDB 2.3.15 (issue #546 fixes, the 2.3.3 server work, the #563 session release, the #566
-graceful close, the #570/#574 metadata work, the 2.3.9 catalog persistence and the #658–#660/#675
-work in 2.3.11–2.3.13) provides:
+SharpCoreDB 2.3.16 (issue #546 fixes, the 2.3.3 server work, the #563 session release, the #566
+graceful close, the #570/#574 metadata work, the 2.3.9 catalog persistence, the #658–#660/#675
+work in 2.3.11–2.3.13 and the quoted-identifier DDL/DML fix #778 in 2.3.16) provides:
 
 - `ColumnInfo.IsPrimaryKey`, `IsUnique`, `IsAutoIncrement`, `DefaultValue`, `DefaultExpression`;
 - `TableInfo.PrimaryKeyColumns`, `UniqueConstraints`, `RowIdColumn` and `Type` (`TABLE`/`VIEW`);

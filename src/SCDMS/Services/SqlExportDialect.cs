@@ -72,9 +72,9 @@ public sealed class SqlExportDialect
     }
 
     /// <summary>
-    /// Unquotes a name the engine reported with surrounding double quotes (the local
-    /// <c>information_schema.indexes</c> view quotes declared index names), so it can be re-quoted
-    /// for the export dialect.
+    /// Unquotes a name the engine reported with surrounding double quotes (SharpCoreDB 2.3.15 and
+    /// older quote declared index names and columns in the local <c>information_schema.indexes</c>
+    /// view; 2.3.16 strips them, #778), so it can be re-quoted for the export dialect.
     /// </summary>
     /// <param name="name">The name as reported.</param>
     /// <returns>The bare identifier.</returns>

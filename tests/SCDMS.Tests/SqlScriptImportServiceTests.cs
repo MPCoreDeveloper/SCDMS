@@ -101,8 +101,10 @@ public sealed class SqlScriptImportServiceTests
         {
             await CreateDatabaseAsync(databasePath);
             SqlScriptImportService service = CreateService(LocalSession(databasePath) with { SafeModeEnabled = true });
+            // 2.3.16 resolves quoted DDL targets as one identifier token (#778), so the drop uses the
+            // same quoting as the create.
             const string Sql =
-                "CREATE TABLE \"temp_drop\" (\"id\" INTEGER PRIMARY KEY);\nDROP TABLE temp_drop;";
+                "CREATE TABLE \"temp_drop\" (\"id\" INTEGER PRIMARY KEY);\nDROP TABLE \"temp_drop\";";
 
             InvalidOperationException blocked = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.ImportAsync(

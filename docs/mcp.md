@@ -94,7 +94,7 @@ are instantiated per table or saved-query id (e.g. `scdms://table/welcome`,
 `scdms://schema/welcome/indexes`, `scdms://queries/saved/6f1c0b7e-…`). A missing table or id returns a JSON
 `{ "error": … }` payload rather than failing the request.
 
-### What the engine guarantees (2.3.9+, packages on 2.3.15)
+### What the engine guarantees (2.3.9+, packages on 2.3.16)
 
 The MCP surface reads the same catalogue the Studio shows, so these engine guarantees are what an agent
 can rely on:
