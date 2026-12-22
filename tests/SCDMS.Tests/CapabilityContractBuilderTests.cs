@@ -47,6 +47,7 @@ public sealed class CapabilityContractBuilderTests
                 "sql.transactions", // NOSONAR(S1192): test-only fixture
                 "sql.safe-mode",
                 "sql.dialect",
+                "sql.generated-columns",
                 "schema.metadata",
                 "schema.design",
                 "data.browse",
@@ -91,6 +92,13 @@ public sealed class CapabilityContractBuilderTests
         Assert.Equal(CapabilityState.Available, dialect.Engine);
         Assert.Equal(CapabilityState.Available, dialect.Studio);
         Assert.Contains("2.3.16", dialect.Reason ?? string.Empty, StringComparison.Ordinal);
+
+        FeatureCapability generatedColumns = GetFeature(contract, "sql.generated-columns");
+        Assert.True(generatedColumns.IsOffered);
+        Assert.Equal(CapabilityState.Available, generatedColumns.Engine);
+        Assert.Equal(CapabilityState.Available, generatedColumns.Studio);
+        Assert.Contains("GENERATED ALWAYS AS", generatedColumns.Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("sqlite_master", generatedColumns.Reason ?? string.Empty, StringComparison.Ordinal);
 
         FeatureCapability metadata = GetFeature(contract, "schema.metadata");
         Assert.True(metadata.IsOffered);
@@ -279,6 +287,14 @@ public sealed class CapabilityContractBuilderTests
         Assert.Equal(CapabilityState.Available, serverDialect.Engine);
         Assert.Equal(CapabilityState.Unavailable, serverDialect.Studio);
         Assert.Contains("server", serverDialect.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        // Generated columns are read from sqlite_master.sql over the same gRPC session, so a server
+        // connection keeps the feature unlike the per-connection dialect profile.
+        FeatureCapability serverGenerated = GetFeature(contract, "sql.generated-columns");
+        Assert.True(serverGenerated.IsOffered);
+        Assert.Equal(CapabilityState.Available, serverGenerated.Engine);
+        Assert.Equal(CapabilityState.Available, serverGenerated.Studio);
+        Assert.Contains("gRPC", serverGenerated.Reason ?? string.Empty, StringComparison.Ordinal);
 
         // SharpCoreDB 2.3.11 wraps the server's backup RPCs (issue #659), so a server connection can
         // back up and restore; the administrator-only rule belongs in the reason, not in a throttle.

@@ -50,6 +50,16 @@ public sealed record class TableDesignColumn
 
     /// <summary>Expression between <c>CHECK ( … )</c>, written inline on the column.</summary>
     public string? Check { get; init; }
+
+    /// <summary>
+    /// Expression between <c>GENERATED ALWAYS AS ( … )</c> for a computed column (SharpCoreDB 2.3.16).
+    /// Must be one expression: no <c>;</c>, no SQL comments and balanced quotes/parentheses. A generated
+    /// column cannot be a primary-key, AUTOINCREMENT or UNIQUE column and takes no DEFAULT or column CHECK.
+    /// </summary>
+    public string? GeneratedExpression { get; init; }
+
+    /// <summary><c>STORED</c> or <c>VIRTUAL</c>; defaults to <c>VIRTUAL</c> when <see cref="GeneratedExpression"/> is set.</summary>
+    public string? GeneratedStorage { get; init; }
 }
 
 /// <summary>One designed foreign key from a column of the new table to an existing table.</summary>

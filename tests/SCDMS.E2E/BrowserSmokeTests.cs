@@ -846,6 +846,10 @@ public sealed class BrowserSmokeTests : IAsyncLifetime
         await page.Locator("#studio-designer-add-column").ClickAsync();
         await page.Locator("#studio-designer-columns input[aria-label='Column 3 name']").FillAsync("status");
         await page.Locator("#studio-designer-columns input[aria-label='Column 3 default']").FillAsync("'new'");
+        await page.Locator("#studio-designer-add-column").ClickAsync();
+        await page.Locator("#studio-designer-columns input[aria-label='Column 4 name']").FillAsync("status_copy");
+        await page.Locator("#studio-designer-columns input[aria-label='Column 4 generated expression']").FillAsync("status");
+        await page.Locator("#studio-designer-columns select[aria-label='Column 4 generated storage']").SelectOptionAsync("STORED");
 
         await page.Locator("#studio-designer-add-index").ClickAsync();
         await page.Locator("#studio-designer-indexes input[aria-label='Index 1 name']").FillAsync("ix_e2e_designer_status");
@@ -854,10 +858,12 @@ public sealed class BrowserSmokeTests : IAsyncLifetime
         await page.WaitForFunctionAsync(
             "() => document.getElementById('studio-designer-sql')?.textContent?.includes('CREATE TABLE \"e2e_designer\"') === true"
             + " && document.getElementById('studio-designer-sql')?.textContent?.includes('CREATE INDEX \"ix_e2e_designer_status\"') === true"
+            + " && document.getElementById('studio-designer-sql')?.textContent?.includes('GENERATED ALWAYS AS (status) STORED') === true"
             + " && document.getElementById('studio-designer-create')?.disabled === false");
         string previewSql = await page.Locator("#studio-designer-sql").InnerTextAsync();
         Assert.Contains("AUTOINCREMENT", previewSql, StringComparison.Ordinal);
         Assert.Contains("DEFAULT 'new'", previewSql, StringComparison.Ordinal);
+        Assert.Contains("GENERATED ALWAYS AS (status) STORED", previewSql, StringComparison.Ordinal);
 
         await page.Locator("#studio-designer-create").ClickAsync();
         await page.WaitForFunctionAsync(
@@ -875,7 +881,12 @@ public sealed class BrowserSmokeTests : IAsyncLifetime
         string[] columnNames = details.GetProperty("columns").EnumerateArray()
             .Select(column => column.GetProperty("name").GetString() ?? string.Empty)
             .ToArray();
-        Assert.Equal(["id", "name", "status"], columnNames);
+        Assert.Equal(["id", "name", "status", "status_copy"], columnNames);
+        JsonElement generatedColumn = details.GetProperty("columns").EnumerateArray()
+            .Single(column => column.GetProperty("name").GetString() == "status_copy");
+        Assert.True(generatedColumn.GetProperty("isGenerated").GetBoolean());
+        Assert.Equal("status", generatedColumn.GetProperty("generationExpression").GetString());
+        Assert.Equal("STORED", generatedColumn.GetProperty("generatedStorage").GetString());
         Assert.Equal("id", details.GetProperty("primaryKeyColumns")[0].GetString());
         Assert.Contains(
             details.GetProperty("indexes").EnumerateArray().Select(index => index.GetString() ?? string.Empty),

@@ -29,7 +29,13 @@ dotnet test tests/SCDMS.Tests/SCDMS.Tests.csproj
 - `SqlExportDialectTests`: dialect quoting, type mapping, identity placement, literals, defaults and
   CHECK-expression re-quoting for ANSI, T-SQL, PostgreSQL and MySQL.
 - `SqlScriptWriterTests`: CREATE TABLE/INDEX/VIEW and INSERT generation from metadata, dependency order,
-  hidden-column filtering and SELECT ordering.
+  hidden-column filtering, SELECT ordering and generated columns (per-dialect computed-column syntax,
+  skipped in the data SELECT and INSERTs).
+- `GeneratedColumnSqlTests`: scanning the recorded `CREATE TABLE` text (`sqlite_master.sql`) for
+  `GENERATED ALWAYS AS (expr) [STORED|VIRTUAL]` and the short `AS (expr)` form, with quoted names,
+  nested calls, string literals and table constraints ignored.
+- `TableDesignerServiceTests`: DDL preview for columns/keys/constraints/indexes, fragment and identifier
+  validation, generated-column rules (storage, no PK/AUTOINCREMENT/UNIQUE/DEFAULT/CHECK) and execution.
 - `SqlScriptImportServiceTests`: real SharpCoreDB script imports (schema, data, index), stop-at-first-error
   reporting, Safe Mode confirmation, size/statement limits and read-only/no-session gating.
 - `SqlDialectTests`: SharpCoreDB 2.3.16 dialect profile + SQLite rowid mode mapping into the embedded
@@ -39,7 +45,8 @@ dotnet test tests/SCDMS.Tests/SCDMS.Tests.csproj
 - `SchemaProbeTests`: SharpCoreDB 2.3.16 SQL contract for quoted identifiers, `LIMIT`/`OFFSET`, parameterized filters (`LIKE … ESCAPE`) and descending sorts.
 - `ViewerSessionStateTests`: connection display semantics and password non-disclosure.
 - `MetadataServiceTests`: the embedded metadata route against a real 2.3.16 database — constraints, foreign
-  keys, the engine's round-trip `CREATE TABLE`, the `ddlIsApproximate` flag, declared index definitions and
+  keys, the engine's round-trip `CREATE TABLE`, the `ddlIsApproximate` flag, generated columns read from the
+  recorded `CREATE TABLE` text (`is_generated = NEVER` in 2.3.16), declared index definitions and
   stored procedures with their parameters and `CREATE PROCEDURE` script (issue #658).
 - `DatabaseBackupServiceTests`: the local backup route against the real engine (issue #660) — a backup opens
   with its password and carries the rows, an existing target is refused, a read-only session is refused, and

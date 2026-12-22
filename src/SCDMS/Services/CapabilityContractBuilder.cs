@@ -92,14 +92,19 @@ public sealed class CapabilityContractBuilder
             CapabilityState.Available,
             isServer ? CapabilityState.Unavailable : CapabilityState.Available,
             DialectReason(isServer)),
+        Feature(
+            "sql.generated-columns",
+            CapabilityState.Available,
+            CapabilityState.Available,
+            GeneratedColumnsReason(isServer)),
         Feature("schema.metadata", CapabilityState.Available, CapabilityState.Available, MetadataReason(isServer)),
         Feature(
             "schema.design",
             CapabilityState.Available,
             CapabilityState.Available,
-            "The table designer builds CREATE TABLE and CREATE INDEX DDL from typed columns, keys, CHECK "
-            + "expressions, foreign keys and indexes, previews the script and runs it through the normal "
-            + "execution path; altering an existing table stays in a query tab."),
+            "The table designer builds CREATE TABLE and CREATE INDEX DDL from typed columns, generated "
+            + "columns, keys, CHECK expressions, foreign keys and indexes, previews the script and runs it "
+            + "through the normal execution path; altering an existing table stays in a query tab."),
         Feature("data.browse", engineSqlState, CapabilityState.Available, "The Data activity shows a bounded, sorted table preview with typed filters and offset paging."),
         Feature(
             "data.edit",
@@ -199,6 +204,17 @@ public sealed class CapabilityContractBuilder
     private static string DialectReason(bool isServer) => isServer
         ? "The SharpCoreDB server chooses a database's SQL dialect in its own configuration; the gRPC client contract does not select a dialect per session."
         : "SharpCoreDB 2.3.16 selects a SQL dialect profile (Native, SQLite, PostgreSQL, T-SQL) and the SQLite rowid mode per local connection; the studio passes the selected profile to the engine on every open.";
+
+    /// <summary>
+    /// SharpCoreDB 2.3.16 evaluates <c>GENERATED ALWAYS AS (expr) [STORED|VIRTUAL]</c> columns, but its
+    /// schema contract (<c>information_schema.columns</c>, gRPC <c>GetSchema</c> and the round-trip
+    /// CREATE TABLE script) does not carry the expression; SCDMS reads it from the recorded
+    /// <c>sqlite_master.sql</c> text, on local and server connections alike. Sequences and schemas have
+    /// no such surface and are left out of export for now.
+    /// </summary>
+    private static string GeneratedColumnsReason(bool isServer) => isServer
+        ? "SharpCoreDB 2.3.16 evaluates GENERATED ALWAYS AS (expr) columns on every write; the studio reads the expression from sqlite_master.sql over the same gRPC session, scripts it per export dialect and leaves generated columns out of INSERTs."
+        : "SharpCoreDB 2.3.16 evaluates GENERATED ALWAYS AS (expr) columns on every write; the studio reads the expression from sqlite_master.sql, marks the metadata column, scripts it per export dialect, leaves generated columns out of INSERTs and the table designer can declare them.";
 
     /// <summary>
     /// Both routes exist since SharpCoreDB 2.3.11: the embedded <c>DatabaseFactory.CreateBackup</c>

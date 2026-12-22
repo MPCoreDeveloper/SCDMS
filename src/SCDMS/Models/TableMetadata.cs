@@ -124,6 +124,19 @@ public sealed record class TableColumnMetadata
     public string? DefaultValue { get; init; }
 
     public string? DefaultExpression { get; init; }
+
+    /// <summary>
+    /// <see langword="true"/> when the column is a computed column (<c>GENERATED ALWAYS AS (expr)</c>,
+    /// SharpCoreDB 2.3.16). The engine's schema contract does not report generation, so this is read from
+    /// the table's recorded CREATE TABLE text.
+    /// </summary>
+    public bool IsGenerated { get; init; }
+
+    /// <summary>The generation expression between the parentheses; <see langword="null"/> for a plain column.</summary>
+    public string? GenerationExpression { get; init; }
+
+    /// <summary><c>STORED</c> or <c>VIRTUAL</c> as the CREATE TABLE text declared it; <see langword="null"/> when neither was written.</summary>
+    public string? GeneratedStorage { get; init; }
 }
 
 /// <summary>

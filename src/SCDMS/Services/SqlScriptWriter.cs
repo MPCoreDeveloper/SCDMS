@@ -65,6 +65,20 @@ public static class SqlScriptWriter
         return [.. table.Columns.Where(static column => !column.IsHidden)];
     }
 
+    /// <summary>
+    /// Gets the columns an <c>INSERT</c> may write: the visible columns minus the computed
+    /// (<c>GENERATED ALWAYS AS (expr)</c>) columns, whose value the database derives itself.
+    /// </summary>
+    /// <param name="table">The table metadata.</param>
+    /// <returns>The insertable columns in metadata order.</returns>
+    public static IReadOnlyList<TableColumnMetadata> InsertableColumns(TableMetadata table)
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        return [.. table.Columns.Where(static column =>
+            !column.IsHidden
+            && !(column.IsGenerated && !string.IsNullOrWhiteSpace(column.GenerationExpression)))];
+    }
+
     /// <summary>Builds the <c>CREATE TABLE</c> statement for one table in the chosen dialect.</summary>
     /// <param name="table">The table metadata.</param>
     /// <param name="dialect">The export dialect.</param>
@@ -91,6 +105,12 @@ public static class SqlScriptWriter
 
         foreach (TableColumnMetadata column in columns)
         {
+            if (column.IsGenerated && !string.IsNullOrWhiteSpace(column.GenerationExpression))
+            {
+                clauses.Add(BuildGeneratedColumnLine(column, dialect));
+                continue;
+            }
+
             var line = new StringBuilder("    ");
             bool isKeyColumn = primaryKey.Contains(column.Name, StringComparer.OrdinalIgnoreCase);
             line.Append(dialect.QuoteIdentifier(column.Name))
@@ -161,6 +181,37 @@ public static class SqlScriptWriter
         {
             line.Append(" DEFAULT ").Append(dialect.FormatDefaultValue(column.DefaultValue, column.DataType));
         }
+    }
+
+    /// <summary>
+    /// Formats one computed column. SharpCoreDB, PostgreSQL and MySQL take the column's type before
+    /// <c>GENERATED ALWAYS AS (…)</c>; a T-SQL computed column has no declared type and spells a stored
+    /// one <c>PERSISTED</c>.
+    /// </summary>
+    private static string BuildGeneratedColumnLine(TableColumnMetadata column, SqlExportDialect dialect)
+    {
+        string name = dialect.QuoteIdentifier(column.Name);
+        string expression = dialect.Expression(column.GenerationExpression!);
+        string storage = string.IsNullOrWhiteSpace(column.GeneratedStorage)
+            ? string.Empty
+            : " " + column.GeneratedStorage.Trim().ToUpperInvariant();
+
+        if (dialect.Id == SqlExportDialect.Tsql)
+        {
+            string persisted = string.Equals(storage, " VIRTUAL", StringComparison.Ordinal)
+                ? string.Empty
+                : " PERSISTED";
+            return $"    {name} AS ({expression}){persisted}";
+        }
+
+        if (storage.Length == 0 && dialect.Id == SqlExportDialect.PostgreSql)
+        {
+            // PostgreSQL only accepts VIRTUAL from version 18; STORED is the portable spelling.
+            storage = " STORED";
+        }
+
+        string typeClause = dialect.TypeClause(column.DataType, isAutoIncrement: false);
+        return $"    {name} {typeClause} GENERATED ALWAYS AS ({expression}){storage}";
     }
 
     private static IEnumerable<IReadOnlyList<string>> UniqueConstraintColumns(
@@ -459,7 +510,7 @@ public static class SqlScriptWriter
     public static string BuildSelectSql(TableMetadata table)
     {
         ArgumentNullException.ThrowIfNull(table);
-        IReadOnlyList<TableColumnMetadata> columns = VisibleColumns(table);
+        IReadOnlyList<TableColumnMetadata> columns = InsertableColumns(table);
         if (columns.Count == 0)
         {
             return string.Empty;

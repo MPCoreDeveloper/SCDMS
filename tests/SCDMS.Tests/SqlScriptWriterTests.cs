@@ -277,6 +277,81 @@ public sealed class SqlScriptWriterTests
         }));
     }
 
+    [Fact]
+    public void BuildCreateTable_GeneratedColumns_WritesEachDialectsSyntax()
+    {
+        TableMetadata table = LineItemsTable();
+
+        string ansi = SqlScriptWriter.BuildCreateTable(table, SqlExportDialect.Parse("ansi"));
+        Assert.Contains(
+            "    \"total\" INTEGER GENERATED ALWAYS AS (qty * price) STORED,",
+            ansi,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "    \"doubled\" INTEGER GENERATED ALWAYS AS (qty * 2) VIRTUAL,",
+            ansi,
+            StringComparison.Ordinal);
+
+        // T-SQL computed columns take no type and mark a stored one PERSISTED.
+        string tsql = SqlScriptWriter.BuildCreateTable(table, SqlExportDialect.Parse("tsql"));
+        Assert.Contains("    [total] AS (qty * price) PERSISTED,", tsql, StringComparison.Ordinal);
+        Assert.Contains("    [doubled] AS (qty * 2),", tsql, StringComparison.Ordinal);
+
+        string postgres = SqlScriptWriter.BuildCreateTable(table, SqlExportDialect.Parse("postgresql"));
+        Assert.Contains(
+            "    \"total\" integer GENERATED ALWAYS AS (qty * price) STORED,",
+            postgres,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "    \"doubled\" integer GENERATED ALWAYS AS (qty * 2) VIRTUAL,",
+            postgres,
+            StringComparison.Ordinal);
+
+        string mysql = SqlScriptWriter.BuildCreateTable(table, SqlExportDialect.Parse("mysql"));
+        Assert.Contains(
+            "    `total` INT GENERATED ALWAYS AS (qty * price) STORED,",
+            mysql,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "    `doubled` INT GENERATED ALWAYS AS (qty * 2) VIRTUAL,",
+            mysql,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void GeneratedColumns_AreLeftOutOfTheDataSelectAndInserts()
+    {
+        TableMetadata table = LineItemsTable();
+
+        IReadOnlyList<TableColumnMetadata> insertable = SqlScriptWriter.InsertableColumns(table);
+        Assert.Equal(["id", "qty", "price", "note"], insertable.Select(column => column.Name));
+        Assert.Equal(
+            "SELECT \"id\", \"qty\", \"price\", \"note\" FROM \"line_items\" ORDER BY \"id\"",
+            SqlScriptWriter.BuildSelectSql(table));
+        Assert.Equal(
+            "INSERT INTO \"line_items\" (\"id\", \"qty\", \"price\", \"note\") VALUES (1, 3, 2, 'x');",
+            SqlScriptWriter.BuildInsertStatement(
+                table.Name,
+                insertable,
+                [1, 3, 2, "x"],
+                SqlExportDialect.Parse("ansi")));
+    }
+
+    private static TableMetadata LineItemsTable() => new()
+    {
+        Name = "line_items",
+        Columns =
+        [
+            new TableColumnMetadata { Name = "id", DataType = "INTEGER", IsPrimaryKey = true, IsAutoIncrement = true, IsNullable = false },
+            new TableColumnMetadata { Name = "qty", DataType = "INTEGER", IsNullable = false },
+            new TableColumnMetadata { Name = "price", DataType = "INTEGER", IsNullable = false },
+            new TableColumnMetadata { Name = "total", DataType = "INTEGER", IsGenerated = true, GenerationExpression = "qty * price", GeneratedStorage = "STORED" },
+            new TableColumnMetadata { Name = "doubled", DataType = "INTEGER", IsGenerated = true, GenerationExpression = "qty * 2", GeneratedStorage = "VIRTUAL" },
+            new TableColumnMetadata { Name = "note", DataType = "TEXT" }
+        ],
+        PrimaryKeyColumns = ["id"]
+    };
+
     private static TableMetadata OrdersTable() => new()
     {
         Name = "orders",

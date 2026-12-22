@@ -77,10 +77,22 @@ data preview, SQL export/import and MCP call.
 - The setting is per connection, not persisted inside the database: reopen a database with the same
   profile when its schema relies on it (for example `Sqlite`'s 64-bit `INTEGER` affinity or
   `VirtualInteger` rowids). Existing columns keep their recorded type.
-- The rest of the 2.3.16 SQL surface — generated columns, identity columns, defaults and named
-  constraints through `ALTER TABLE`, sequences, schemas, `MERGE`, savepoints and CTEs before DML — is
-  ordinary SQL in the query editor; Safe Mode still classifies it by its top-level statement (`DROP`,
-  `TRUNCATE` and `ALTER` need confirmation).
+- **Generated columns** (`GENERATED ALWAYS AS (expr) [STORED|VIRTUAL]`, also the short `AS (expr)`
+  form) are supported end to end. SharpCoreDB 2.3.16 evaluates them, but reports
+  `is_generated = NEVER` in `information_schema.columns`, leaves the clause out of the engine's
+  round-trip `CREATE TABLE` script and out of the gRPC schema. The studio therefore reads the
+  expression from the recorded `CREATE TABLE` text in `sqlite_master.sql` (both storage layouts, and as
+  a query over a server session). The inspector and script preview use that recorded text as the DDL,
+  the table designer can declare generated columns (expression plus `VIRTUAL`/`STORED`), and the SQL
+  export writes the target dialect's computed-column syntax while leaving generated columns out of its
+  data `SELECT` and `INSERT`s. Identity columns (`GENERATED ALWAYS AS IDENTITY`) arrive as ordinary
+  auto-increment columns.
+- Sequences and schemas are accepted by the editor and persisted by the engine, but 2.3.16 exposes no
+  metadata for them (no `information_schema` view, and `sqlite_master` does not list them), so the
+  studio cannot list or export them yet.
+- The rest of the 2.3.16 SQL surface (defaults and named constraints through `ALTER TABLE`, `MERGE`,
+  savepoints and CTEs before DML) is ordinary SQL in the query editor; Safe Mode still classifies it by
+  its top-level statement (`DROP`, `TRUNCATE` and `ALTER` need confirmation).
 
 ## Localhost HTTPS certificate (self-signed)
 

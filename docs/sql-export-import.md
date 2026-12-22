@@ -37,6 +37,13 @@ Per-dialect details and known limits:
   T-SQL and MySQL while string literals stay untouched. Engine-only default expressions (for
   example `CURRENT_TIMESTAMP` works everywhere, but a SharpCoreDB function call does not) are
   written verbatim and must be reviewed for another engine.
+- Generated columns (`GENERATED ALWAYS AS (expr) [STORED|VIRTUAL]`) are written with each dialect's
+  computed-column syntax: ANSI and MySQL keep the column type before `GENERATED ALWAYS AS (…)` plus
+  the declared storage, PostgreSQL falls back to `STORED` when the source named neither and accepts
+  `VIRTUAL` from version 18, and T-SQL omits the type and spells a stored column `PERSISTED`. Their
+  values are derived by the target database, so the data section reads and inserts only the other
+  columns. The expression comes from the recorded `CREATE TABLE` text in `sqlite_master.sql` (local
+  and server sessions).
 - A materialized view is emitted as `CREATE MATERIALIZED VIEW` for ANSI and PostgreSQL; T-SQL and
   MySQL get a plain `CREATE VIEW` preceded by a comment.
 - Stored procedures are SharpCoreDB-specific (`@param TYPE [IN|OUT] BEGIN … END`). The ANSI export

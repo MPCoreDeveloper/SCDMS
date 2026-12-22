@@ -197,6 +197,53 @@ public sealed class TableDesignerService(
                 errors.Add($"Column '{name}' CHECK {checkError}");
             }
 
+            string? generatedExpression = NormalizeFragment(column.GeneratedExpression);
+            string? generatedStorage = null;
+            if (generatedExpression is not null)
+            {
+                if (ValidateSqlFragment(generatedExpression) is { } generatedError)
+                {
+                    errors.Add($"Column '{name}' generation expression {generatedError}");
+                }
+
+                string rawStorage = (column.GeneratedStorage ?? string.Empty).Trim().ToUpperInvariant();
+                if (rawStorage.Length == 0)
+                {
+                    generatedStorage = "VIRTUAL";
+                }
+                else if (rawStorage is "STORED" or "VIRTUAL")
+                {
+                    generatedStorage = rawStorage;
+                }
+                else
+                {
+                    errors.Add(
+                        $"Column '{name}' generated storage '{(column.GeneratedStorage ?? string.Empty).Trim()}' "
+                        + "is not supported. Use STORED or VIRTUAL.");
+                    generatedStorage = "VIRTUAL";
+                }
+
+                if (column.IsAutoIncrement)
+                {
+                    errors.Add($"Column '{name}' cannot be both generated and AUTOINCREMENT.");
+                }
+
+                if (column.IsUnique)
+                {
+                    errors.Add($"Column '{name}' is generated and cannot carry a UNIQUE constraint.");
+                }
+
+                if (defaultFragment is not null)
+                {
+                    errors.Add($"Column '{name}' is generated and cannot also have a DEFAULT.");
+                }
+
+                if (checkFragment is not null)
+                {
+                    errors.Add($"Column '{name}' is generated and cannot also have a column CHECK.");
+                }
+            }
+
             columns.Add(new NormalizedColumn
             {
                 Name = name,
@@ -205,7 +252,9 @@ public sealed class TableDesignerService(
                 IsAutoIncrement = column.IsAutoIncrement,
                 IsUnique = column.IsUnique,
                 Default = defaultFragment,
-                Check = checkFragment
+                Check = checkFragment,
+                GeneratedExpression = generatedExpression,
+                GeneratedStorage = generatedStorage
             });
         }
 
@@ -254,17 +303,24 @@ public sealed class TableDesignerService(
                 continue;
             }
 
-            string? match = columns
-                .FirstOrDefault(column => string.Equals(column.Name, name, StringComparison.OrdinalIgnoreCase))?.Name;
-            if (match is null)
+            NormalizedColumn? column = columns
+                .FirstOrDefault(candidate => string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (column is null)
             {
                 errors.Add($"Primary-key column '{name}' is not one of the columns.");
                 continue;
             }
 
-            if (!primaryKey.Contains(match, StringComparer.OrdinalIgnoreCase))
+            if (column.GeneratedExpression is not null)
             {
-                primaryKey.Add(match);
+                errors.Add(
+                    $"Primary-key column '{column.Name}' is generated; generated columns cannot be part of the primary key.");
+                continue;
+            }
+
+            if (!primaryKey.Contains(column.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                primaryKey.Add(column.Name);
             }
         }
 
@@ -636,6 +692,24 @@ public sealed class TableDesignerService(
 
         foreach (NormalizedColumn column in columns)
         {
+            if (column.GeneratedExpression is not null)
+            {
+                var generatedLine = new StringBuilder("    ")
+                    .Append(QuoteIdentifier(column.Name))
+                    .Append(' ')
+                    .Append(column.SqlType)
+                    .Append(" GENERATED ALWAYS AS (")
+                    .Append(column.GeneratedExpression)
+                    .Append(')');
+                if (column.GeneratedStorage is not null)
+                {
+                    generatedLine.Append(' ').Append(column.GeneratedStorage);
+                }
+
+                clauses.Add(generatedLine.ToString());
+                continue;
+            }
+
             var line = new StringBuilder("    ");
             line.Append(QuoteIdentifier(column.Name)).Append(' ').Append(column.SqlType);
             bool isKeyColumn = primaryKey.Any(key =>
@@ -748,6 +822,10 @@ public sealed class TableDesignerService(
         public string? Default { get; init; }
 
         public string? Check { get; init; }
+
+        public string? GeneratedExpression { get; init; }
+
+        public string? GeneratedStorage { get; init; }
     }
 
     private sealed record class NormalizedForeignKey

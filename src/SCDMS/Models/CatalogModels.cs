@@ -92,4 +92,10 @@ public sealed record class CatalogColumnInfo
     public string? DefaultValue { get; init; }
 
     public string? DefaultExpression { get; init; }
+
+    public bool IsGenerated { get; init; }
+
+    public string? GenerationExpression { get; init; }
+
+    public string? GeneratedStorage { get; init; }
 }

@@ -311,7 +311,9 @@ public sealed class SqlScriptExportService(
         await using ISourceConnection source = await OpenSourceAsync(session, cancellationToken).ConfigureAwait(false);
         foreach (TableMetadata table in tables)
         {
-            IReadOnlyList<TableColumnMetadata> columns = SqlScriptWriter.VisibleColumns(table);
+            // Computed (GENERATED ALWAYS AS) columns are derived by the database; the INSERTs leave
+            // them out and the SELECT does not read them either.
+            IReadOnlyList<TableColumnMetadata> columns = SqlScriptWriter.InsertableColumns(table);
             string select = SqlScriptWriter.BuildSelectSql(table);
             if (columns.Count == 0 || select.Length == 0)
             {

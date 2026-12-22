@@ -1,8 +1,8 @@
 # Table designer
 
-Studio's **New Table** dialog designs a new table from typed columns, a primary key, UNIQUE
-constraints, CHECK expressions, foreign keys and indexes, previews the generated DDL live and runs
-it as one script on the active connection.
+Studio's **New Table** dialog designs a new table from typed columns, generated columns, a primary
+key, UNIQUE constraints, CHECK expressions, foreign keys and indexes, previews the generated DDL live
+and runs it as one script on the active connection.
 
 ## Using it
 
@@ -11,8 +11,10 @@ it as one script on the active connection.
 2. Enter a table name. The designer starts with `id INTEGER` (primary key, auto-increment) and
    `name TEXT` (not null); edit or remove them and add more columns.
 3. Per column choose the type, the primary-key/auto-increment/nullable/unique flags and optionally a
-   `DEFAULT` literal or expression and an inline `CHECK ( … )` expression. Several columns with the
-   primary-key flag form a composite key (written as a table-level `PRIMARY KEY ( … )`).
+   `DEFAULT` literal or expression and an inline `CHECK ( … )` expression. The *GENERATED AS (…)*
+   field takes a computed-column expression (`qty * price`); the neighbouring selector chooses
+   `VIRTUAL` (default) or `STORED`. Several columns with the primary-key flag form a composite key
+   (written as a table-level `PRIMARY KEY ( … )`).
 4. Add foreign keys (column, referenced table, optional referenced column, `ON DELETE` action) and
    indexes (name, comma-separated columns, unique flag).
 5. The **Generated SQL** block updates as you type, and the validation list names everything that
@@ -31,6 +33,9 @@ the engine metadata describes the created table the same way it describes a hand
 - a single-column primary key is inline (`"id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT`), a
   composite key becomes `PRIMARY KEY ("a", "b")`; every key column is written `NOT NULL`;
 - `DEFAULT` values/expressions and single-column `CHECK ( … )` are inline on the column;
+- a generated column is written `"col" TYPE GENERATED ALWAYS AS (expr) VIRTUAL|STORED` (SharpCoreDB
+  2.3.16; the engine evaluates it on every insert and update, the designer's probe runs the script
+  against the real engine);
 - `UNIQUE ("col")` and `FOREIGN KEY ("col") REFERENCES "table"("column") [ON DELETE …] [ON UPDATE …]`
   are table constraints (referential actions are omitted for `NO ACTION`);
 - every index becomes its own statement: `CREATE [UNIQUE] INDEX "name" ON "table" ("c1", "c2");`.
@@ -55,7 +60,10 @@ Matching live metadata (`IMetadataService`) and the engine's syntax limits:
 - a foreign key must reference an existing **table** (not a view) and, when a column is named, one
   that table has;
 - `DEFAULT` and `CHECK` are authored SQL fragments with guardrails: one clause only — no `;`, no
-  `--` or `/*` comment, balanced single quotes, double quotes and parentheses.
+  `--` or `/*` comment, balanced single quotes, double quotes and parentheses;
+- a generated column needs a non-empty expression with the same fragment guardrails, takes only
+  `VIRTUAL` or `STORED` as storage (default `VIRTUAL`), and cannot be a primary-key, `AUTOINCREMENT`
+  or `UNIQUE` column and cannot carry a `DEFAULT` or column `CHECK`.
 
 ## API
 

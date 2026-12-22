@@ -289,6 +289,69 @@ public sealed class TableDesignerServiceTests
     }
 
     [Fact]
+    public async Task PreviewAsync_WritesGeneratedColumnsWithTheirStorage()
+    {
+        TableDesignerService service = CreateService(new FakeQueryService());
+
+        TableDesignPreview preview = await service.PreviewAsync(
+            new TableDesignRequest
+            {
+                TableName = "line_items",
+                Columns =
+                [
+                    new TableDesignColumn { Name = "id", DataType = "INTEGER", IsNullable = false, IsAutoIncrement = true },
+                    new TableDesignColumn { Name = "qty", DataType = "INTEGER", IsNullable = false },
+                    new TableDesignColumn { Name = "price", DataType = "INTEGER", IsNullable = false },
+                    new TableDesignColumn { Name = "total", DataType = "INTEGER", GeneratedExpression = "qty * price", GeneratedStorage = "STORED" },
+                    new TableDesignColumn { Name = "doubled", DataType = "INTEGER", GeneratedExpression = "qty * 2" }
+                ],
+                PrimaryKeyColumns = ["id"]
+            },
+            TestContext.Current.CancellationToken);
+
+        Assert.True(preview.IsValid, string.Join(" | ", preview.Errors));
+        Assert.Equal(
+            "CREATE TABLE \"line_items\" (\n"
+            + "    \"id\" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,\n"
+            + "    \"qty\" INTEGER NOT NULL,\n"
+            + "    \"price\" INTEGER NOT NULL,\n"
+            + "    \"total\" INTEGER GENERATED ALWAYS AS (qty * price) STORED,\n"
+            + "    \"doubled\" INTEGER GENERATED ALWAYS AS (qty * 2) VIRTUAL\n"
+            + ");",
+            preview.Sql);
+    }
+
+    [Fact]
+    public async Task PreviewAsync_RejectsGeneratedColumnsThatBreakTheEngineRules()
+    {
+        TableDesignerService service = CreateService(new FakeQueryService());
+
+        TableDesignPreview preview = await service.PreviewAsync(
+            new TableDesignRequest
+            {
+                TableName = "bad_items",
+                Columns =
+                [
+                    new TableDesignColumn { Name = "id", DataType = "INTEGER", GeneratedExpression = "qty * 2" },
+                    new TableDesignColumn { Name = "qty", DataType = "INTEGER", IsUnique = true, GeneratedExpression = "id + 1", Default = "0", Check = "qty > 0" },
+                    new TableDesignColumn { Name = "flag", DataType = "INTEGER", IsAutoIncrement = true, GeneratedExpression = "id + 1", GeneratedStorage = "MAGIC" },
+                    new TableDesignColumn { Name = "evil", DataType = "INTEGER", GeneratedExpression = "qty * 2; DROP TABLE bad_items" }
+                ],
+                PrimaryKeyColumns = ["id"]
+            },
+            TestContext.Current.CancellationToken);
+
+        Assert.False(preview.IsValid);
+        Assert.Contains(preview.Errors, error => error.Contains("Primary-key column 'id' is generated", StringComparison.Ordinal));
+        Assert.Contains(preview.Errors, error => error.Contains("UNIQUE", StringComparison.Ordinal));
+        Assert.Contains(preview.Errors, error => error.Contains("DEFAULT", StringComparison.Ordinal));
+        Assert.Contains(preview.Errors, error => error.Contains("column CHECK", StringComparison.Ordinal));
+        Assert.Contains(preview.Errors, error => error.Contains("AUTOINCREMENT", StringComparison.Ordinal));
+        Assert.Contains(preview.Errors, error => error.Contains("STORED or VIRTUAL", StringComparison.Ordinal));
+        Assert.Contains(preview.Errors, error => error.Contains("Column 'evil' generation expression", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task CreateAsync_RunsTheGeneratedScriptThroughTheQueryService()
     {
         FakeQueryService queryService = new()

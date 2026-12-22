@@ -89,6 +89,65 @@ public sealed class MetadataServiceTests
     }
 
     [Fact]
+    public async Task LocalMetadata_ReportsGeneratedColumnsFromTheRecordedCreateTableText()
+    {
+        string databasePath = CreateDatabasePath();
+        try
+        {
+            ServiceCollection services = new();
+            services.AddSharpCoreDB();
+            await using ServiceProvider provider = services.BuildServiceProvider();
+            DatabaseFactory factory = provider.GetRequiredService<DatabaseFactory>();
+
+            await using (var database = await Task.Run(() => factory.CreateWithOptions(
+                databasePath, Password, DatabaseOptions.CreateDirectoryDefault())))
+            {
+                await database.ExecuteSQLAsync(
+                    "CREATE TABLE items (id INTEGER PRIMARY KEY, qty INTEGER NOT NULL, price DECIMAL NOT NULL, "
+                    + "total DECIMAL GENERATED ALWAYS AS (qty * price) STORED, doubled INTEGER AS (qty * 2) VIRTUAL);",
+                    TestContext.Current.CancellationToken);
+                await database.ExecuteSQLAsync(
+                    "CREATE TABLE gadgets (id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name TEXT);",
+                    TestContext.Current.CancellationToken);
+            }
+
+            MetadataService metadata = new(new FakeConnectionService(CreateSession(databasePath)), factory);
+
+            // 2.3.16 reports is_generated = NEVER and get_columns carries no expression; the recorded
+            // CREATE TABLE text in sqlite_master is the surface the studio reads them from.
+            TableMetadata items = Assert.IsType<TableMetadata>(
+                await metadata.GetTableMetadataAsync("items", TestContext.Current.CancellationToken));
+
+            TableColumnMetadata total = Assert.Single(items.Columns, column => column.Name == "total");
+            Assert.True(total.IsGenerated);
+            Assert.Equal("qty * price", total.GenerationExpression);
+            Assert.Equal("STORED", total.GeneratedStorage);
+            TableColumnMetadata doubled = Assert.Single(items.Columns, column => column.Name == "doubled");
+            Assert.True(doubled.IsGenerated);
+            Assert.Equal("qty * 2", doubled.GenerationExpression);
+            Assert.Equal("VIRTUAL", doubled.GeneratedStorage);
+            TableColumnMetadata qty = Assert.Single(items.Columns, column => column.Name == "qty");
+            Assert.False(qty.IsGenerated);
+            Assert.Null(qty.GenerationExpression);
+
+            // The engine's round-trip script drops the clause, so the recorded statement is the DDL.
+            Assert.False(items.DdlIsApproximate);
+            Assert.Contains("GENERATED ALWAYS AS (qty * price) STORED", items.Ddl, StringComparison.Ordinal);
+            Assert.Contains("AS (qty * 2) VIRTUAL", items.Ddl, StringComparison.Ordinal);
+
+            TableMetadata gadgets = Assert.IsType<TableMetadata>(
+                await metadata.GetTableMetadataAsync("gadgets", TestContext.Current.CancellationToken));
+            TableColumnMetadata identity = Assert.Single(gadgets.Columns, column => column.Name == "id");
+            Assert.True(identity.IsAutoIncrement);
+            Assert.False(identity.IsGenerated);
+        }
+        finally
+        {
+            TryDeleteDirectory(databasePath);
+        }
+    }
+
+    [Fact]
     public async Task LocalMetadata_ReportsDeclaredIndexDefinitions()
     {
         string databasePath = CreateDatabasePath();

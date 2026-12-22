@@ -272,6 +272,70 @@ public sealed class SchemaProbeTests
         }
     }
 
+    [Fact]
+    public async Task LocalDesignerDdl_ScriptsGeneratedColumnsThatTheEngineEvaluates()
+    {
+        string databasePath = Path.Combine(
+            Path.GetTempPath(),
+            "scdms-schema-probe",
+            Guid.NewGuid().ToString("N"));
+        try
+        {
+            ServiceCollection services = new();
+            services.AddSharpCoreDB();
+            await using ServiceProvider provider = services.BuildServiceProvider();
+            DatabaseFactory factory = provider.GetRequiredService<DatabaseFactory>();
+            await using var database = await Task.Run(
+                () => factory.CreateWithOptions(
+                    databasePath,
+                    "schema-probe-password",
+                    DatabaseOptions.CreateDirectoryDefault()));
+
+            CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+            var designer = new TableDesignerService(new DesignerMetadata(), new CapturingQueryService());
+            TableDesignPreview preview = await designer.PreviewAsync(
+                new TableDesignRequest
+                {
+                    TableName = "line_items",
+                    Columns =
+                    [
+                        new TableDesignColumn { Name = "id", DataType = "INTEGER", IsNullable = false, IsAutoIncrement = true },
+                        new TableDesignColumn { Name = "qty", DataType = "INTEGER", IsNullable = false },
+                        new TableDesignColumn { Name = "price", DataType = "INTEGER", IsNullable = false },
+                        new TableDesignColumn { Name = "total", DataType = "INTEGER", GeneratedExpression = "qty * price", GeneratedStorage = "STORED" },
+                        new TableDesignColumn { Name = "doubled", DataType = "INTEGER", GeneratedExpression = "qty * 2" }
+                    ],
+                    PrimaryKeyColumns = ["id"]
+                },
+                cancellationToken);
+            Assert.True(preview.IsValid, string.Join(" | ", preview.Errors));
+
+            foreach (string statement in preview.Statements)
+            {
+                await database.ExecuteSQLAsync(statement, cancellationToken);
+            }
+
+            await database.ExecuteSQLAsync(
+                "INSERT INTO \"line_items\" (\"qty\", \"price\") VALUES (3, 4);",
+                cancellationToken);
+            var row = Assert.Single(database.ExecuteQuery("SELECT \"qty\", \"price\", \"total\", \"doubled\" FROM \"line_items\"", []));
+            Assert.Equal("12", row["total"]?.ToString());
+            Assert.Equal("6", row["doubled"]?.ToString());
+
+            // The designer's statement is the recorded CREATE TABLE text, so the generated clauses
+            // survive on the table and the parsed metadata side of the studio.
+            var masterRow = Assert.Single(
+                database.ExecuteQuery("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'line_items'", []));
+            string createSql = masterRow.Values.FirstOrDefault()?.ToString() ?? string.Empty;
+            Assert.Contains("GENERATED ALWAYS AS (qty * price) STORED", createSql, StringComparison.Ordinal);
+            Assert.Contains("GENERATED ALWAYS AS (qty * 2) VIRTUAL", createSql, StringComparison.Ordinal);
+        }
+        finally
+        {
+            TryDeleteDirectory(databasePath);
+        }
+    }
+
     private sealed class CapturingQueryService : IViewerQueryService
     {
         public Task<QueryExecutionResult> ExecuteAsync(

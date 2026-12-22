@@ -246,18 +246,29 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
                 string.Equals(candidate.Name, tableInfo.Name, StringComparison.OrdinalIgnoreCase))
             : null;
 
+        // Generated columns (2.3.16): the schema contract does not report the expression, but the
+        // recorded CREATE TABLE text does; sqlite_master hands that text back on both storage layouts.
+        string? recordedCreateSql = ReadLocalCreateSql(database, tableInfo.Name);
+        IReadOnlyDictionary<string, GeneratedColumnSpec> generatedColumns = GeneratedColumnSql.Parse(recordedCreateSql);
         var columns = metadataProvider.GetColumns(tableInfo.Name)
-            .Select(static column => new TableColumnMetadata
+            .Select(column =>
             {
-                Name = column.Name,
-                DataType = column.DataType,
-                IsNullable = column.IsNullable,
-                IsHidden = column.IsHidden,
-                IsPrimaryKey = column.IsPrimaryKey,
-                IsUnique = column.IsUnique,
-                IsAutoIncrement = column.IsAutoIncrement,
-                DefaultValue = FormatDefault(column.DefaultValue),
-                DefaultExpression = column.DefaultExpression
+                generatedColumns.TryGetValue(column.Name, out GeneratedColumnSpec? generated);
+                return new TableColumnMetadata
+                {
+                    Name = column.Name,
+                    DataType = column.DataType,
+                    IsNullable = column.IsNullable,
+                    IsHidden = column.IsHidden,
+                    IsPrimaryKey = column.IsPrimaryKey,
+                    IsUnique = column.IsUnique,
+                    IsAutoIncrement = column.IsAutoIncrement,
+                    DefaultValue = FormatDefault(column.DefaultValue),
+                    DefaultExpression = column.DefaultExpression,
+                    IsGenerated = generated is not null,
+                    GenerationExpression = generated?.Expression,
+                    GeneratedStorage = generated?.Storage
+                };
             })
             .ToArray();
 
@@ -279,7 +290,9 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
             columns,
             primaryKeyColumns,
             uniqueConstraints,
-            tableConstraints);
+            tableConstraints,
+            recordedCreateSql,
+            generatedColumns.Count > 0);
 
         // sqlite_master only describes the indexes it catalogues; SharpCoreDB persists the declared
         // definitions separately (2.3.9), so the name list is the union of both routes.
@@ -320,11 +333,20 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
         IReadOnlyList<TableColumnMetadata> columns,
         IReadOnlyList<string> primaryKeyColumns,
         IReadOnlyList<IReadOnlyList<string>> uniqueConstraints,
-        IReadOnlyList<TableConstraintMetadata> constraints)
+        IReadOnlyList<TableConstraintMetadata> constraints,
+        string? recordedCreateSql,
+        bool hasGeneratedColumns)
     {
         if (IsViewType(tableInfo.Type))
         {
             return BuildViewDdl(tableInfo.Name, view);
+        }
+
+        if (hasGeneratedColumns && !string.IsNullOrWhiteSpace(recordedCreateSql))
+        {
+            // The engine's round-trip script (2.3.16) leaves GENERATED ALWAYS AS clauses out; the
+            // recorded CREATE TABLE text carries them and stays current across ALTER TABLE.
+            return (recordedCreateSql!.Trim(), false);
         }
 
         string? script = metadataProvider.GetCreateTableScript(tableInfo.Name);
@@ -455,22 +477,35 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
         }
 
         bool isView = IsViewType(table.Type);
+        // The gRPC schema does not carry GENERATED ALWAYS AS expressions; the recorded CREATE TABLE
+        // text does, and the server executes the same sqlite_master query as a local handle.
+        string? recordedCreateSql = isView
+            ? null
+            : await ReadServerCreateSqlAsync(connection, table.Name, cancellationToken).ConfigureAwait(false);
+        IReadOnlyDictionary<string, GeneratedColumnSpec> generatedColumns = GeneratedColumnSql.Parse(recordedCreateSql);
         IReadOnlyList<string> primaryKeyColumns = ReadConstraintColumns(table, Proto.ConstraintType.PrimaryKey);
         TableColumnMetadata[] columns = [.. table.Columns
             .OrderBy(static column => column.Ordinal)
-            .Select(column => new TableColumnMetadata
+            .Select(column =>
             {
-                Name = column.Name,
-                DataType = ToSqlTypeName(column.Type),
-                IsNullable = column.Nullable,
-                IsPrimaryKey = primaryKeyColumns.Any(name =>
-                    string.Equals(name, column.Name, StringComparison.OrdinalIgnoreCase)),
-                IsUnique = column.IsUnique,
-                IsAutoIncrement = column.IsAutoIncrement,
-                DefaultValue = FormatServerDefault(column),
-                DefaultExpression = string.IsNullOrWhiteSpace(column.DefaultExpression)
-                    ? null
-                    : column.DefaultExpression
+                generatedColumns.TryGetValue(column.Name, out GeneratedColumnSpec? generated);
+                return new TableColumnMetadata
+                {
+                    Name = column.Name,
+                    DataType = ToSqlTypeName(column.Type),
+                    IsNullable = column.Nullable,
+                    IsPrimaryKey = primaryKeyColumns.Any(name =>
+                        string.Equals(name, column.Name, StringComparison.OrdinalIgnoreCase)),
+                    IsUnique = column.IsUnique,
+                    IsAutoIncrement = column.IsAutoIncrement,
+                    DefaultValue = FormatServerDefault(column),
+                    DefaultExpression = string.IsNullOrWhiteSpace(column.DefaultExpression)
+                        ? null
+                        : column.DefaultExpression,
+                    IsGenerated = generated is not null,
+                    GenerationExpression = generated?.Expression,
+                    GeneratedStorage = generated?.Storage
+                };
             })];
 
         IReadOnlyList<IReadOnlyList<string>> uniqueConstraints = ReadUniqueConstraints(table, primaryKeyColumns);
@@ -486,7 +521,14 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
 
         string ddl;
         bool ddlIsApproximate;
-        if (!string.IsNullOrWhiteSpace(table.CreateTableScript))
+        if (generatedColumns.Count > 0 && !string.IsNullOrWhiteSpace(recordedCreateSql))
+        {
+            // The server's round-trip script (2.3.16) leaves GENERATED ALWAYS AS clauses out; the
+            // recorded CREATE TABLE text carries them.
+            ddl = recordedCreateSql!.Trim();
+            ddlIsApproximate = false;
+        }
+        else if (!string.IsNullOrWhiteSpace(table.CreateTableScript))
         {
             ddl = table.CreateTableScript.Trim();
             ddlIsApproximate = false;
@@ -656,6 +698,60 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
             Proto.ParameterValue.ValueOneofCase.UlidValue => value.UlidValue,
             _ => null
         };
+    }
+
+    /// <summary>
+    /// Reads the recorded CREATE TABLE text (SQLite's <c>sqlite_master.sql</c>) for one local table.
+    /// SharpCoreDB persists the statement as the caller wrote it and keeps it current across ALTER TABLE.
+    /// </summary>
+    private static string? ReadLocalCreateSql(IDatabase database, string tableName)
+    {
+        var escapedTableName = tableName.Replace("'", "''", StringComparison.Ordinal);
+        try
+        {
+            return database
+                .ExecuteQuery($"SELECT sql FROM sqlite_master WHERE type='table' AND name='{escapedTableName}'", [])
+                .SelectMany(static row => row.Values.Take(1))
+                .Select(static value => value?.ToString())
+                .FirstOrDefault(static value => !string.IsNullOrWhiteSpace(value));
+        }
+        catch
+        {
+            // Best-effort: an engine without the recorded name/query keeps the metadata approximate.
+            return null;
+        }
+    }
+
+    /// <summary>Server counterpart of <see cref="ReadLocalCreateSql"/>: the same query over gRPC.</summary>
+    private static async Task<string?> ReadServerCreateSqlAsync(
+        SharpCoreDB.Client.SharpCoreDBConnection connection,
+        string tableName,
+        CancellationToken cancellationToken)
+    {
+        var escapedTableName = tableName.Replace("'", "''", StringComparison.Ordinal);
+        try
+        {
+            var command = connection.CreateCommand();
+            command.CommandText =
+                $"SELECT sql FROM sqlite_master WHERE type='table' AND name='{escapedTableName}'";
+
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                var value = reader.GetValue(0);
+                if (value is not null and not DBNull
+                    && Convert.ToString(value, CultureInfo.InvariantCulture) is { Length: > 0 } sql)
+                {
+                    return sql;
+                }
+            }
+        }
+        catch
+        {
+            // Best-effort: older servers or restricted logins may not expose the statement text.
+        }
+
+        return null;
     }
 
     /// <summary>

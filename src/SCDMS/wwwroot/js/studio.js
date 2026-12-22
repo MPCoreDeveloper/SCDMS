@@ -1071,6 +1071,7 @@
             if (column.isPrimaryKey) flags.push('PK');
             if (column.isUnique) flags.push('UQ');
             if (column.isAutoIncrement) flags.push('AUTO');
+            if (column.isGenerated) flags.push('GEN');
             if (column.defaultExpression || column.defaultValue !== null && column.defaultValue !== undefined) {
                 flags.push('DEFAULT');
             }
@@ -1082,6 +1083,14 @@
         });
         table.appendChild(body);
         inspectorBody.appendChild(table);
+        const generatedColumns = columns.filter(column => column.isGenerated);
+        if (generatedColumns.length > 0) {
+            const summary = generatedColumns
+                .map(column => `${column.name} AS (${column.generationExpression ?? '…'})`
+                    + (column.generatedStorage ? ` ${column.generatedStorage}` : ''))
+                .join(', ');
+            inspectorBody.appendChild(element('div', 'studio-inspector__meta', `Generated columns: ${summary}`));
+        }
     }
 
     /** Renders indexes, unique constraints, triggers, notable constraints and the materialized flag. */
@@ -3562,7 +3571,9 @@
             isNullable: settings.isNullable !== false,
             isUnique: settings.isUnique === true,
             defaultValue: settings.defaultValue || '',
-            check: settings.check || ''
+            check: settings.check || '',
+            generatedExpression: settings.generatedExpression || '',
+            generatedStorage: settings.generatedStorage === 'STORED' ? 'STORED' : 'VIRTUAL'
         };
     }
 
@@ -3598,7 +3609,9 @@
                 isAutoIncrement: column.isAutoIncrement,
                 isUnique: column.isUnique,
                 default: column.defaultValue.trim() === '' ? null : column.defaultValue,
-                check: column.check.trim() === '' ? null : column.check
+                check: column.check.trim() === '' ? null : column.check,
+                generatedExpression: column.generatedExpression.trim() === '' ? null : column.generatedExpression,
+                generatedStorage: column.generatedExpression.trim() === '' ? null : column.generatedStorage
             })),
             primaryKeyColumns: designerColumns
                 .filter(column => column.isPrimaryKey)
@@ -3697,6 +3710,36 @@
                 scheduleDesignerPreview();
             });
             row.appendChild(checkInput);
+
+            const generatedInput = element('input', 'scdb-input scdb-mono');
+            generatedInput.type = 'text';
+            generatedInput.value = column.generatedExpression;
+            generatedInput.placeholder = 'GENERATED AS (…)';
+            generatedInput.title = 'GENERATED ALWAYS AS (…) expression; leave empty for a plain column';
+            generatedInput.autocomplete = 'off';
+            generatedInput.spellcheck = false;
+            generatedInput.setAttribute('aria-label', `Column ${index + 1} generated expression`);
+            generatedInput.addEventListener('input', () => {
+                column.generatedExpression = generatedInput.value;
+                scheduleDesignerPreview();
+            });
+            row.appendChild(generatedInput);
+
+            const generatedStorageSelect = element('select', 'scdb-input');
+            generatedStorageSelect.title = 'Storage of a generated column';
+            generatedStorageSelect.setAttribute('aria-label', `Column ${index + 1} generated storage`);
+            ['VIRTUAL', 'STORED'].forEach(storage => {
+                const option = document.createElement('option');
+                option.value = storage;
+                option.textContent = storage;
+                generatedStorageSelect.appendChild(option);
+            });
+            generatedStorageSelect.value = column.generatedStorage;
+            generatedStorageSelect.addEventListener('change', () => {
+                column.generatedStorage = generatedStorageSelect.value;
+                scheduleDesignerPreview();
+            });
+            row.appendChild(generatedStorageSelect);
 
             const removeButton = element('button', 'studio-grid__delete', '×');
             removeButton.type = 'button';
