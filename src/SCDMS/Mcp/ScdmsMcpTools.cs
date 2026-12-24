@@ -75,7 +75,7 @@ public sealed class ScdmsMcpTools
         return Serialize(new { count = objects.Count, objects });
     }
 
-    [McpServerTool(Name = "describe_schema"), Description("Returns columns, keys, constraints (including foreign keys and CHECK constraints with their referenced table/columns and referential actions), indexes and DDL for one table or view. Set includeDdl=true to build the CREATE script. DDL is reliable when the engine scripts the object (SharpCoreDB 2.3.7+); otherwise the response says ddlIsApproximate=true. For a view, isMaterialized reports whether it was declared CREATE MATERIALIZED VIEW (a declared flag: no cached results, no REFRESH).")]
+    [McpServerTool(Name = "describe_schema"), Description("Returns columns (including computed and GENERATED AS IDENTITY columns, SharpCoreDB 2.3.17), keys, constraints (including foreign keys and CHECK constraints with their referenced table/columns and referential actions), indexes and DDL for one table or view. Set includeDdl=true to build the CREATE script. DDL is reliable when the engine scripts the object (SharpCoreDB 2.3.7+); otherwise the response says ddlIsApproximate=true. For a view, isMaterialized reports whether it was declared CREATE MATERIALIZED VIEW (a declared flag: no cached results, no REFRESH).")]
     public async Task<string> DescribeSchemaAsync(
         [Description("The table or view name.")] string table,
         [Description("Whether to include the CREATE script (default true).")] bool includeDdl = true)
@@ -129,6 +129,36 @@ public sealed class ScdmsMcpTools
                 })
                 .ToArray();
             return Serialize(new { count = items.Length, procedures = items });
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Serialize(new { error = exception.Message });
+        }
+    }
+
+    [McpServerTool(Name = "list_sequences"), Description("Lists the sequences of the active database with their schema, start value, increment and last handed-out value (SharpCoreDB 2.3.17 publishes them through IMetadataProvider.GetSequences and the gRPC GetSchema sequences field). Optionally filtered by name.")]
+    public async Task<string> ListSequencesAsync([Description("Optional case-insensitive name filter.")] string? filter = null)
+    {
+        using IServiceScope scope = _services.CreateScope();
+        IMetadataService metadata = scope.ServiceProvider.GetRequiredService<IMetadataService>();
+        try
+        {
+            IReadOnlyList<SequenceMetadata> sequences = await metadata.GetSequencesAsync().ConfigureAwait(false);
+            string? normalized = string.IsNullOrWhiteSpace(filter) ? null : filter.Trim();
+            var items = sequences
+                .Where(sequence => normalized is null
+                    || sequence.Name.Contains(normalized, StringComparison.OrdinalIgnoreCase))
+                .Select(sequence => new
+                {
+                    name = sequence.Name,
+                    schema = sequence.Schema,
+                    localName = sequence.LocalName,
+                    startWith = sequence.StartWith,
+                    incrementBy = sequence.IncrementBy,
+                    currentValue = sequence.CurrentValue
+                })
+                .ToArray();
+            return Serialize(new { count = items.Length, sequences = items });
         }
         catch (InvalidOperationException exception)
         {

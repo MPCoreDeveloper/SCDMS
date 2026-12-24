@@ -3,7 +3,9 @@ using Scdms.Services;
 namespace Scdms.Tests;
 
 /// <summary>
-/// SharpCoreDB 2.3.16 records the CREATE TABLE text in sqlite_master and leaves GENERATED ALWAYS AS
+/// SharpCoreDB 2.3.17 reports computed columns through metadata (ColumnInfo, information_schema.columns
+/// and the gRPC schema) and keeps the clause in its round-trip script; 2.3.16 and older record only the
+/// CREATE TABLE text in sqlite_master and leave GENERATED ALWAYS AS
 /// clauses out of ColumnInfo, information_schema.columns and the round-trip script; these tests pin the
 /// scan that reads the expressions back from that text.
 /// </summary>

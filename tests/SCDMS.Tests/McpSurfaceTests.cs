@@ -77,6 +77,7 @@ public sealed class McpSurfaceTests
                 "list_connections",
                 "list_database_users",
                 "list_procedures",
+                "list_sequences",
                 "list_tables",
                 "restore_backup",
                 "run_saved_query",

@@ -161,6 +161,10 @@ public sealed class CatalogServiceTests
                     ? CreateProcedure()
                     : null);
 
+        public Task<IReadOnlyList<SequenceMetadata>> GetSequencesAsync(
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<SequenceMetadata>>([]);
+
         private static ProcedureMetadata CreateProcedure() => new()
         {
             Name = ProcedureName,

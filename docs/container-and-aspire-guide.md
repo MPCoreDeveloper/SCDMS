@@ -41,7 +41,7 @@ Consequences for testing:
 | Compose/Aspire with `localhost` + self-signed dev cert | ✅ Works | ⚠️ Fails certificate validation; the browser also warns |
 | Server container + SCDMS **run on the host** with a **trusted** dev cert | ✅ Works | ✅ Works — this is the recipe in §5 |
 
-The recipes below verify the container and the wiring. Server mode is complete against the 2.3.16 image (verified with `tools/ServerProbe`, 21 checks):
+The recipes below verify the container and the wiring. Server mode is complete against the 2.3.17 image (verified with `tools/ServerProbe`, 22 checks):
 `Connect` issues a JWT, and queries, parameters, schema metadata (`GetSchema`), the table preview and
 **real transactions** all run over gRPC — provided SCDMS trusts the certificate the gRPC endpoint serves
 and the credentials match a server account. Because transactions truly enlist statements, server-side
@@ -57,14 +57,16 @@ staged editing works too: a changeset is applied in one server transaction and a
   plus dynamically allocated Aspire ports.
 - Container images:
 
-  - `ghcr.io/mpcoredeveloper/sharpcoredb-server` — **published** (`2.3.16` / `latest`;
-    `2.3.15`, `2.3.14`, `2.3.13`, `2.3.12` and `2.3.11` are the earlier tags; `latest` pointed at `2.1.4` before
-    2026-12-04 because no `v*` tag made the Docker workflow run). SCDMS pins the image to `2.3.16`, matching the
+  - `ghcr.io/mpcoredeveloper/sharpcoredb-server` — **published** (`2.3.17` / `latest`;
+    `2.3.16`, `2.3.15`, `2.3.14`, `2.3.13`, `2.3.12` and `2.3.11` are the earlier tags; `latest` pointed at `2.1.4` before
+    2026-12-04 because no `v*` tag made the Docker workflow run). SCDMS pins the image to `2.3.17`, matching the
     local embedded engine/provider, the network client and the `SharpCoreDB.Aspire.Hosting` package —
     that package requires `Aspire.Hosting` 17.0.0+ since 2.2.0, so SCDMS and the AppHost pin Aspire
     **17.0.2**.
 
-  > **2.3.16 image notes:** SCDMS defaults to HTTP/2 (`SCDMS__DefaultServerPreferHttp3=false`) because
+  > **2.3.17 image notes:** 2.3.17 removes the embedded WebAdmin portal from the server (SCDMS is the
+  > studio), reports computed and identity columns with their expression, storage, generation and
+  > boundaries, and lists sequences through `GetSchema(include_sequences)`. SCDMS defaults to HTTP/2 (`SCDMS__DefaultServerPreferHttp3=false`) because
   > the samples publish TCP only (no UDP/QUIC). The image starts from its shipped configuration — the
   > duplicate-`master` startup failure of 2.3.1 is fixed, so no `Server__SystemDatabases__*` override
   > is needed. It ships the development accounts `admin`, `writer` and `reader`, and it rejects an
@@ -240,7 +242,7 @@ cd <repo-root>/SCDMS
 docker build -t ghcr.io/mpcoredeveloper/scdms:latest .
 
 # 2) Pull the published server image
-docker pull ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.16
+docker pull ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.17
 
 # 3) Development certificate for the server container
 cd examples/Aspire/SCDMS.AppHost
@@ -311,7 +313,7 @@ docker run -d --name scdb-test \
   -e Server__Security__TlsCertificatePath=/certs/server.pfx \
   -e Server__Security__TlsCertificatePassword=devonly \
   -v "$(pwd)/server-certs:/certs:ro" \
-  ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.16
+  ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.17
 
 # 2) Health check the server
 curl -fsk https://localhost:8443/api/v1/health
@@ -323,13 +325,15 @@ dotnet dev-certs https --trust
 SCDB_SERVER_PASSWORD=admin123 dotnet run --project tools/ServerProbe
 ```
 
-`ServerProbe` prints one line per check and ends with `SERVER PROBE: ALL 21 CHECKS PASSED`: the Connect
+`ServerProbe` prints one line per check and ends with `SERVER PROBE: ALL 22 CHECKS PASSED`: the Connect
 token, the `sqlite_master` projection, zero-row and typed result metadata, multi-row `rowsAffected`, the
 bounded preview, parameter binding, a transaction that really rolls back, a gracefully closed client that
 must release its transaction (#566), an abandoned session that must release its transaction before the
 next one may begin (#563), `GetSchema`, **stored procedures** through `GetSchema(includeProcedures)` and
-`information_schema.routines` (#658), and the **backup surface** — list, `StartBackupAsync(Full)`, the
-client-side differential rule, and a restore that brings a dropped table back (#659).
+`information_schema.routines` (#658), **computed, identity and sequence metadata** through
+`GetSchema(includeSequences)` and the round-trip script (#874), and the **backup surface** — list,
+`StartBackupAsync(Full)`, the client-side differential rule, and a restore that brings a dropped table
+back (#659).
 
 > **Self-signed certificates.** The recipe above trusts the dev certificate on the host, and the probe
 > then validates the chain exactly as SCDMS does. For a throw-away container you would rather not trust

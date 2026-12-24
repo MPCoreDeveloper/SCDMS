@@ -98,4 +98,14 @@ public sealed record class CatalogColumnInfo
     public string? GenerationExpression { get; init; }
 
     public string? GeneratedStorage { get; init; }
+
+    /// <summary>Whether the column is a <c>GENERATED … AS IDENTITY</c> column (SharpCoreDB 2.3.17).</summary>
+    public bool IsIdentity { get; init; }
+
+    /// <summary><c>ALWAYS</c> or <c>BY DEFAULT</c> for an identity column.</summary>
+    public string? IdentityGeneration { get; init; }
+
+    public long? IdentityStart { get; init; }
+
+    public long? IdentityIncrement { get; init; }
 }

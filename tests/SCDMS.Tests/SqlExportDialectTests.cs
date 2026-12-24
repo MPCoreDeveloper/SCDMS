@@ -150,6 +150,14 @@ public sealed class SqlExportDialectTests
     }
 
     [Fact]
+    public void QuoteQualifiedName_QuotesEveryPart()
+    {
+        Assert.Equal("\"sales\".\"orders\"", SqlExportDialect.Parse("ansi").QuoteQualifiedName("sales.orders"));
+        Assert.Equal("[sales].[orders]", SqlExportDialect.Parse("tsql").QuoteQualifiedName("sales.orders"));
+        Assert.Equal("`orders`", SqlExportDialect.Parse("mysql").QuoteQualifiedName("orders"));
+    }
+
+    [Fact]
     public void Expression_RequotesIdentifiersButLeavesStringLiteralsAlone()
     {
         const string expression = "\"status\" IN ('a', 'b''c', 'say \"\"hi\"\"')";

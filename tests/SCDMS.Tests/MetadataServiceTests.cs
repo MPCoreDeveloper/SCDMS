@@ -89,7 +89,7 @@ public sealed class MetadataServiceTests
     }
 
     [Fact]
-    public async Task LocalMetadata_ReportsGeneratedColumnsFromTheRecordedCreateTableText()
+    public async Task LocalMetadata_ReportsGeneratedAndIdentityColumnsFromTheEngine()
     {
         string databasePath = CreateDatabasePath();
         try
@@ -113,8 +113,9 @@ public sealed class MetadataServiceTests
 
             MetadataService metadata = new(new FakeConnectionService(CreateSession(databasePath)), factory);
 
-            // 2.3.16 reports is_generated = NEVER and get_columns carries no expression; the recorded
-            // CREATE TABLE text in sqlite_master is the surface the studio reads them from.
+            // SharpCoreDB 2.3.17 reports computed columns on ColumnInfo (IsGenerated, GenerationExpression,
+            // GeneratedStorage); 2.3.16 reported is_generated = NEVER and had no expression anywhere but the
+            // recorded CREATE TABLE text, which stays the fallback for an older engine.
             TableMetadata items = Assert.IsType<TableMetadata>(
                 await metadata.GetTableMetadataAsync("items", TestContext.Current.CancellationToken));
 
@@ -130,16 +131,83 @@ public sealed class MetadataServiceTests
             Assert.False(qty.IsGenerated);
             Assert.Null(qty.GenerationExpression);
 
-            // The engine's round-trip script drops the clause, so the recorded statement is the DDL.
+            // 2.3.17 keeps the GENERATED ALWAYS AS clause in the engine's round-trip script (issue #874),
+            // so the engine's own script is the DDL again (2.3.16 dropped it and needed the recorded text).
             Assert.False(items.DdlIsApproximate);
             Assert.Contains("GENERATED ALWAYS AS (qty * price) STORED", items.Ddl, StringComparison.Ordinal);
-            Assert.Contains("AS (qty * 2) VIRTUAL", items.Ddl, StringComparison.Ordinal);
+            Assert.Contains("GENERATED ALWAYS AS (qty * 2) VIRTUAL", items.Ddl, StringComparison.Ordinal);
 
             TableMetadata gadgets = Assert.IsType<TableMetadata>(
                 await metadata.GetTableMetadataAsync("gadgets", TestContext.Current.CancellationToken));
             TableColumnMetadata identity = Assert.Single(gadgets.Columns, column => column.Name == "id");
             Assert.True(identity.IsAutoIncrement);
             Assert.False(identity.IsGenerated);
+            Assert.True(identity.IsIdentity);
+            Assert.Equal("ALWAYS", identity.IdentityGeneration);
+            Assert.Equal(1, identity.IdentityStart);
+            Assert.Equal(1, identity.IdentityIncrement);
+            Assert.Contains("GENERATED ALWAYS AS IDENTITY", gadgets.Ddl, StringComparison.Ordinal);
+        }
+        finally
+        {
+            TryDeleteDirectory(databasePath);
+        }
+    }
+
+    [Fact]
+    public async Task LocalMetadata_ReportsSequencesAndDeclaredConstraintNames()
+    {
+        string databasePath = CreateDatabasePath();
+        try
+        {
+            ServiceCollection services = new();
+            services.AddSharpCoreDB();
+            await using ServiceProvider provider = services.BuildServiceProvider();
+            DatabaseFactory factory = provider.GetRequiredService<DatabaseFactory>();
+
+            await using (var database = await Task.Run(() => factory.CreateWithOptions(
+                databasePath, Password, DatabaseOptions.CreateDirectoryDefault())))
+            {
+                await database.ExecuteSQLAsync(
+                    "CREATE SEQUENCE order_seq START WITH 10 INCREMENT BY 5;",
+                    TestContext.Current.CancellationToken);
+                await database.ExecuteSQLAsync(
+                    "CREATE TABLE lines (id INTEGER CONSTRAINT pk_lines PRIMARY KEY, "
+                    + "code TEXT CONSTRAINT uq_lines_code UNIQUE, amount INTEGER, "
+                    + "CONSTRAINT ck_amount CHECK (amount >= 0));",
+                    TestContext.Current.CancellationToken);
+                _ = database.ExecuteQuery("SELECT NEXT VALUE FOR order_seq", []);
+            }
+
+            // A second handle: SharpCoreDB 2.3.17 persists a sequence's definition and current value on
+            // both storage layouts (issue #874).
+            MetadataService metadata = new(new FakeConnectionService(CreateSession(databasePath)), factory);
+
+            IReadOnlyList<SequenceMetadata> sequences =
+                await metadata.GetSequencesAsync(TestContext.Current.CancellationToken);
+            SequenceMetadata sequence = Assert.Single(sequences);
+            Assert.Equal("order_seq", sequence.Name);
+            Assert.Equal("public", sequence.Schema);
+            Assert.Equal("order_seq", sequence.LocalName);
+            Assert.Equal(10, sequence.StartWith);
+            Assert.Equal(5, sequence.IncrementBy);
+            Assert.Equal(10, sequence.CurrentValue);
+
+            TableMetadata lines = Assert.IsType<TableMetadata>(
+                await metadata.GetTableMetadataAsync("lines", TestContext.Current.CancellationToken));
+            TableConstraintMetadata primaryKey = Assert.Single(
+                lines.Constraints,
+                constraint => constraint.Kind == "PRIMARY KEY");
+            Assert.Equal("pk_lines", primaryKey.Name);
+            TableConstraintMetadata unique = Assert.Single(
+                lines.Constraints,
+                constraint => constraint.Kind == "UNIQUE"
+                    && constraint.Columns.Contains("code", StringComparer.OrdinalIgnoreCase));
+            Assert.Equal("uq_lines_code", unique.Name);
+            TableConstraintMetadata check = Assert.Single(
+                lines.Constraints,
+                constraint => constraint.Kind == "CHECK");
+            Assert.Equal("ck_amount", check.Name);
         }
         finally
         {

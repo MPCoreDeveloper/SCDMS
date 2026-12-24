@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Scdms.Models;
 
@@ -462,6 +463,40 @@ public static class SqlScriptWriter
         string statement = $"CREATE {(materialized ? "MATERIALIZED " : string.Empty)}VIEW "
             + $"{dialect.QuoteIdentifier(view.Name)} AS {definition};";
         return (statement, note);
+    }
+
+    /// <summary>
+    /// Builds the <c>CREATE SEQUENCE</c> statement for one sequence (SharpCoreDB 2.3.17, issue #874).
+    /// ANSI, PostgreSQL and T-SQL share the standard spelling; MySQL has no sequences, so it gets a
+    /// comment instead. The last handed-out value travels as a trailing comment, so the declared
+    /// definition stays what the script recreates.
+    /// </summary>
+    /// <param name="sequence">The sequence metadata.</param>
+    /// <param name="dialect">The export dialect.</param>
+    /// <returns>The statement (or <see langword="null"/> with a note when the dialect cannot express it).</returns>
+    public static (string? Statement, string? Note) BuildSequenceStatement(
+        SequenceMetadata sequence,
+        SqlExportDialect dialect)
+    {
+        ArgumentNullException.ThrowIfNull(sequence);
+        ArgumentNullException.ThrowIfNull(dialect);
+
+        if (dialect.Id == SqlExportDialect.MySql)
+        {
+            return (
+                null,
+                $"-- Sequence {dialect.QuoteIdentifier(sequence.Name)} is SharpCoreDB-specific; MySQL has no sequences.");
+        }
+
+        string statement = $"CREATE SEQUENCE {dialect.QuoteQualifiedName(sequence.Name)} START WITH "
+            + $"{sequence.StartWith.ToString(CultureInfo.InvariantCulture)} INCREMENT BY "
+            + $"{sequence.IncrementBy.ToString(CultureInfo.InvariantCulture)};";
+        if (sequence.CurrentValue is { } currentValue)
+        {
+            statement += $" -- last value {currentValue.ToString(CultureInfo.InvariantCulture)}";
+        }
+
+        return (statement, null);
     }
 
     /// <summary>Builds one <c>INSERT</c> statement for a row.</summary>

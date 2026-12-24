@@ -139,6 +139,9 @@ public sealed class SqlScriptExportService(
         IReadOnlyList<ProcedureMetadata> procedures = await _metadataService
             .GetProceduresAsync(cancellationToken)
             .ConfigureAwait(false);
+        IReadOnlyList<SequenceMetadata> sequences = await _metadataService
+            .GetSequencesAsync(cancellationToken)
+            .ConfigureAwait(false);
         IReadOnlyList<TableMetadata> orderedTables = SqlScriptWriter.OrderTablesByDependencies(tables);
 
         await output.WriteLineAsync(
@@ -146,7 +149,8 @@ public sealed class SqlScriptExportService(
             + $"-- Dialect: {dialect.DisplayName} ({dialect.Id})\n"
             + $"-- Database: {session.Name}\n"
             + $"-- Generated: {DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)} UTC\n"
-            + $"-- Schema: {orderedTables.Count} table(s), {views.Count} view(s), {procedures.Count} procedure(s); "
+            + $"-- Schema: {orderedTables.Count} table(s), {views.Count} view(s), {procedures.Count} procedure(s), "
+            + $"{sequences.Count} sequence(s); "
             + $"data: {(request.IncludeData ? "included" : "excluded")}\n"
             + $"-- Restore notes: {RestoreNotes(dialect)}",
             cancellationToken).ConfigureAwait(false);
@@ -154,7 +158,7 @@ public sealed class SqlScriptExportService(
         int indexes = 0;
         if (request.IncludeSchema)
         {
-            indexes = await WriteSchemaAsync(output, dialect, orderedTables, views, procedures, cancellationToken)
+            indexes = await WriteSchemaAsync(output, dialect, sequences, orderedTables, views, procedures, cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -178,6 +182,7 @@ public sealed class SqlScriptExportService(
             Tables = orderedTables.Count,
             Views = views.Count,
             Procedures = request.IncludeSchema ? procedures.Count : 0,
+            Sequences = request.IncludeSchema ? sequences.Count : 0,
             Indexes = indexes
         };
     }
@@ -209,12 +214,31 @@ public sealed class SqlScriptExportService(
     private static async Task<int> WriteSchemaAsync(
         ScriptOutput output,
         SqlExportDialect dialect,
+        IReadOnlyList<SequenceMetadata> sequences,
         IReadOnlyList<TableMetadata> tables,
         IReadOnlyList<TableMetadata> views,
         IReadOnlyList<ProcedureMetadata> procedures,
         CancellationToken cancellationToken)
     {
         await output.WriteLineAsync("\n-- ============ Schema ============", cancellationToken).ConfigureAwait(false);
+
+        // Sequences first: a column default may call nextval() on one (SharpCoreDB 2.3.17, issue #874).
+        foreach (SequenceMetadata sequence in sequences)
+        {
+            (string? statement, string? note) = SqlScriptWriter.BuildSequenceStatement(sequence, dialect);
+            await output.WriteLineAsync(string.Empty, cancellationToken).ConfigureAwait(false);
+            if (note is not null)
+            {
+                await output.WriteLineAsync(note, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (statement is not null)
+            {
+                await output.WriteLineAsync(statement, cancellationToken).ConfigureAwait(false);
+                await WriteBatchSeparatorAsync(output, dialect, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
         int indexes = 0;
         foreach (TableMetadata table in tables)
         {

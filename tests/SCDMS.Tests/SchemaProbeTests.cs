@@ -360,6 +360,10 @@ public sealed class SchemaProbeTests
             string procedureName,
             CancellationToken cancellationToken = default) => Task.FromResult<ProcedureMetadata?>(null);
 
+        public Task<IReadOnlyList<SequenceMetadata>> GetSequencesAsync(
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<SequenceMetadata>>([]);
+
         public Task<TableMetadata?> GetTableMetadataAsync(
             string tableName,
             CancellationToken cancellationToken = default) =>

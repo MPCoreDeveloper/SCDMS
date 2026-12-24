@@ -337,6 +337,41 @@ public sealed class SqlScriptWriterTests
                 SqlExportDialect.Parse("ansi")));
     }
 
+    [Fact]
+    public void BuildSequenceStatement_WritesEachDialectsSyntax()
+    {
+        SequenceMetadata sequence = new()
+        {
+            Name = "sales.order_seq",
+            Schema = "sales",
+            LocalName = "order_seq",
+            StartWith = 10,
+            IncrementBy = 5,
+            CurrentValue = 25
+        };
+
+        (string? ansi, string? ansiNote) = SqlScriptWriter.BuildSequenceStatement(
+            sequence, SqlExportDialect.Parse("ansi"));
+        Assert.Null(ansiNote);
+        Assert.Equal(
+            "CREATE SEQUENCE \"sales\".\"order_seq\" START WITH 10 INCREMENT BY 5; -- last value 25",
+            ansi);
+
+        (string? tsql, _) = SqlScriptWriter.BuildSequenceStatement(sequence, SqlExportDialect.Parse("tsql"));
+        Assert.Equal(
+            "CREATE SEQUENCE [sales].[order_seq] START WITH 10 INCREMENT BY 5; -- last value 25",
+            tsql);
+
+        SequenceMetadata fresh = sequence with { CurrentValue = null };
+        (string? postgres, _) = SqlScriptWriter.BuildSequenceStatement(fresh, SqlExportDialect.Parse("postgresql"));
+        Assert.Equal("CREATE SEQUENCE \"sales\".\"order_seq\" START WITH 10 INCREMENT BY 5;", postgres);
+
+        (string? mysql, string? mysqlNote) = SqlScriptWriter.BuildSequenceStatement(
+            sequence, SqlExportDialect.Parse("mysql"));
+        Assert.Null(mysql);
+        Assert.Contains("MySQL has no sequences", mysqlNote ?? string.Empty, StringComparison.Ordinal);
+    }
+
     private static TableMetadata LineItemsTable() => new()
     {
         Name = "line_items",

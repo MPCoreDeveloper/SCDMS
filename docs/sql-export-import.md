@@ -8,7 +8,9 @@ imports a `.sql` script into the active connection. CSV/JSON result exports stay
 
 `GET /api/exports/sql?dialect=ansi|tsql|postgresql|mysql&schema=true|false&data=true|false`
 
-- **Schema** (default on): tables in foreign-key order (a referenced table is created before the
+- **Schema** (default on): sequences first (`CREATE SEQUENCE … START WITH … INCREMENT BY …`, read
+  through SharpCoreDB 2.3.17's sequence metadata, issue #874), then tables in foreign-key order (a
+  referenced table is created before the
   table that references it; cycles keep the alphabetical catalog order), each with columns, inline
   or table primary key, `UNIQUE` constraints, `CHECK` expressions, foreign keys with referential
   actions, defaults and auto-increment columns; then indexes (`CREATE [UNIQUE] INDEX`, the
@@ -42,8 +44,13 @@ Per-dialect details and known limits:
   the declared storage, PostgreSQL falls back to `STORED` when the source named neither and accepts
   `VIRTUAL` from version 18, and T-SQL omits the type and spells a stored column `PERSISTED`. Their
   values are derived by the target database, so the data section reads and inserts only the other
-  columns. The expression comes from the recorded `CREATE TABLE` text in `sqlite_master.sql` (local
-  and server sessions).
+  columns. SharpCoreDB 2.3.17 reports the expression and storage through its metadata on local and
+  server connections; an older engine is read through the recorded `CREATE TABLE` text in
+  `sqlite_master.sql`.
+- Sequences (SharpCoreDB 2.3.17, issue #874) are written as
+  `CREATE SEQUENCE "sales"."order_seq" START WITH 10 INCREMENT BY 5;` in ANSI, PostgreSQL and T-SQL
+  spelling; a last handed-out value travels as a trailing comment, so the declared definition stays
+  what the script recreates. MySQL has no sequences and gets a comment instead.
 - A materialized view is emitted as `CREATE MATERIALIZED VIEW` for ANSI and PostgreSQL; T-SQL and
   MySQL get a plain `CREATE VIEW` preceded by a comment.
 - Stored procedures are SharpCoreDB-specific (`@param TYPE [IN|OUT] BEGIN … END`). The ANSI export

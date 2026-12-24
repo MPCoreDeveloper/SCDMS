@@ -4,7 +4,7 @@ using Scdms.Models;
 namespace Scdms.Services;
 
 /// <summary>
-/// Maps the studio's local connection settings to SharpCoreDB 2.3.16 options. The SQL dialect profile
+/// Maps the studio's local connection settings to SharpCoreDB 2.3.17 options. The SQL dialect profile
 /// (Native, SQLite, PostgreSQL, T-SQL) and the SQLite rowid mode are chosen per connection and passed on
 /// every open, because the engine never guesses a dialect per statement and the profile changes how a
 /// statement is parsed and how new tables are laid out.

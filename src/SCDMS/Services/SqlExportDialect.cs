@@ -72,6 +72,19 @@ public sealed class SqlExportDialect
     }
 
     /// <summary>
+    /// Quotes a possibly schema-qualified name part by part, so <c>sales.orders</c> becomes
+    /// <c>"sales"."orders"</c> instead of one quoted identifier holding a dot (SharpCoreDB 2.3.17
+    /// reads <c>sales.orders</c> as schema <c>sales</c> + table <c>orders</c>, issue #874).
+    /// </summary>
+    /// <param name="name">The canonical name, possibly schema-qualified.</param>
+    /// <returns>The quoted, dotted name.</returns>
+    public string QuoteQualifiedName(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        return string.Join('.', name.Split('.').Select(QuoteIdentifier));
+    }
+
+    /// <summary>
     /// Unquotes a name the engine reported with surrounding double quotes (SharpCoreDB 2.3.15 and
     /// older quote declared index names and columns in the local <c>information_schema.indexes</c>
     /// view; 2.3.16 strips them, #778), so it can be re-quoted for the export dialect.

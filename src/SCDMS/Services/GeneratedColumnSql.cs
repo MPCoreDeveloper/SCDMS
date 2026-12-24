@@ -7,11 +7,12 @@ public sealed record GeneratedColumnSpec(string Expression, string? Storage);
 
 /// <summary>
 /// Reads generated-column declarations out of a table's recorded CREATE TABLE text
-/// (<c>sqlite_master.sql</c>). SharpCoreDB 2.3.16 evaluates <c>GENERATED ALWAYS AS (expr) [STORED|VIRTUAL]</c>
-/// columns but neither <c>information_schema.columns</c> nor the gRPC schema carries the expression, so the
-/// recorded statement — which the engine persists on both storage layouts and keeps current across ALTER TABLE —
-/// is the only surface that still has it. The scan is parenthesis-, quote- and escape-aware so nested calls,
-/// commas and parentheses inside the expression stay intact.
+/// (<c>sqlite_master.sql</c>). SharpCoreDB 2.3.17 reports computed columns through <c>ColumnInfo</c> and the
+/// gRPC <c>ColumnMetadata</c> (IsGenerated, GenerationExpression, GeneratedStorage); 2.3.16 and older
+/// evaluated <c>GENERATED ALWAYS AS (expr) [STORED|VIRTUAL]</c> columns but carried the expression only in
+/// the recorded statement — which the engine persists on both storage layouts and keeps current across
+/// ALTER TABLE — so this scan stays the fallback for those engines. The scan is parenthesis-, quote- and
+/// escape-aware so nested calls, commas and parentheses inside the expression stay intact.
 /// </summary>
 public static class GeneratedColumnSql
 {

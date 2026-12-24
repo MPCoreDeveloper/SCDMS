@@ -1,7 +1,7 @@
 # Data activity and staged editing
 
 Studio's **Data** activity is a bounded table browser with typed filters, offset paging and staged
-cell, row and insert editing. It is the first end-to-end data workflow built on SharpCoreDB 2.3.16
+cell, row and insert editing. It is the first end-to-end data workflow built on SharpCoreDB 2.3.17
 row identity and local provider transactions.
 
 ## Using it
@@ -137,11 +137,16 @@ concurrent row change produces a `409` and the whole transaction rolls back.
 
 ## Engine contract
 
-SharpCoreDB 2.3.16 (issue #546 fixes, the 2.3.3 server work, the #563 session release, the #566
+SharpCoreDB 2.3.17 (issue #546 fixes, the 2.3.3 server work, the #563 session release, the #566
 graceful close, the #570/#574 metadata work, the 2.3.9 catalog persistence, the #658–#660/#675
-work in 2.3.11–2.3.13 and the quoted-identifier DDL/DML fix #778 in 2.3.16) provides:
+work in 2.3.11–2.3.13, the quoted-identifier DDL/DML fix #778 in 2.3.16 and the completed metadata
+contract #874 in 2.3.17) provides:
 
-- `ColumnInfo.IsPrimaryKey`, `IsUnique`, `IsAutoIncrement`, `DefaultValue`, `DefaultExpression`;
+- `ColumnInfo.IsPrimaryKey`, `IsUnique`, `IsAutoIncrement`, `DefaultValue`, `DefaultExpression`,
+  plus `IsGenerated`/`GenerationExpression`/`GeneratedStorage` and
+  `IsIdentity`/`IdentityGeneration`/`IdentityStart`/`IdentityIncrement` (2.3.17, #874) — the grid
+  marks computed columns read-only and writes an explicit `GENERATED ALWAYS AS IDENTITY` value with
+  `OVERRIDING SYSTEM VALUE`;
 - `TableInfo.PrimaryKeyColumns`, `UniqueConstraints`, `RowIdColumn` and `Type` (`TABLE`/`VIEW`);
 - `IMetadataProvider.GetConstraints` (PK/UNIQUE/NOT NULL/FOREIGN KEY/CHECK) and
   `GetCreateTableScript` (round-trip `CREATE TABLE`), plus `GetViews`;

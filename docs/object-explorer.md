@@ -20,11 +20,13 @@ Studio exposes a read-only catalog view of the active connection.
 
 - object name and `kind` (`table`/`view`);
 - for a view: its defining `SELECT` when the active route exposes it;
-- columns with data type, nullability, hidden flag and primary/unique/auto-increment metadata;
+- columns with data type, nullability, hidden flag and primary/unique/auto-increment metadata, plus
+  computed columns (`generationExpression`, `generatedStorage`) and `GENERATED AS IDENTITY` columns
+  (`identityGeneration`, `identityStart`, `identityIncrement`) reported by SharpCoreDB 2.3.17;
 - primary-key columns, unique constraints and the `_rowid` locator for keyless tables;
 - every constraint the engine publishes: `PRIMARY KEY`, `UNIQUE`, `NOT NULL`, `FOREIGN KEY` (with the
   referenced table/columns, referenced constraint and `ON UPDATE`/`ON DELETE` actions) and `CHECK`
-  (with its expression);
+  (with its expression) — a declared `CONSTRAINT name` is reported as the constraint's name;
 - index and trigger names;
 - a `CREATE` script plus `ddlIsApproximate`.
 

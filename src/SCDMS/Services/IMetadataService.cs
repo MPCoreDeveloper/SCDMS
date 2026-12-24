@@ -41,6 +41,15 @@ public interface IMetadataService
     Task<ProcedureMetadata?> GetProcedureAsync(string procedureName, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Gets the sequences of the active database. SharpCoreDB 2.3.17 publishes them on both routes
+    /// (issue #874): the embedded provider's <c>IMetadataProvider.GetSequences</c> and the gRPC
+    /// <c>GetSchema</c> sequences field (<c>include_sequences</c>).
+    /// </summary>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Sequences ordered by name; empty when the database declares none or the engine is older.</returns>
+    Task<IReadOnlyList<SequenceMetadata>> GetSequencesAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Gets metadata for a selected table or view.
     /// </summary>
     /// <param name="tableName">Table or view name.</param>

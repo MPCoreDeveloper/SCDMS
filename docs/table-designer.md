@@ -34,8 +34,8 @@ the engine metadata describes the created table the same way it describes a hand
   composite key becomes `PRIMARY KEY ("a", "b")`; every key column is written `NOT NULL`;
 - `DEFAULT` values/expressions and single-column `CHECK ( … )` are inline on the column;
 - a generated column is written `"col" TYPE GENERATED ALWAYS AS (expr) VIRTUAL|STORED` (SharpCoreDB
-  2.3.16; the engine evaluates it on every insert and update, the designer's probe runs the script
-  against the real engine);
+  2.3.16+; the engine evaluates it on every insert and update and since 2.3.17 refuses a statement
+  that writes it, so the designer's probe and the data grid leave it to the engine);
 - `UNIQUE ("col")` and `FOREIGN KEY ("col") REFERENCES "table"("column") [ON DELETE …] [ON UPDATE …]`
   are table constraints (referential actions are omitted for `NO ACTION`);
 - every index becomes its own statement: `CREATE [UNIQUE] INDEX "name" ON "table" ("c1", "c2");`.

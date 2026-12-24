@@ -28,35 +28,38 @@ dotnet test tests/SCDMS.Tests/SCDMS.Tests.csproj
   row limits and cleanup.
 - `SqlExportDialectTests`: dialect quoting, type mapping, identity placement, literals, defaults and
   CHECK-expression re-quoting for ANSI, T-SQL, PostgreSQL and MySQL.
-- `SqlScriptWriterTests`: CREATE TABLE/INDEX/VIEW and INSERT generation from metadata, dependency order,
+- `SqlScriptWriterTests`: CREATE TABLE/INDEX/VIEW/SEQUENCE and INSERT generation from metadata, dependency order,
   hidden-column filtering, SELECT ordering and generated columns (per-dialect computed-column syntax,
   skipped in the data SELECT and INSERTs).
 - `GeneratedColumnSqlTests`: scanning the recorded `CREATE TABLE` text (`sqlite_master.sql`) for
   `GENERATED ALWAYS AS (expr) [STORED|VIRTUAL]` and the short `AS (expr)` form, with quoted names,
-  nested calls, string literals and table constraints ignored.
+  nested calls, string literals and table constraints ignored — the fallback for an engine older than
+  2.3.17, which reports generation through `ColumnInfo` and the gRPC schema.
 - `TableDesignerServiceTests`: DDL preview for columns/keys/constraints/indexes, fragment and identifier
   validation, generated-column rules (storage, no PK/AUTOINCREMENT/UNIQUE/DEFAULT/CHECK) and execution.
 - `SqlScriptImportServiceTests`: real SharpCoreDB script imports (schema, data, index), stop-at-first-error
   reporting, Safe Mode confirmation, size/statement limits and read-only/no-session gating.
-- `SqlDialectTests`: SharpCoreDB 2.3.16 dialect profile + SQLite rowid mode mapping into the embedded
+- `SqlDialectTests`: SharpCoreDB 2.3.16+ dialect profile + SQLite rowid mode mapping into the embedded
   options and provider connection string, with real engine probes (`rowid` on keyless tables, T-SQL `TOP`).
 - `TableDataServiceTests`: bounded read-only previews, identifier validation/quoting, sort directions,
   limit clamping, `hasMore` semantics and explicit editing-unavailable metadata.
-- `SchemaProbeTests`: SharpCoreDB 2.3.16 SQL contract for quoted identifiers, `LIMIT`/`OFFSET`, parameterized filters (`LIKE … ESCAPE`) and descending sorts.
+- `SchemaProbeTests`: SharpCoreDB 2.3.17 SQL contract for quoted identifiers, `LIMIT`/`OFFSET`, parameterized filters (`LIKE … ESCAPE`) and descending sorts.
 - `ViewerSessionStateTests`: connection display semantics and password non-disclosure.
-- `MetadataServiceTests`: the embedded metadata route against a real 2.3.16 database — constraints, foreign
-  keys, the engine's round-trip `CREATE TABLE`, the `ddlIsApproximate` flag, generated columns read from the
-  recorded `CREATE TABLE` text (`is_generated = NEVER` in 2.3.16), declared index definitions and
+- `MetadataServiceTests`: the embedded metadata route against a real 2.3.17 database — constraints, foreign
+  keys, the engine's round-trip `CREATE TABLE`, the `ddlIsApproximate` flag, engine-reported
+  computed/identity columns (2.3.17, #874) with the recorded `CREATE TABLE` text as fallback for an older
+  engine, sequences and declared constraint names, declared index definitions and
   stored procedures with their parameters and `CREATE PROCEDURE` script (issue #658).
 - `DatabaseBackupServiceTests`: the local backup route against the real engine (issue #660) — a backup opens
   with its password and carries the rows, an existing target is refused, a read-only session is refused, and
   a local restore is refused because a backup *is* a database.
 - `DatabaseStorageConversionServiceTests`: directory ⇄ single-file conversion through the engine's logical
   copy, an existing target is refused, and server/read-only sessions are refused.
-- `SharpCoreDbIntegrationTests`: real SharpCoreDB 2.3.16 directory database write/read/reopen cycle.
+- `SharpCoreDbIntegrationTests`: real SharpCoreDB 2.3.17 directory database write/read/reopen cycle.
 
-Server mode is verified against a running `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.16` container with
-[`tools/ServerProbe`](../../tools/ServerProbe/Program.cs) — 21 checks, including procedures and the backup
+Server mode is verified against a running `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.17` container with
+[`tools/ServerProbe`](../../tools/ServerProbe/Program.cs) — 22 checks, including procedures, the 2.3.17
+computed/identity/sequence metadata and the backup
 surface — and the recipe in
 [`docs/container-and-aspire-guide.md`](../../docs/container-and-aspire-guide.md) — it needs Docker, so it is
 not part of this suite.

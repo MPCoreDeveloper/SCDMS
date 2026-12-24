@@ -641,6 +641,234 @@ public sealed class TableDataEditServiceTests
     }
 
 
+    [Fact]
+    public async Task ApplyAsync_InsertIntoGeneratedColumn_IsRefusedBeforeTheEngine()
+    {
+        string databasePath = await CreateComputedDatabaseAsync();
+        try
+        {
+            TableDataEditService service = CreateService(databasePath, safeMode: false);
+            ArgumentException exception = await Assert.ThrowsAsync<ArgumentException>(() =>
+                service.ApplyAsync(
+                    "computed",
+                    new TableChangesetRequest
+                    {
+                        Changes =
+                        [
+                            new TableRowChange
+                            {
+                                Kind = "insert",
+                                Values = new Dictionary<string, string?>
+                                {
+                                    ["id"] = "2",
+                                    ["qty"] = "1",
+                                    ["price"] = "2",
+                                    ["total"] = "2"
+                                }
+                            }
+                        ]
+                    },
+                    TestContext.Current.CancellationToken));
+
+            Assert.Contains("generated column", exception.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal("1", await ReadScalarAsync(databasePath, "SELECT COUNT(*) FROM computed"));
+        }
+        finally
+        {
+            TryDeleteDirectory(databasePath);
+        }
+    }
+
+    [Fact]
+    public async Task ApplyAsync_InsertWithoutGeneratedColumn_DerivesTheValue()
+    {
+        string databasePath = await CreateComputedDatabaseAsync();
+        try
+        {
+            TableDataEditService service = CreateService(databasePath, safeMode: false);
+            TableChangesetResult result = await service.ApplyAsync(
+                "computed",
+                new TableChangesetRequest
+                {
+                    Changes =
+                    [
+                        new TableRowChange
+                        {
+                            Kind = "insert",
+                            Values = new Dictionary<string, string?>
+                            {
+                                ["id"] = "2",
+                                ["qty"] = "4",
+                                ["price"] = "2.5"
+                            }
+                        }
+                    ]
+                },
+                TestContext.Current.CancellationToken);
+
+            Assert.Equal(1, result.Inserted);
+            string? total = await ReadScalarAsync(databasePath, "SELECT total FROM computed WHERE id = 2");
+            Assert.Equal(10m, Convert.ToDecimal(total, System.Globalization.CultureInfo.InvariantCulture));
+        }
+        finally
+        {
+            TryDeleteDirectory(databasePath);
+        }
+    }
+
+    [Fact]
+    public async Task ApplyAsync_UpdateGeneratedColumn_IsRefusedBeforeTheEngine()
+    {
+        string databasePath = await CreateComputedDatabaseAsync();
+        try
+        {
+            TableDataEditService service = CreateService(databasePath, safeMode: false);
+            ArgumentException exception = await Assert.ThrowsAsync<ArgumentException>(() =>
+                service.ApplyAsync(
+                    "computed",
+                    new TableChangesetRequest
+                    {
+                        Changes =
+                        [
+                            new TableRowChange
+                            {
+                                Kind = "update",
+                                Key = new Dictionary<string, string?> { ["id"] = "1" },
+                                Values = new Dictionary<string, string?> { ["total"] = "99" },
+                                OriginalValues = new Dictionary<string, string?> { ["total"] = "7.5" }
+                            }
+                        ]
+                    },
+                    TestContext.Current.CancellationToken));
+
+            Assert.Contains("generated column", exception.Message, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            TryDeleteDirectory(databasePath);
+        }
+    }
+
+    [Fact]
+    public async Task ApplyAsync_InsertExplicitIdentityAlways_AddsOverridingSystemValue()
+    {
+        string databasePath = await CreateComputedDatabaseAsync();
+        try
+        {
+            // SharpCoreDB 2.3.17 refuses an explicit value for GENERATED ALWAYS AS IDENTITY unless the
+            // INSERT says OVERRIDING SYSTEM VALUE, so the changeset adds the clause.
+            TableDataEditService service = CreateService(databasePath, safeMode: false);
+            TableChangesetResult result = await service.ApplyAsync(
+                "gadgets",
+                new TableChangesetRequest
+                {
+                    Changes =
+                    [
+                        new TableRowChange
+                        {
+                            Kind = "insert",
+                            Values = new Dictionary<string, string?>
+                            {
+                                ["id"] = "42",
+                                ["name"] = "explicit"
+                            }
+                        }
+                    ]
+                },
+                TestContext.Current.CancellationToken);
+
+            Assert.Equal(1, result.Inserted);
+            Assert.Equal("42", await ReadScalarAsync(databasePath, "SELECT id FROM gadgets WHERE name = 'explicit'"));
+        }
+        finally
+        {
+            TryDeleteDirectory(databasePath);
+        }
+    }
+
+    [Fact]
+    public async Task ApplyAsync_InsertIdentityAlwaysWithoutValue_LetsTheEngineGenerateIt()
+    {
+        string databasePath = await CreateComputedDatabaseAsync();
+        try
+        {
+            TableDataEditService service = CreateService(databasePath, safeMode: false);
+            TableChangesetResult result = await service.ApplyAsync(
+                "gadgets",
+                new TableChangesetRequest
+                {
+                    Changes =
+                    [
+                        new TableRowChange
+                        {
+                            Kind = "insert",
+                            Values = new Dictionary<string, string?>
+                            {
+                                ["id"] = "",
+                                ["name"] = "auto"
+                            }
+                        }
+                    ]
+                },
+                TestContext.Current.CancellationToken);
+
+            Assert.Equal(1, result.Inserted);
+            Assert.Equal("1", await ReadScalarAsync(databasePath, "SELECT id FROM gadgets WHERE name = 'auto'"));
+        }
+        finally
+        {
+            TryDeleteDirectory(databasePath);
+        }
+    }
+
+    [Fact]
+    public async Task ApplyAsync_UpdateIdentityAlwaysColumn_IsRefusedBeforeTheEngine()
+    {
+        string databasePath = await CreateComputedDatabaseAsync();
+        try
+        {
+            TableDataEditService service = CreateService(databasePath, safeMode: false);
+            await service.ApplyAsync(
+                "counters",
+                new TableChangesetRequest
+                {
+                    Changes =
+                    [
+                        new TableRowChange
+                        {
+                            Kind = "insert",
+                            Values = new Dictionary<string, string?> { ["id"] = "1", ["label"] = "first" }
+                        }
+                    ]
+                },
+                TestContext.Current.CancellationToken);
+
+            ArgumentException exception = await Assert.ThrowsAsync<ArgumentException>(() =>
+                service.ApplyAsync(
+                    "counters",
+                    new TableChangesetRequest
+                    {
+                        Changes =
+                        [
+                            new TableRowChange
+                            {
+                                Kind = "update",
+                                Key = new Dictionary<string, string?> { ["id"] = "1" },
+                                Values = new Dictionary<string, string?> { ["seq"] = "8" },
+                                OriginalValues = new Dictionary<string, string?> { ["seq"] = "1" }
+                            }
+                        ]
+                    },
+                    TestContext.Current.CancellationToken));
+
+            Assert.Contains("GENERATED ALWAYS AS IDENTITY", exception.Message, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            TryDeleteDirectory(databasePath);
+        }
+    }
+
     private static TableDataEditService CreateService(
         string databasePath,
         bool safeMode,
@@ -674,6 +902,54 @@ public sealed class TableDataEditServiceTests
         await database.ExecuteSQLAsync("CREATE TABLE notes (body TEXT);", TestContext.Current.CancellationToken);
         await database.ExecuteSQLAsync("INSERT INTO notes (body) VALUES ('first note');", TestContext.Current.CancellationToken);
         return databasePath;
+    }
+
+    private static async Task<string> CreateComputedDatabaseAsync()
+    {
+        string databasePath = Path.Combine(
+            Path.GetTempPath(),
+            "scdms-edit-tests",
+            Guid.NewGuid().ToString("N"));
+        ServiceCollection services = new();
+        services.AddSharpCoreDB();
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        DatabaseFactory factory = provider.GetRequiredService<DatabaseFactory>();
+        await using var database = await Task.Run(
+            () => factory.CreateWithOptions(
+                databasePath,
+                "edit-test-password",
+                DatabaseOptions.CreateDirectoryDefault()));
+        await database.ExecuteSQLAsync(
+            "CREATE TABLE computed (id INTEGER PRIMARY KEY, qty INTEGER NOT NULL, price DECIMAL NOT NULL, "
+            + "total DECIMAL GENERATED ALWAYS AS (qty * price) STORED);",
+            TestContext.Current.CancellationToken);
+        await database.ExecuteSQLAsync(
+            "INSERT INTO computed (id, qty, price) VALUES (1, 3, 2.5);",
+            TestContext.Current.CancellationToken);
+        await database.ExecuteSQLAsync(
+            "CREATE TABLE gadgets (id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name TEXT);",
+            TestContext.Current.CancellationToken);
+        await database.ExecuteSQLAsync(
+            "CREATE TABLE counters (id INTEGER PRIMARY KEY, seq INTEGER GENERATED ALWAYS AS IDENTITY, label TEXT);",
+            TestContext.Current.CancellationToken);
+        return databasePath;
+    }
+
+    private static async Task<string?> ReadScalarAsync(string databasePath, string sql)
+    {
+        await using var connection = new SharpCoreDBConnection(BuildConnectionString(databasePath));
+        await connection.OpenAsync(TestContext.Current.CancellationToken);
+        using var command = new SharpCoreDBCommand(sql, connection);
+        await using var reader = await command.ExecuteReaderAsync(TestContext.Current.CancellationToken);
+        if (!await reader.ReadAsync(TestContext.Current.CancellationToken))
+        {
+            return null;
+        }
+
+        object value = reader.GetValue(0);
+        return value is DBNull
+            ? null
+            : Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private static async Task<IReadOnlyList<string?[]>> ReadRowsAsync(string databasePath)
@@ -745,6 +1021,10 @@ public sealed class TableDataEditServiceTests
             string procedureName,
             CancellationToken cancellationToken = default) => Task.FromResult<ProcedureMetadata?>(null);
 
+        public Task<IReadOnlyList<SequenceMetadata>> GetSequencesAsync(
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<SequenceMetadata>>([]);
+
         public Task<TableMetadata?> GetTableMetadataAsync(
             string tableName,
             CancellationToken cancellationToken = default) =>
@@ -776,6 +1056,10 @@ public sealed class TableDataEditServiceTests
         public Task<ProcedureMetadata?> GetProcedureAsync(
             string procedureName,
             CancellationToken cancellationToken = default) => Task.FromResult<ProcedureMetadata?>(null);
+
+        public Task<IReadOnlyList<SequenceMetadata>> GetSequencesAsync(
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<SequenceMetadata>>([]);
 
         public Task<TableMetadata?> GetTableMetadataAsync(
             string tableName,
@@ -826,6 +1110,68 @@ public sealed class TableDataEditServiceTests
                 [
                     new TableColumnMetadata { Name = "body", DataType = "TEXT", IsNullable = true },
                     new TableColumnMetadata { Name = "_rowid", DataType = "TEXT", IsHidden = true }
+                ]
+            },
+            "computed" => new TableMetadata
+            {
+                Name = "computed",
+                PrimaryKeyColumns = ["id"],
+                Columns =
+                [
+                    new TableColumnMetadata { Name = "id", DataType = "INTEGER", IsNullable = false, IsPrimaryKey = true },
+                    new TableColumnMetadata { Name = "qty", DataType = "INTEGER", IsNullable = false },
+                    new TableColumnMetadata { Name = "price", DataType = "DECIMAL", IsNullable = false },
+                    new TableColumnMetadata
+                    {
+                        Name = "total",
+                        DataType = "DECIMAL",
+                        IsNullable = true,
+                        IsGenerated = true,
+                        GenerationExpression = "qty * price",
+                        GeneratedStorage = "STORED"
+                    }
+                ]
+            },
+            "counters" => new TableMetadata
+            {
+                Name = "counters",
+                PrimaryKeyColumns = ["id"],
+                Columns =
+                [
+                    new TableColumnMetadata { Name = "id", DataType = "INTEGER", IsNullable = false, IsPrimaryKey = true },
+                    new TableColumnMetadata
+                    {
+                        Name = "seq",
+                        DataType = "INTEGER",
+                        IsNullable = true,
+                        IsAutoIncrement = true,
+                        IsIdentity = true,
+                        IdentityGeneration = "ALWAYS",
+                        IdentityStart = 1,
+                        IdentityIncrement = 1
+                    },
+                    new TableColumnMetadata { Name = "label", DataType = "TEXT", IsNullable = true }
+                ]
+            },
+            "gadgets" => new TableMetadata
+            {
+                Name = "gadgets",
+                PrimaryKeyColumns = ["id"],
+                Columns =
+                [
+                    new TableColumnMetadata
+                    {
+                        Name = "id",
+                        DataType = "INTEGER",
+                        IsNullable = false,
+                        IsPrimaryKey = true,
+                        IsAutoIncrement = true,
+                        IsIdentity = true,
+                        IdentityGeneration = "ALWAYS",
+                        IdentityStart = 1,
+                        IdentityIncrement = 1
+                    },
+                    new TableColumnMetadata { Name = "name", DataType = "TEXT", IsNullable = true }
                 ]
             },
             _ => null

@@ -1071,6 +1071,7 @@
             if (column.isPrimaryKey) flags.push('PK');
             if (column.isUnique) flags.push('UQ');
             if (column.isAutoIncrement) flags.push('AUTO');
+            if (column.isIdentity) flags.push(column.identityGeneration || 'IDENTITY');
             if (column.isGenerated) flags.push('GEN');
             if (column.defaultExpression || column.defaultValue !== null && column.defaultValue !== undefined) {
                 flags.push('DEFAULT');
@@ -2094,9 +2095,15 @@
             const cell = element('td');
             cell.dataset.insertId = String(draft.id);
             cell.dataset.columnIndex = String(columnIndex);
-            cell.dataset.insertEditable = 'true';
-            cell.classList.add('studio-grid__cell--editable');
-            cell.title = 'Double-click to set the insert value';
+            // SharpCoreDB 2.3.17 refuses an INSERT that names a computed column, so the new-row
+            // editor leaves generated columns out: the engine derives them.
+            if (column.isGenerated !== true) {
+                cell.dataset.insertEditable = 'true';
+                cell.classList.add('studio-grid__cell--editable');
+                cell.title = 'Double-click to set the insert value';
+            } else {
+                cell.title = 'Generated column: derived by the engine, not part of the INSERT';
+            }
             const hasValue = Object.hasOwn(draft.values, column.name);
             const value = hasValue ? draft.values[column.name] : undefined;
             if (!hasValue) {
@@ -2166,6 +2173,11 @@
         const draft = stagedInserts.find(item => item.id === insertId);
         const column = dataPage.columns[columnIndex];
         if (!draft || !column) {
+            return;
+        }
+        if (column.isGenerated === true) {
+            setDataStatus('Generated columns are derived by the engine and cannot be set here.', 'warning');
+            renderDataPage(dataPage);
             return;
         }
         draft.values[column.name] = nextValue;

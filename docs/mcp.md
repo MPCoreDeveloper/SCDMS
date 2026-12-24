@@ -58,11 +58,12 @@ CLI overrides for the stdio server:
 | `get_active_database` | Active target, mode, storage and read-only/safe-mode flags. |
 | `list_tables` | Tables, views **and stored procedures** (optional name filter); each item is tagged `kind=table`/`kind=view`/`kind=procedure`. |
 | `list_procedures` | Stored procedures with their declared parameters (`IN`/`OUT`/`INOUT`), body and `CREATE PROCEDURE` script (optional name filter). |
+| `list_sequences` | Sequences with their schema, start value, increment and last handed-out value (SharpCoreDB 2.3.17, optional name filter). |
 | `list_database_users` | Database user names of the active local connection (names only, no credential) and whether the master password can be rotated. |
 | `list_backups` | The active connection's backups plus `canCreate`/`canRestore`; a non-administrator server account reports the permission reason. |
 | `create_backup` | Local: `targetPath`/`targetPassword`/`mode` (logicalCopy or snapshot). Server: `kind` plus `baseId`. Never modifies the live database. |
 | `restore_backup` | Restores a **server** backup in place; needs `confirmDestructive` and read-write mode. The server validates the result and rolls it back when validation fails. |
-| `describe_schema` | Columns, keys, constraints (foreign keys with their target and referential actions, CHECK with its expression), indexes (with `indexDefinitions`: columns, engine kind, uniqueness) and DDL for one table or view. |
+| `describe_schema` | Columns (including computed and `GENERATED AS IDENTITY` columns, SharpCoreDB 2.3.17), keys, constraints (foreign keys with their target and referential actions, CHECK with its expression, declared names), indexes (with `indexDefinitions`: columns, engine kind, uniqueness) and DDL for one table or view. |
 | `validate_sql` | Parses SQL and reports destructive/read-only classification without executing. |
 | `execute_readonly_query` | Runs SELECT/VALUES/EXPLAIN/PRAGMA and returns typed rows. |
 | `execute_write_query` | Runs INSERT/UPDATE/DELETE/DDL — read-only mode or Safe Mode confirm required. |
@@ -94,7 +95,7 @@ are instantiated per table or saved-query id (e.g. `scdms://table/welcome`,
 `scdms://schema/welcome/indexes`, `scdms://queries/saved/6f1c0b7e-…`). A missing table or id returns a JSON
 `{ "error": … }` payload rather than failing the request.
 
-### What the engine guarantees (2.3.9+, packages on 2.3.16)
+### What the engine guarantees (2.3.9+, packages on 2.3.17)
 
 The MCP surface reads the same catalogue the Studio shows, so these engine guarantees are what an agent
 can rely on:

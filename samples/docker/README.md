@@ -29,7 +29,7 @@ The compose file references published images by default:
 
 - `ghcr.io/mpcoredeveloper/scdms:latest` — built by the `docker-publish.yml` workflow on every
   `v*` tag. Until it is published, build it locally (see below).
-- `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.16` — **published** (`latest` follows the newest
+- `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.17` — **published** (`latest` follows the newest
   release; 2.3.3 added real server transactions, `GetSchema` on the client, typed/zero-row result
   metadata and the client-shaped release probe, 2.3.4 carries those binaries, 2.3.5 releases a
   session's storage transaction on every removal path — SharpCoreDB #563 — 2.3.6 ends the session

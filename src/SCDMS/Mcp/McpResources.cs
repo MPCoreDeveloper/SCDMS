@@ -115,7 +115,11 @@ public sealed class McpResources
                     type = column.DataType,
                     nullable = column.IsNullable,
                     primaryKey = column.IsPrimaryKey,
-                    unique = column.IsUnique
+                    unique = column.IsUnique,
+                    generated = column.IsGenerated,
+                    generationExpression = column.GenerationExpression,
+                    identity = column.IsIdentity,
+                    identityGeneration = column.IdentityGeneration
                 }),
                 constraints = info.Constraints.Select(constraint => new
                 {

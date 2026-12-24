@@ -297,7 +297,7 @@
             <div class="scdb-form-group">
                 <div class="scdb-label">Export the active database as a .sql script</div>
                 <p class="scdb-text-muted scdb-text-12">
-                    Schema (tables in foreign-key order, indexes, views, procedures) and optional data (one
+                    Schema (sequences, tables in foreign-key order, indexes, views, procedures) and optional data (one
                     INSERT per row) are generated from live metadata and streamed as a download. The ANSI
                     export re-imports into SharpCoreDB; the other dialects map types, identifier quoting,
                     literals and identity columns for their engine.
@@ -311,7 +311,7 @@
                 </select>
                 <label class="studio-sqlfile-check" for="studio-sql-export-schema">
                     <input type="checkbox" id="studio-sql-export-schema" checked />
-                    Include schema (tables, indexes, views, procedures)
+                    Include schema (sequences, tables, indexes, views, procedures)
                 </label>
                 <label class="studio-sqlfile-check" for="studio-sql-export-data">
                     <input type="checkbox" id="studio-sql-export-data" checked />

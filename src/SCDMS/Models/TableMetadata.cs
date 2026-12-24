@@ -126,17 +126,35 @@ public sealed record class TableColumnMetadata
     public string? DefaultExpression { get; init; }
 
     /// <summary>
-    /// <see langword="true"/> when the column is a computed column (<c>GENERATED ALWAYS AS (expr)</c>,
-    /// SharpCoreDB 2.3.16). The engine's schema contract does not report generation, so this is read from
-    /// the table's recorded CREATE TABLE text.
+    /// <see langword="true"/> when the column is a computed column (<c>GENERATED ALWAYS AS (expr)</c>).
+    /// SharpCoreDB 2.3.17 reports generation through <c>ColumnInfo</c>, <c>information_schema.columns</c>
+    /// and the gRPC schema; on an older engine the studio falls back to the table's recorded CREATE TABLE
+    /// text (<c>sqlite_master.sql</c>).
     /// </summary>
     public bool IsGenerated { get; init; }
 
     /// <summary>The generation expression between the parentheses; <see langword="null"/> for a plain column.</summary>
     public string? GenerationExpression { get; init; }
 
-    /// <summary><c>STORED</c> or <c>VIRTUAL</c> as the CREATE TABLE text declared it; <see langword="null"/> when neither was written.</summary>
+    /// <summary><c>STORED</c> or <c>VIRTUAL</c> as the column declared it; <see langword="null"/> when neither was written.</summary>
     public string? GeneratedStorage { get; init; }
+
+    /// <summary>
+    /// <see langword="true"/> when the column is an identity column (<c>GENERATED ALWAYS|BY DEFAULT AS
+    /// IDENTITY</c>, or T-SQL <c>IDENTITY(seed, step)</c>) rather than a plain <c>AUTOINCREMENT</c> key.
+    /// Reported by SharpCoreDB 2.3.17 (<c>ColumnInfo.IsIdentity</c> and the gRPC <c>ColumnMetadata</c>);
+    /// an older engine reports <see langword="false"/> and the column stays a plain auto-increment key.
+    /// </summary>
+    public bool IsIdentity { get; init; }
+
+    /// <summary><c>ALWAYS</c> or <c>BY DEFAULT</c> as the identity column declared it; <see langword="null"/> when the column is not an identity column.</summary>
+    public string? IdentityGeneration { get; init; }
+
+    /// <summary>The identity column's first value (<c>START WITH</c>); <see langword="null"/> when the column is not an identity column.</summary>
+    public long? IdentityStart { get; init; }
+
+    /// <summary>The identity column's increment (<c>INCREMENT BY</c>); <see langword="null"/> when the column is not an identity column.</summary>
+    public long? IdentityIncrement { get; init; }
 }
 
 /// <summary>

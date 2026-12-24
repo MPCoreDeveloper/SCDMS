@@ -49,6 +49,7 @@ public sealed class CapabilityContractBuilderTests
                 "sql.dialect",
                 "sql.generated-columns",
                 "schema.metadata",
+                "schema.sequences",
                 "schema.design",
                 "data.browse",
                 "data.edit", // NOSONAR(S1192): test-only fixture

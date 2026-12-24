@@ -172,7 +172,10 @@ public sealed class TableDataService(
                 IsPrimaryKey = IsIdentityColumn(identityColumns, column.Name),
                 IsIdentity = IsIdentityColumn(identityColumns, column.Name),
                 IsAutoIncrement = column.IsAutoIncrement,
-                IsEditable = !IsIdentityColumn(identityColumns, column.Name)
+                IsGenerated = column.IsGenerated,
+                IdentityGeneration = column.IdentityGeneration,
+                // SharpCoreDB 2.3.17 refuses a write to a computed column, so the grid never offers one.
+                IsEditable = !IsIdentityColumn(identityColumns, column.Name) && !column.IsGenerated
             })],
             Rows = rows,
             IdentityColumns = identityColumns,

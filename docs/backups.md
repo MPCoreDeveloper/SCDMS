@@ -91,12 +91,12 @@ The `scdms://database/backups` resource carries the same payload as `GET /api/da
 
 ## Verifying a deployment
 
-Verified against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.16` (2026-12-22):
+Verified against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.17` (2026-12-24):
 
 - **Local:** `tests/SCDMS.Tests/DatabaseBackupServiceTests` runs the real engine — a logical copy opens
   with its password and carries the rows, an existing target and a read-only session are refused — and
   `tests/SCDMS.E2E` takes a backup from the Studio dialog and checks the file on disk.
-- **Server:** `tools/ServerProbe` (21 checks) lists backups, creates a full one, asserts the
+- **Server:** `tools/ServerProbe` (22 checks) lists backups, creates a full one, asserts the
   client-side differential rule and restores a backup that brings a dropped table back. The real facts
   came back through SCDMS's own endpoints as well: `source=server`, `canRestore=true`,
   `validated=true`, `rolledBack=false`, `bytesRestored` and `restoredPath` from the server, with the

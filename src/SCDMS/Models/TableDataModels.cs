@@ -70,6 +70,19 @@ public sealed record class TableDataColumn
     /// </summary>
     public bool IsAutoIncrement { get; init; }
 
+    /// <summary>
+    /// True when the column is a computed column (<c>GENERATED ALWAYS AS (expr)</c>). SharpCoreDB 2.3.17
+    /// refuses an INSERT or UPDATE that writes a computed column, so the grid never stages a value for it.
+    /// </summary>
+    public bool IsGenerated { get; init; }
+
+    /// <summary>
+    /// <c>ALWAYS</c> or <c>BY DEFAULT</c> for an identity column (<see cref="IsAutoIncrement"/> is also
+    /// true). SharpCoreDB 2.3.17 refuses an explicit value for an <c>ALWAYS</c> identity column unless the
+    /// INSERT says <c>OVERRIDING SYSTEM VALUE</c>, and refuses an UPDATE that assigns it.
+    /// </summary>
+    public string? IdentityGeneration { get; init; }
+
     public bool IsEditable { get; init; } = true;
 }
 

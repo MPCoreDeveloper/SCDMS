@@ -225,6 +225,7 @@ public sealed class TableDataEditService(
         var names = new List<string>();
         var parameters = new List<string>();
         var parameterIndex = 0;
+        bool suppliesIdentityAlways = false;
         foreach ((string name, string? value) in change.Values)
         {
             TableColumnMetadata column = RequireColumn(columns, name, changeIndex);
@@ -234,9 +235,25 @@ public sealed class TableDataEditService(
                     $"Insert change {changeIndex + 1} cannot write hidden column '{name}'.");
             }
 
+            if (column.IsGenerated)
+            {
+                // SharpCoreDB 2.3.17 refuses an INSERT that names a computed column, so the changeset
+                // refuses it here with a message that says what to do instead of an engine error.
+                throw new ArgumentException(
+                    $"Insert change {changeIndex + 1} cannot write generated column '{name}'; leave it out and the engine derives it.");
+            }
+
             if (column.IsAutoIncrement && string.IsNullOrWhiteSpace(value))
             {
                 continue;
+            }
+
+            if (column.IsIdentity
+                && string.Equals(column.IdentityGeneration, "ALWAYS", StringComparison.OrdinalIgnoreCase))
+            {
+                // PostgreSQL's rule, which SharpCoreDB 2.3.17 enforces: an explicit value for a
+                // GENERATED ALWAYS AS IDENTITY column needs OVERRIDING SYSTEM VALUE on the INSERT.
+                suppliesIdentityAlways = true;
             }
 
             string parameterName = $"@v{changeIndex}_{parameterIndex++}";
@@ -252,8 +269,9 @@ public sealed class TableDataEditService(
             throw new ArgumentException($"Insert change {changeIndex + 1} has no writable values.");
         }
 
+        string overriding = suppliesIdentityAlways ? " OVERRIDING SYSTEM VALUE" : string.Empty;
         command.CommandText =
-            $"INSERT INTO {QuoteIdentifier(tableName)} ({string.Join(", ", names)}) VALUES ({string.Join(", ", parameters)})";
+            $"INSERT INTO {QuoteIdentifier(tableName)} ({string.Join(", ", names)}){overriding} VALUES ({string.Join(", ", parameters)})";
         _ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -288,6 +306,21 @@ public sealed class TableDataEditService(
             {
                 throw new ArgumentException(
                     $"Update change {changeIndex + 1} cannot write hidden column '{name}'.");
+            }
+
+            if (column.IsGenerated)
+            {
+                // SharpCoreDB 2.3.17 refuses an UPDATE that assigns a computed column.
+                throw new ArgumentException(
+                    $"Update change {changeIndex + 1} cannot write generated column '{name}'; the engine derives it.");
+            }
+
+            if (column.IsIdentity
+                && string.Equals(column.IdentityGeneration, "ALWAYS", StringComparison.OrdinalIgnoreCase))
+            {
+                // SharpCoreDB 2.3.17 allows only DEFAULT on a GENERATED ALWAYS AS IDENTITY column.
+                throw new ArgumentException(
+                    $"Update change {changeIndex + 1} cannot change identity column '{name}': it is GENERATED ALWAYS AS IDENTITY.");
             }
 
             string parameterName = $"@v{changeIndex}_{parameterIndex++}";

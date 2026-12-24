@@ -82,6 +82,86 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
             string.Equals(procedure.Name, procedureName, StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<SequenceMetadata>> GetSequencesAsync(CancellationToken cancellationToken = default)
+    {
+        var session = _connectionService.GetCurrentSession()
+            ?? throw new InvalidOperationException("No active database connection is available.");
+
+        return session.ConnectionMode switch
+        {
+            ViewerConnectionMode.Server => await GetServerSequencesAsync(session, cancellationToken).ConfigureAwait(false),
+            _ => await GetLocalSequencesAsync(session, cancellationToken).ConfigureAwait(false)
+        };
+    }
+
+    /// <summary>
+    /// Reads the sequences from the embedded engine's own catalog (SharpCoreDB 2.3.17, issue #874). Both
+    /// storage layouts persist the definition and its current value, so a reopened database reports the
+    /// same sequences.
+    /// </summary>
+    private async Task<IReadOnlyList<SequenceMetadata>> GetLocalSequencesAsync(
+        ViewerSessionState session,
+        CancellationToken cancellationToken)
+    {
+        await using var database = await OpenLocalDatabaseAsync(session, cancellationToken).ConfigureAwait(false);
+        if (database is not IMetadataProvider metadataProvider)
+        {
+            throw new InvalidOperationException("The active database does not expose schema metadata.");
+        }
+
+        return [.. metadataProvider.GetSequences()
+            .Where(static sequence => !string.IsNullOrWhiteSpace(sequence.Name))
+            .OrderBy(static sequence => sequence.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(static sequence => new SequenceMetadata
+            {
+                Name = sequence.Name,
+                Schema = string.IsNullOrWhiteSpace(sequence.Schema) ? "public" : sequence.Schema,
+                LocalName = string.IsNullOrWhiteSpace(sequence.LocalName) ? sequence.Name : sequence.LocalName,
+                StartWith = sequence.StartWith,
+                IncrementBy = sequence.IncrementBy,
+                CurrentValue = sequence.CurrentValue
+            })];
+    }
+
+    /// <summary>
+    /// Reads the sequences over gRPC. <c>GetSchema</c> fills its sequences list only when the request
+    /// asks for it (<c>include_sequences</c>, SharpCoreDB 2.3.17, issue #874).
+    /// </summary>
+    private async Task<IReadOnlyList<SequenceMetadata>> GetServerSequencesAsync(
+        ViewerSessionState session,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = CreateServerConnection(session);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+
+        Proto.SchemaResponse schema = await connection
+            .GetSchemaAsync(
+                tableName: null,
+                includeIndexes: false,
+                includeConstraints: false,
+                cancellationToken,
+                includeCreateTableScript: false,
+                includeProcedures: false,
+                includeSequences: true)
+            .ConfigureAwait(false);
+
+        return [.. schema.Sequences
+            .Where(static sequence => !string.IsNullOrWhiteSpace(sequence.Name))
+            .OrderBy(static sequence => sequence.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(static sequence => new SequenceMetadata
+            {
+                Name = sequence.Name,
+                Schema = string.IsNullOrWhiteSpace(sequence.Schema) ? "public" : sequence.Schema,
+                LocalName = sequence.Name.Contains('.', StringComparison.Ordinal)
+                    ? sequence.Name[(sequence.Name.IndexOf('.', StringComparison.Ordinal) + 1)..]
+                    : sequence.Name,
+                StartWith = sequence.StartWith,
+                IncrementBy = sequence.IncrementBy,
+                CurrentValue = sequence.HasCurrentValue ? sequence.CurrentValue : null
+            })];
+    }
+
     private async Task<IReadOnlyList<string>> GetLocalTableNamesAsync(ViewerSessionState session, CancellationToken cancellationToken)
     {
         await using var database = await OpenLocalDatabaseAsync(session, cancellationToken).ConfigureAwait(false);
@@ -246,8 +326,10 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
                 string.Equals(candidate.Name, tableInfo.Name, StringComparison.OrdinalIgnoreCase))
             : null;
 
-        // Generated columns (2.3.16): the schema contract does not report the expression, but the
-        // recorded CREATE TABLE text does; sqlite_master hands that text back on both storage layouts.
+        // Generated columns: SharpCoreDB 2.3.17 reports them on ColumnInfo (IsGenerated,
+        // GenerationExpression, GeneratedStorage); an older engine reports none of that, so the recorded
+        // CREATE TABLE text in sqlite_master — which both storage layouts keep current across ALTER TABLE —
+        // stays the fallback.
         string? recordedCreateSql = ReadLocalCreateSql(database, tableInfo.Name);
         IReadOnlyDictionary<string, GeneratedColumnSpec> generatedColumns = GeneratedColumnSql.Parse(recordedCreateSql);
         var columns = metadataProvider.GetColumns(tableInfo.Name)
@@ -265,9 +347,13 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
                     IsAutoIncrement = column.IsAutoIncrement,
                     DefaultValue = FormatDefault(column.DefaultValue),
                     DefaultExpression = column.DefaultExpression,
-                    IsGenerated = generated is not null,
-                    GenerationExpression = generated?.Expression,
-                    GeneratedStorage = generated?.Storage
+                    IsGenerated = column.IsGenerated || generated is not null,
+                    GenerationExpression = column.IsGenerated ? column.GenerationExpression : generated?.Expression,
+                    GeneratedStorage = column.IsGenerated ? column.GeneratedStorage : generated?.Storage,
+                    IsIdentity = column.IsIdentity,
+                    IdentityGeneration = column.IdentityGeneration,
+                    IdentityStart = column.IdentityStart,
+                    IdentityIncrement = column.IdentityIncrement
                 };
             })
             .ToArray();
@@ -292,7 +378,7 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
             uniqueConstraints,
             tableConstraints,
             recordedCreateSql,
-            generatedColumns.Count > 0);
+            columns.Any(static column => column.IsGenerated));
 
         // sqlite_master only describes the indexes it catalogues; SharpCoreDB persists the declared
         // definitions separately (2.3.9), so the name list is the union of both routes.
@@ -342,18 +428,33 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
             return BuildViewDdl(tableInfo.Name, view);
         }
 
+        string? script = metadataProvider.GetCreateTableScript(tableInfo.Name);
+        if (!string.IsNullOrWhiteSpace(script)
+            && (!hasGeneratedColumns || ScriptCarriesGeneratedColumns(script!)))
+        {
+            // SharpCoreDB 2.3.17 keeps computed and identity clauses in the round-trip script, so the
+            // engine's own script is the DDL again.
+            return (script.Trim(), false);
+        }
+
         if (hasGeneratedColumns && !string.IsNullOrWhiteSpace(recordedCreateSql))
         {
-            // The engine's round-trip script (2.3.16) leaves GENERATED ALWAYS AS clauses out; the
-            // recorded CREATE TABLE text carries them and stays current across ALTER TABLE.
+            // SharpCoreDB 2.3.16 and older dropped GENERATED ALWAYS AS clauses from the round-trip
+            // script; the recorded CREATE TABLE text carries them and stays current across ALTER TABLE.
             return (recordedCreateSql!.Trim(), false);
         }
 
-        string? script = metadataProvider.GetCreateTableScript(tableInfo.Name);
         return string.IsNullOrWhiteSpace(script)
             ? (BuildDdl(tableInfo.Name, columns, primaryKeyColumns, uniqueConstraints, constraints), true)
             : (script.Trim(), false);
     }
+
+    /// <summary>
+    /// SharpCoreDB 2.3.17 scripts a computed column as <c>GENERATED ALWAYS AS (expr)</c> (issue #874);
+    /// 2.3.16 and older left the clause out, so on those the recorded statement stays the DDL.
+    /// </summary>
+    private static bool ScriptCarriesGeneratedColumns(string script) =>
+        script.Contains("GENERATED ALWAYS AS", StringComparison.OrdinalIgnoreCase);
 
     private async Task<IReadOnlyList<string>> GetServerTableNamesAsync(ViewerSessionState session, CancellationToken cancellationToken)
     {
@@ -477,8 +578,10 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
         }
 
         bool isView = IsViewType(table.Type);
-        // The gRPC schema does not carry GENERATED ALWAYS AS expressions; the recorded CREATE TABLE
-        // text does, and the server executes the same sqlite_master query as a local handle.
+        // SharpCoreDB 2.3.17 reports computed and identity columns on the gRPC ColumnMetadata
+        // (is_generated/generation_expression/generated_storage, is_identity/identity_generation/
+        // identity_start/identity_increment); an older server reports none of it, so the recorded
+        // CREATE TABLE text (the same sqlite_master query as a local handle) stays the fallback.
         string? recordedCreateSql = isView
             ? null
             : await ReadServerCreateSqlAsync(connection, table.Name, cancellationToken).ConfigureAwait(false);
@@ -499,12 +602,18 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
                     IsUnique = column.IsUnique,
                     IsAutoIncrement = column.IsAutoIncrement,
                     DefaultValue = FormatServerDefault(column),
-                    DefaultExpression = string.IsNullOrWhiteSpace(column.DefaultExpression)
-                        ? null
-                        : column.DefaultExpression,
-                    IsGenerated = generated is not null,
-                    GenerationExpression = generated?.Expression,
-                    GeneratedStorage = generated?.Storage
+                    DefaultExpression = NullIfWhiteSpace(column.DefaultExpression),
+                    IsGenerated = column.IsGenerated || generated is not null,
+                    GenerationExpression = column.IsGenerated
+                        ? NullIfWhiteSpace(column.GenerationExpression)
+                        : generated?.Expression,
+                    GeneratedStorage = column.IsGenerated
+                        ? NullIfWhiteSpace(column.GeneratedStorage)
+                        : generated?.Storage,
+                    IsIdentity = column.IsIdentity,
+                    IdentityGeneration = column.IsIdentity ? NullIfWhiteSpace(column.IdentityGeneration) : null,
+                    IdentityStart = column.IsIdentity && column.IdentityStart != 0 ? column.IdentityStart : null,
+                    IdentityIncrement = column.IsIdentity && column.IdentityIncrement != 0 ? column.IdentityIncrement : null
                 };
             })];
 
@@ -521,10 +630,13 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
 
         string ddl;
         bool ddlIsApproximate;
-        if (generatedColumns.Count > 0 && !string.IsNullOrWhiteSpace(recordedCreateSql))
+        bool hasGeneratedColumns = columns.Any(static column => column.IsGenerated);
+        if (hasGeneratedColumns
+            && !ScriptCarriesGeneratedColumns(table.CreateTableScript ?? string.Empty)
+            && !string.IsNullOrWhiteSpace(recordedCreateSql))
         {
-            // The server's round-trip script (2.3.16) leaves GENERATED ALWAYS AS clauses out; the
-            // recorded CREATE TABLE text carries them.
+            // Server 2.3.16 and older dropped GENERATED ALWAYS AS clauses from create_table_script;
+            // the recorded CREATE TABLE text carries them.
             ddl = recordedCreateSql!.Trim();
             ddlIsApproximate = false;
         }
@@ -626,6 +738,9 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
 
     private static string NormalizeReferentialAction(string? action) =>
         string.IsNullOrWhiteSpace(action) ? "NO ACTION" : action.Trim().ToUpperInvariant();
+
+    private static string? NullIfWhiteSpace(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value;
 
     private static bool IsViewType(string? objectType) =>
         string.Equals(objectType, DatabaseObjectKinds.View, StringComparison.OrdinalIgnoreCase);
@@ -912,12 +1027,36 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
     {
         builder.Append("    ").Append(QuoteIdentifier(column.Name)).Append(' ').Append(column.DataType.ToUpperInvariant());
 
+        if (column.IsGenerated && !string.IsNullOrWhiteSpace(column.GenerationExpression))
+        {
+            // SharpCoreDB 2.3.17 spells a computed column GENERATED ALWAYS AS (expr) [STORED|VIRTUAL].
+            builder.Append(" GENERATED ALWAYS AS (").Append(column.GenerationExpression).Append(')');
+            if (!string.IsNullOrWhiteSpace(column.GeneratedStorage))
+            {
+                builder.Append(' ').Append(column.GeneratedStorage.Trim().ToUpperInvariant());
+            }
+
+            builder.AppendLine(isLastColumn ? string.Empty : ",");
+            return;
+        }
+
         if (primaryKeyColumns.Count == 1 && column.IsPrimaryKey)
         {
             builder.Append(" PRIMARY KEY");
         }
 
-        if (column.IsAutoIncrement)
+        if (column.IsIdentity)
+        {
+            // SharpCoreDB 2.3.17 spells an identity column GENERATED {ALWAYS|BY DEFAULT} AS IDENTITY
+            // (START WITH n INCREMENT BY m), as the engine's own round-trip script does.
+            builder.Append(" GENERATED ").Append(column.IdentityGeneration ?? "BY DEFAULT")
+                .Append(" AS IDENTITY (START WITH ")
+                .Append((column.IdentityStart ?? 1).ToString(CultureInfo.InvariantCulture))
+                .Append(" INCREMENT BY ")
+                .Append((column.IdentityIncrement ?? 1).ToString(CultureInfo.InvariantCulture))
+                .Append(')');
+        }
+        else if (column.IsAutoIncrement)
         {
             builder.Append(column.IsPrimaryKey ? " AUTOINCREMENT" : " AUTO");
         }

@@ -57,6 +57,40 @@ public sealed class TableDataServiceTests
     }
 
     [Fact]
+    public async Task GetPageAsync_MarksGeneratedColumnsReadOnly()
+    {
+        FakeQueryService queryService = new()
+        {
+            ResultFactory = _ => new QueryExecutionResult
+            {
+                Columns = ["id", "qty", "total"],
+                Rows = [Row("1", "2", "10")],
+                Summary = "ok"
+            }
+        };
+        TableDataService service = CreateService(queryService);
+
+        TableDataPage page = Assert.IsType<TableDataPage>(await service.GetPageAsync(
+            "computed",
+            limit: 100,
+            orderBy: null,
+            descending: false,
+            TestContext.Current.CancellationToken));
+
+        // The computed column is still read for display; only editing it is refused, because
+        // SharpCoreDB 2.3.17 rejects an INSERT or UPDATE that writes a computed column.
+        Assert.Equal(
+            "SELECT \"id\", \"qty\", \"total\" FROM \"computed\" ORDER BY \"id\" ASC LIMIT 101",
+            queryService.LastRequest?.Sql);
+        TableDataColumn total = Assert.Single(page.Columns, column => column.Name == "total");
+        Assert.True(total.IsGenerated);
+        Assert.False(total.IsEditable);
+        TableDataColumn qty = Assert.Single(page.Columns, column => column.Name == "qty");
+        Assert.False(qty.IsGenerated);
+        Assert.True(qty.IsEditable);
+    }
+
+    [Fact]
     public async Task GetPageAsync_DefaultsToFirstVisibleColumnAndClampsLimit()
     {
         FakeQueryService queryService = new()
@@ -584,6 +618,10 @@ public sealed class TableDataServiceTests
             string procedureName,
             CancellationToken cancellationToken = default) => Task.FromResult<ProcedureMetadata?>(null);
 
+        public Task<IReadOnlyList<SequenceMetadata>> GetSequencesAsync(
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<SequenceMetadata>>([]);
+
         public Task<TableMetadata?> GetTableMetadataAsync(
             string tableName,
             CancellationToken cancellationToken = default)
@@ -678,6 +716,28 @@ public sealed class TableDataServiceTests
                     Columns =
                     [
                         new TableColumnMetadata { Name = "name", DataType = "TEXT", IsNullable = true }
+                    ]
+                });
+            }
+
+            if (string.Equals(tableName, "computed", StringComparison.Ordinal))
+            {
+                return Task.FromResult<TableMetadata?>(new TableMetadata
+                {
+                    Name = "computed",
+                    PrimaryKeyColumns = ["id"],
+                    Columns =
+                    [
+                        new TableColumnMetadata { Name = "id", DataType = "INTEGER", IsNullable = false, IsPrimaryKey = true },
+                        new TableColumnMetadata { Name = "qty", DataType = "INTEGER", IsNullable = false },
+                        new TableColumnMetadata
+                        {
+                            Name = "total",
+                            DataType = "INTEGER",
+                            IsGenerated = true,
+                            GenerationExpression = "qty * 5",
+                            GeneratedStorage = "STORED"
+                        }
                     ]
                 });
             }

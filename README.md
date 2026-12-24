@@ -2,10 +2,10 @@
 
 **SCDMS** is the official database studio for [SharpCoreDB](https://github.com/MPCoreDeveloper/SharpCoreDB) — like SSMS, but for SharpCoreDB. A local-first, cross-platform web UI that runs on your machine and opens in your browser.
 
-- 🔎 Table explorer & metadata browser (columns, primary/unique keys, `_rowid`, indexes, triggers, views and stored procedures)
+- 🔎 Table explorer & metadata browser (columns — including computed and `GENERATED AS IDENTITY` — primary/unique keys, declared constraint names, `_rowid`, indexes, triggers, views and stored procedures; sequences in the SQL export and MCP)
 - 📊 Bounded data activity with sorting, typed filters, offset paging, staged cell/row/insert editing and atomic saves
 - 🧱 Table designer: typed columns, primary key, UNIQUE/CHECK/foreign keys and indexes with a live SQL preview
-- 📄 SQL file export/import: whole-database `.sql` scripts in ANSI, T-SQL, PostgreSQL or MySQL dialect, and statement-by-statement script import with a failure report
+- 📄 SQL file export/import: whole-database `.sql` scripts (sequences, tables, indexes, views, procedures and data) in ANSI, T-SQL, PostgreSQL or MySQL dialect, and statement-by-statement script import with a failure report
 - ⚡ SQL editor with multi-statement execution, named parameters, saved queries & history
 - 🔀 Local databases (directory or single-file `.scdb`) **and** remote SharpCoreDB servers (gRPC)
 - 🧭 Per-connection SQL dialect profile (Native, SQLite, PostgreSQL, T-SQL) and SQLite rowid mode (SharpCoreDB 2.3.16)
@@ -127,11 +127,11 @@ again. See [docs/security.md](docs/security.md) and [ADR-0006](docs/adr/0006-cre
 
 SCDMS is container-ready and talks to SharpCoreDB **exclusively over gRPC** in server mode.
 
-> **Server-mode status:** verified against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.16` with [`tools/ServerProbe`](tools/ServerProbe/Program.cs) (21 checks). Server mode is
+> **Server-mode status:** verified against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.17` with [`tools/ServerProbe`](tools/ServerProbe/Program.cs) (22 checks). Server mode is
 > feature-complete for a database studio: `Connect` issues the JWT the client sends as `Bearer`, queries,
 > parameter binding, result metadata (names *and* types, also for zero-row results), `sqlite_master`,
-> `rowsAffected`, `GetSchema` (including views, foreign keys, stored procedures and an opt-in round-trip
-> `CREATE TABLE`), **real server transactions** and **typed backups** work — `Begin/Commit/Rollback` enlist
+> `rowsAffected`, `GetSchema` (including views, foreign keys, stored procedures, computed and identity
+> columns, sequences (`include_sequences`) and an opt-in round-trip `CREATE TABLE`), **real server transactions** and **typed backups** work — `Begin/Commit/Rollback` enlist
 > the statements, so staged editing runs in one server transaction, and
 > `ListBackupsAsync`/`StartBackupAsync`/`RestoreBackupAsync` reuse the connection's own channel and token.
 > SharpCoreDB 2.3.5 rolls a session's storage transaction back on every removal path and runs the 30-minute
@@ -148,7 +148,12 @@ SCDMS is container-ready and talks to SharpCoreDB **exclusively over gRPC** in s
 > each hold their own logical transaction with a serialized commit
 > ([#564](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/564)) — SCDMS still keeps one transaction per
 > connection because a document is bound to a single connection. The engine assembly reports its real version
-> again. The image ships the development accounts `admin`/`writer`/`reader`; supply the password through
+> again. 2.3.17 completes the schema and metadata contract (issue #874): computed and identity columns report
+> their expression, storage, generation and boundaries; sequences come through `GetSchema(includeSequences)`
+> and `information_schema.sequences`, schemas through `TableInfo.Schema`/`GetSchemas()`, declared constraint
+> names through `ConstraintDescriptor.Name`, and the round-trip `CREATE TABLE` script keeps the computed and
+> identity clauses. It also removes the embedded WebAdmin portal from the server — SCDMS is the studio. The
+> image ships the development accounts `admin`/`writer`/`reader`; supply the password through
 > `SCDMS__DefaultServerUsername` / `SCDMS__DefaultServerPassword`. Verify any deployment with
 > [`tools/ServerProbe`](tools/ServerProbe/Program.cs).
 

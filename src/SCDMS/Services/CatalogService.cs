@@ -76,7 +76,11 @@ public sealed class CatalogService(IMetadataService metadataService) : ICatalogS
                 DefaultExpression = column.DefaultExpression,
                 IsGenerated = column.IsGenerated,
                 GenerationExpression = column.GenerationExpression,
-                GeneratedStorage = column.GeneratedStorage
+                GeneratedStorage = column.GeneratedStorage,
+                IsIdentity = column.IsIdentity,
+                IdentityGeneration = column.IdentityGeneration,
+                IdentityStart = column.IdentityStart,
+                IdentityIncrement = column.IdentityIncrement
             })],
             PrimaryKeyColumns = metadata.PrimaryKeyColumns,
             UniqueConstraints = metadata.UniqueConstraints,

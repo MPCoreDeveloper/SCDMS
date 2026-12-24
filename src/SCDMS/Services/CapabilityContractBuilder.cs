@@ -98,6 +98,7 @@ public sealed class CapabilityContractBuilder
             CapabilityState.Available,
             GeneratedColumnsReason(isServer)),
         Feature("schema.metadata", CapabilityState.Available, CapabilityState.Available, MetadataReason(isServer)),
+        Feature("schema.sequences", CapabilityState.Available, CapabilityState.Available, SequencesReason(isServer)),
         Feature(
             "schema.design",
             CapabilityState.Available,
@@ -206,15 +207,25 @@ public sealed class CapabilityContractBuilder
         : "SharpCoreDB 2.3.16 selects a SQL dialect profile (Native, SQLite, PostgreSQL, T-SQL) and the SQLite rowid mode per local connection; the studio passes the selected profile to the engine on every open.";
 
     /// <summary>
-    /// SharpCoreDB 2.3.16 evaluates <c>GENERATED ALWAYS AS (expr) [STORED|VIRTUAL]</c> columns, but its
-    /// schema contract (<c>information_schema.columns</c>, gRPC <c>GetSchema</c> and the round-trip
-    /// CREATE TABLE script) does not carry the expression; SCDMS reads it from the recorded
-    /// <c>sqlite_master.sql</c> text, on local and server connections alike. Sequences and schemas have
-    /// no such surface and are left out of export for now.
+    /// SharpCoreDB 2.3.17 reports <c>GENERATED ALWAYS AS (expr) [STORED|VIRTUAL]</c> columns (expression
+    /// and storage) on <c>ColumnInfo</c>, <c>information_schema.columns</c> and gRPC <c>GetSchema</c>, and
+    /// keeps the clause in its round-trip CREATE TABLE script (issue #874). SCDMS falls back to the
+    /// recorded <c>sqlite_master.sql</c> text for an older engine, scripts the column per export dialect
+    /// and leaves it out of INSERTs — SharpCoreDB 2.3.17 refuses a write to a computed column.
     /// </summary>
     private static string GeneratedColumnsReason(bool isServer) => isServer
-        ? "SharpCoreDB 2.3.16 evaluates GENERATED ALWAYS AS (expr) columns on every write; the studio reads the expression from sqlite_master.sql over the same gRPC session, scripts it per export dialect and leaves generated columns out of INSERTs."
-        : "SharpCoreDB 2.3.16 evaluates GENERATED ALWAYS AS (expr) columns on every write; the studio reads the expression from sqlite_master.sql, marks the metadata column, scripts it per export dialect, leaves generated columns out of INSERTs and the table designer can declare them.";
+        ? "SharpCoreDB 2.3.17 reports GENERATED ALWAYS AS (expr) columns on gRPC GetSchema and keeps the clause in its CREATE TABLE script; the studio scripts it per export dialect, leaves generated columns out of INSERTs and marks them read-only in the grid. An older server is read through sqlite_master.sql over the same gRPC session."
+        : "SharpCoreDB 2.3.17 reports GENERATED ALWAYS AS (expr) columns (expression, storage, plus GENERATED AS IDENTITY columns) through ColumnInfo and keeps the clause in its round-trip CREATE TABLE script; the studio marks the metadata column, scripts it per export dialect, leaves generated columns out of INSERTs and read-only in the data grid, and the table designer can declare them. An older engine is read through sqlite_master.sql.";
+
+    /// <summary>
+    /// SharpCoreDB 2.3.17 exposes sequences through <c>IMetadataProvider.GetSequences</c>,
+    /// <c>information_schema.sequences</c> and gRPC <c>GetSchema</c> (<c>include_sequences</c>, issue #874).
+    /// The studio scripts them in the SQL export and lists them through MCP; the object explorer has no
+    /// sequence inspector yet.
+    /// </summary>
+    private static string SequencesReason(bool isServer) => isServer
+        ? "SharpCoreDB 2.3.17 reports sequences over gRPC GetSchema (include_sequences) with their schema, start value, increment and last value; the SQL export writes CREATE SEQUENCE and MCP lists them. An older server reports none."
+        : "SharpCoreDB 2.3.17 reports sequences through IMetadataProvider.GetSequences (and information_schema.sequences) with their schema, start value, increment and last value; the SQL export writes CREATE SEQUENCE and MCP lists them. An older engine reports none.";
 
     /// <summary>
     /// Both routes exist since SharpCoreDB 2.3.11: the embedded <c>DatabaseFactory.CreateBackup</c>

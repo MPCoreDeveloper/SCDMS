@@ -20,6 +20,10 @@ public static class ServerProbeRunner
 
     private const string ProbeProcedure = "scdms_server_probe_seed";
 
+    private const string ProbeComputedTable = "scdms_server_probe_computed";
+
+    private const string ProbeSequence = "scdms_server_probe_seq";
+
     private static readonly List<(string Check, bool Passed, string Detail)> Results = [];
 
     /// <summary>Runs every probe check and returns the process exit code.</summary>
@@ -215,6 +219,56 @@ public static class ServerProbeRunner
             return (result.Rows.Count == 1, $"routine={listed}, names=[{string.Join(",", result.Names)}]");
         }).ConfigureAwait(false);
 
+        await RunAsync("metadata: computed, identity and sequence metadata (#874)", async () =>
+        {
+            // SharpCoreDB 2.3.17: GetSchema carries the computed column's expression and storage, the
+            // identity column's generation and boundaries, the sequence list (opt-in) and a round-trip
+            // script that keeps the GENERATED ALWAYS AS clause.
+            await NonQueryAsync(connection, $"DROP TABLE IF EXISTS {ProbeComputedTable}").ConfigureAwait(false);
+            await NonQueryAsync(connection, $"DROP SEQUENCE IF EXISTS {ProbeSequence}").ConfigureAwait(false);
+            await NonQueryAsync(
+                connection,
+                $"CREATE SEQUENCE {ProbeSequence} START WITH 10 INCREMENT BY 5").ConfigureAwait(false);
+            await NonQueryAsync(
+                connection,
+                $"CREATE TABLE {ProbeComputedTable} (id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY, "
+                + "qty INTEGER NOT NULL, price DECIMAL NOT NULL, "
+                + "total DECIMAL GENERATED ALWAYS AS (qty * price) STORED)").ConfigureAwait(false);
+
+            Proto.SchemaResponse schema = await connection
+                .GetSchemaAsync(
+                    tableName: ProbeComputedTable,
+                    includeIndexes: true,
+                    includeConstraints: true,
+                    includeCreateTableScript: true,
+                    includeSequences: true)
+                .ConfigureAwait(false);
+            Proto.TableSchema? table = schema.Tables.FirstOrDefault();
+            Proto.ColumnMetadata? id = table?.Columns.FirstOrDefault(static column => column.Name == "id");
+            Proto.ColumnMetadata? total = table?.Columns.FirstOrDefault(static column => column.Name == "total");
+            Proto.SequenceSchema? sequence = schema.Sequences.FirstOrDefault(candidate =>
+                string.Equals(candidate.Name, ProbeSequence, StringComparison.OrdinalIgnoreCase));
+
+            bool scriptHasGenerated = table?.CreateTableScript.Contains(
+                "GENERATED ALWAYS AS",
+                StringComparison.OrdinalIgnoreCase) == true;
+            bool ok = id is { IsIdentity: true }
+                && string.Equals(id.IdentityGeneration, "ALWAYS", StringComparison.OrdinalIgnoreCase)
+                && total is { IsGenerated: true }
+                && string.Equals(total.GenerationExpression, "qty * price", StringComparison.Ordinal)
+                && string.Equals(total.GeneratedStorage, "STORED", StringComparison.OrdinalIgnoreCase)
+                && sequence is { StartWith: 10, IncrementBy: 5 }
+                && scriptHasGenerated;
+
+            await NonQueryAsync(connection, $"DROP TABLE IF EXISTS {ProbeComputedTable}").ConfigureAwait(false);
+            await NonQueryAsync(connection, $"DROP SEQUENCE IF EXISTS {ProbeSequence}").ConfigureAwait(false);
+            return (ok,
+                $"identity={id?.IsIdentity}/{id?.IdentityGeneration}, "
+                + $"generated={total?.IsGenerated}/{total?.GenerationExpression}/{total?.GeneratedStorage}, "
+                + $"sequence={sequence?.Name}/{sequence?.StartWith}/{sequence?.IncrementBy}, "
+                + $"scriptHasGenerated={scriptHasGenerated}");
+        }).ConfigureAwait(false);
+
         await RunAsync("backup: the list, a full backup and its descriptor (#659)", async () =>
         {
             IReadOnlyList<BackupDescriptor> before = await connection.ListBackupsAsync().ConfigureAwait(false);
@@ -305,7 +359,9 @@ public static class ServerProbeRunner
             {
                 await cleanup.OpenAsync().ConfigureAwait(false);
                 await NonQueryAsync(cleanup, $"DROP TABLE IF EXISTS {ProbeTable}").ConfigureAwait(false);
+                await NonQueryAsync(cleanup, $"DROP TABLE IF EXISTS {ProbeComputedTable}").ConfigureAwait(false);
                 await NonQueryAsync(cleanup, $"DROP PROCEDURE IF EXISTS {ProbeProcedure}").ConfigureAwait(false);
+                await NonQueryAsync(cleanup, $"DROP SEQUENCE IF EXISTS {ProbeSequence}").ConfigureAwait(false);
                 return (true, "dropped");
             }
         }).ConfigureAwait(false);
