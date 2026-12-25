@@ -19,7 +19,7 @@ public sealed record class ConnectionProfile
     /// <summary>SQLite rowid mode of a local connection (SharpCoreDB 2.3.16).</summary>
     public SqliteRowIdBehavior LocalSqliteRowIdMode { get; init; } = SqliteRowIdBehavior.NativeUlid;
 
-    /// <summary>Writer concurrency of a local connection (SharpCoreDB 2.3.18, requirement R-CW).</summary>
+    /// <summary>Writer concurrency of a local connection (SharpCoreDB 2.3.18; provider option 2.3.19; MVCC transactions 2.3.20, requirement R-CW).</summary>
     public LocalConcurrencyMode LocalConcurrencyMode { get; init; } = LocalConcurrencyMode.SingleWriter;
 
     public bool LocalReadOnly { get; init; }
@@ -91,9 +91,11 @@ public enum SqliteRowIdBehavior
 /// <summary>
 /// Writer concurrency of a local connection (SharpCoreDB 2.3.18, requirement R-CW). The default,
 /// <see cref="SingleWriter"/>, is the existing engine; <see cref="MultiWriter"/> keeps the database's tables on the
-/// MVCC row store — overlapping writers, snapshot readers, per-row first-committer-wins conflicts — in the directory
-/// layout only. A multi-writer directory opened as SingleWriter would read an empty database, so the studio refuses
-/// the mode when the loaded provider cannot carry <c>ConcurrencyMode</c> into its connection.
+/// MVCC row store — overlapping writers, snapshot readers, per-row first-committer-wins conflicts, transactions on
+/// the MVCC store (2.3.20) — in the directory layout only. SharpCoreDB 2.3.19 carries <c>ConcurrencyMode</c>
+/// through the ADO.NET provider, records the multi-writer layout (<c>mvcc.layout</c>) and refuses a single-writer
+/// open of a multi-writer directory; 2.3.20 refuses opening a single-writer directory as MultiWriter (convert it
+/// with DatabaseFactory.ConvertToMultiWriter) and leaves the original database intact when it does.
 /// </summary>
 public enum LocalConcurrencyMode
 {

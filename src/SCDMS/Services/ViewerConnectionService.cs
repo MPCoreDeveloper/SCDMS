@@ -127,17 +127,13 @@ public sealed class ViewerConnectionService(
             Password = session.Password,
             ReadOnly = session.LocalReadOnly,
             Cache = "Private",
-            // SharpCoreDB 2.3.16 selects the SQL dialect profile and SQLite rowid mode per connection.
+            // SharpCoreDB 2.3.16 selects the SQL dialect profile and SQLite rowid mode per connection;
+            // 2.3.19 carries the writer concurrency mode through the provider's typed ConcurrencyMode option
+            // (pool keys distinguish the modes).
             Dialect = LocalDatabaseOptions.ToEngineDialect(session.LocalSqlDialect),
-            SqliteRowIdMode = LocalDatabaseOptions.ToEngineRowIdMode(session.LocalSqliteRowIdMode)
+            SqliteRowIdMode = LocalDatabaseOptions.ToEngineRowIdMode(session.LocalSqliteRowIdMode),
+            ConcurrencyMode = LocalDatabaseOptions.ToEngineConcurrencyMode(session.LocalConcurrencyMode)
         };
-
-        // SharpCoreDB 2.3.18 carries writer concurrency as ConcurrencyMode; written by key so the studio builds
-        // against a provider that predates the option too (the studio refuses MultiWriter on such a provider).
-        if (session.LocalConcurrencyMode == LocalConcurrencyMode.MultiWriter)
-        {
-            builder["ConcurrencyMode"] = "MultiWriter";
-        }
 
         return builder.ConnectionString;
     }

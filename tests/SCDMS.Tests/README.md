@@ -45,10 +45,11 @@ dotnet test tests/SCDMS.Tests/SCDMS.Tests.csproj
   reporting, Safe Mode confirmation, size/statement limits and read-only/no-session gating.
 - `SqlDialectTests`: SharpCoreDB 2.3.16+ dialect profile + SQLite rowid mode mapping into the embedded
   options and provider connection string, with real engine probes (`rowid` on keyless tables, T-SQL `TOP`).
-- `ConcurrencyModeTests`: SharpCoreDB 2.3.18 writer concurrency (`ConcurrencyMode.MultiWriter`) mapping into
-  `DatabaseOptions.DatabaseConfig` and the provider connection string, refusal rules (single-file layout,
-  provider without the `ConcurrencyMode` option), capability `sql.multi-writer`, and a real engine probe on
-  the MVCC store (`mvcc.log`, reopen with the table metadata).
+- `ConcurrencyModeTests`: SharpCoreDB 2.3.18–2.3.20 writer concurrency (`ConcurrencyMode.MultiWriter`) mapping into
+  `DatabaseOptions.DatabaseConfig` and the provider connection string (typed `ConcurrencyMode`, 2.3.19), refusal on the
+  single-file layout, capability `sql.multi-writer`, a real connect through the provider on the MVCC store
+  (`mvcc.layout`, `mvcc.log`, reopen with the row) and the 2.3.20 layout guard (a single-writer directory refused as
+  MultiWriter, data intact).
 - `TableDataServiceTests`: bounded read-only previews, identifier validation/quoting, sort directions,
   limit clamping, `hasMore` semantics and explicit editing-unavailable metadata.
 - `SchemaProbeTests`: SharpCoreDB 2.3.17 SQL contract for quoted identifiers, `LIMIT`/`OFFSET`, parameterized filters (`LIKE … ESCAPE`) and descending sorts.
@@ -69,7 +70,7 @@ dotnet test tests/SCDMS.Tests/SCDMS.Tests.csproj
 Server mode is verified against a running `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.18` container with
 [`tools/ServerProbe`](../../tools/ServerProbe/Program.cs) — 22 checks, including procedures, the 2.3.17
 computed/identity/sequence metadata and the backup
-surface — and the recipe in
+surface; the metadata contract is unchanged through 2.3.20 (the version SCDMS pins) — and the recipe in
 [`docs/container-and-aspire-guide.md`](../../docs/container-and-aspire-guide.md) — it needs Docker, so it is
 not part of this suite.
 

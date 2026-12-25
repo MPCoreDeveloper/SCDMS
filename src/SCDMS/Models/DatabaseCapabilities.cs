@@ -60,7 +60,7 @@ public sealed record class CapabilityConnectionInfo
     /// <summary>SQLite rowid mode of a local connection (SharpCoreDB 2.3.16); null on server connections.</summary>
     public string? SqliteRowIdMode { get; init; }
 
-    /// <summary>Writer concurrency of a local connection (SharpCoreDB 2.3.18); null on server connections.</summary>
+    /// <summary>Writer concurrency of a local connection (SharpCoreDB 2.3.18; provider option since 2.3.19); null on server connections.</summary>
     public string? ConcurrencyMode { get; init; }
 }
 

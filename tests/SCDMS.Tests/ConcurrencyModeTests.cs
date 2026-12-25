@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using SharpCoreDB;
@@ -9,10 +10,11 @@ using Scdms.Services;
 namespace Scdms.Tests;
 
 /// <summary>
-/// SharpCoreDB 2.3.18 makes writer concurrency opt-in (<c>ConcurrencyMode.MultiWriter</c>, requirement R-CW).
-/// The studio passes a connection's mode into the engine options and the provider connection string, exposes it
-/// in the connection descriptor and capability contract, and refuses MultiWriter where it cannot be honoured
-/// (single-file layout, or a provider build whose connection string cannot carry the mode).
+/// SharpCoreDB 2.3.18 makes writer concurrency opt-in (<c>ConcurrencyMode.MultiWriter</c>, requirement R-CW); 2.3.19
+/// carries the mode through the ADO.NET provider and records the multi-writer layout, and 2.3.20 runs transactions
+/// on the MVCC store and guards the layouts both ways. The studio passes a connection's mode into the engine
+/// options and the provider connection string, exposes it in the connection descriptor and capability contract,
+/// and refuses MultiWriter on the single-file layout.
 /// </summary>
 public sealed class ConcurrencyModeTests
 {
@@ -40,38 +42,35 @@ public sealed class ConcurrencyModeTests
         Assert.Equal("MultiWriter", contract.Connection?.ConcurrencyMode);
         FeatureCapability feature = Assert.Single(contract.Features, item => item.Id == "sql.multi-writer");
         Assert.Equal(CapabilityState.Available, feature.Engine);
-        Assert.Equal(
-            LocalDatabaseOptions.ProviderSupportsConcurrencyMode
-                ? CapabilityState.Available
-                : CapabilityState.Unavailable,
-            feature.Studio);
+        Assert.Equal(CapabilityState.Available, feature.Studio);
+        Assert.True(feature.IsOffered);
         Assert.Contains("ConcurrencyMode", feature.Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("provider carries the mode", feature.Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("MVCC row store", feature.Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("mvcc.layout", feature.Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("single-writer open", feature.Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("connection string", feature.Reason ?? string.Empty, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void ConcurrencyModeRefusal_CoversSingleFileAndProviderSupport()
+    public void ConcurrencyModeRefusal_CoversSingleFileAndDirectoryLayout()
     {
         Assert.Null(LocalDatabaseOptions.ConcurrencyModeRefusal(
             LocalConcurrencyMode.SingleWriter,
             DatabaseStorageMode.SingleFile));
-        Assert.Contains(
-            "directory layout only",
-            LocalDatabaseOptions.ConcurrencyModeRefusal(
-                LocalConcurrencyMode.MultiWriter,
-                DatabaseStorageMode.SingleFile) ?? string.Empty,
-            StringComparison.OrdinalIgnoreCase);
+        Assert.Null(LocalDatabaseOptions.ConcurrencyModeRefusal(
+            LocalConcurrencyMode.SingleWriter,
+            DatabaseStorageMode.Directory));
 
-        string? directoryRefusal = LocalDatabaseOptions.ConcurrencyModeRefusal(
+        string singleFileRefusal = LocalDatabaseOptions.ConcurrencyModeRefusal(
             LocalConcurrencyMode.MultiWriter,
-            DatabaseStorageMode.Directory);
-        if (LocalDatabaseOptions.ProviderSupportsConcurrencyMode)
-        {
-            Assert.Null(directoryRefusal);
-        }
-        else
-        {
-            Assert.Contains("ConcurrencyMode", directoryRefusal ?? string.Empty, StringComparison.Ordinal);
-        }
+            DatabaseStorageMode.SingleFile) ?? string.Empty;
+        Assert.Contains("directory layout only", singleFileRefusal, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("single-writer engine", singleFileRefusal, StringComparison.OrdinalIgnoreCase);
+
+        Assert.Null(LocalDatabaseOptions.ConcurrencyModeRefusal(
+            LocalConcurrencyMode.MultiWriter,
+            DatabaseStorageMode.Directory));
     }
 
     [Fact]
@@ -94,6 +93,22 @@ public sealed class ConcurrencyModeTests
                 @"C:\data\notes", // NOSONAR(S1075): test-only fixture
                 LocalConcurrencyMode.SingleWriter)),
             StringComparison.OrdinalIgnoreCase);
+
+        var parsedMultiWriter = new SharpCoreDBConnectionStringBuilder
+        {
+            ConnectionString = service.BuildLocalConnectionString(LocalSession(
+                @"C:\data\notes", // NOSONAR(S1075): test-only fixture
+                LocalConcurrencyMode.MultiWriter))
+        };
+        Assert.Equal(ConcurrencyMode.MultiWriter, parsedMultiWriter.ConcurrencyMode);
+
+        var parsedSingleWriter = new SharpCoreDBConnectionStringBuilder
+        {
+            ConnectionString = service.BuildLocalConnectionString(LocalSession(
+                @"C:\data\notes", // NOSONAR(S1075): test-only fixture
+                LocalConcurrencyMode.SingleWriter))
+        };
+        Assert.Equal(ConcurrencyMode.SingleWriter, parsedSingleWriter.ConcurrencyMode);
     }
 
     [Fact]
@@ -157,8 +172,8 @@ public sealed class ConcurrencyModeTests
             LocalStorageMode = DatabaseStorageMode.SingleFile
         };
 
-        // The engine open still receives the mode (SingleFileDatabase ignores it in 2.3.18), so the refusal must
-        // happen in the studio before a single-file connection is opened.
+        // The engine open still receives the mode, so the refusal must happen in the studio before a single-file
+        // connection is opened; SharpCoreDB 2.3.19's factory refuses the mode for a .scdb path as well.
         Assert.Equal(ConcurrencyMode.MultiWriter, LocalDatabaseOptions.Create(session).DatabaseConfig?.ConcurrencyMode);
         Assert.Contains(
             "directory layout only",
@@ -169,36 +184,134 @@ public sealed class ConcurrencyModeTests
     }
 
     [Fact]
-    public async Task ConnectAsync_RefusesMultiWriterWhenTheProviderCannotCarryIt()
+    public async Task ConnectAsync_RefusesMultiWriterOnTheSingleFileLayout()
     {
-        if (LocalDatabaseOptions.ProviderSupportsConcurrencyMode)
-        {
-            return;
-        }
-
         ServiceCollection services = new();
         services.AddSharpCoreDB();
         await using ServiceProvider provider = services.BuildServiceProvider();
         ViewerConnectionService service = CreateConnectionService(provider);
         var request = new ConnectionRequest
         {
-            Name = "multi",
+            Name = "multi-single-file",
             ConnectionMode = ViewerConnectionMode.Local,
-            LocalDatabasePath = TempDatabasePath(),
-            LocalStorageMode = DatabaseStorageMode.Directory,
+            LocalDatabasePath = TempDatabasePath() + ".scdb",
+            LocalStorageMode = DatabaseStorageMode.SingleFile,
             LocalConcurrencyMode = LocalConcurrencyMode.MultiWriter,
             Password = Password
         };
 
         InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(
             () => service.ConnectAsync(request, TestContext.Current.CancellationToken));
-        Assert.Contains("ConcurrencyMode", error.Message, StringComparison.Ordinal);
+        Assert.Contains("directory layout only", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ConnectAsync_OpensANewMultiWriterDirectory_AndTheProviderCarriesTheMode()
+    {
+        string databasePath = TempDatabasePath();
+        try
+        {
+            ServiceCollection services = new();
+            services.AddSharpCoreDB();
+            await using ServiceProvider provider = services.BuildServiceProvider();
+            ViewerConnectionService service = CreateConnectionService(provider);
+            var request = new ConnectionRequest
+            {
+                Name = "multi",
+                ConnectionMode = ViewerConnectionMode.Local,
+                LocalDatabasePath = databasePath,
+                LocalStorageMode = DatabaseStorageMode.Directory,
+                LocalConcurrencyMode = LocalConcurrencyMode.MultiWriter,
+                Password = Password
+            };
+            CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+
+            ViewerSessionState session = await service.ConnectAsync(request, cancellationToken);
+
+            Assert.Equal(LocalConcurrencyMode.MultiWriter, session.LocalConcurrencyMode);
+            Assert.True(Directory.Exists(databasePath));
+            Assert.True(File.Exists(Path.Combine(databasePath, "mvcc.layout")));
+
+            await using (var connection = new SharpCoreDBConnection(service.BuildLocalConnectionString(session)))
+            {
+                await connection.OpenAsync(cancellationToken);
+                Assert.Equal(ConcurrencyMode.MultiWriter, connection.ConcurrencyMode);
+                using var create = new SharpCoreDBCommand(
+                    "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT);",
+                    connection);
+                await create.ExecuteNonQueryAsync(cancellationToken);
+                using var insert = new SharpCoreDBCommand(
+                    "INSERT INTO notes (id, body) VALUES (1, 'alpha');",
+                    connection);
+                await insert.ExecuteNonQueryAsync(cancellationToken);
+                await connection.CloseAsync();
+            }
+
+            Assert.True(File.Exists(Path.Combine(databasePath, "mvcc.log")));
+
+            await using (var reopened = new SharpCoreDBConnection(service.BuildLocalConnectionString(session)))
+            {
+                await reopened.OpenAsync(cancellationToken);
+                using var select = new SharpCoreDBCommand("SELECT body FROM notes;", reopened);
+                await using var reader = await select.ExecuteReaderAsync(cancellationToken);
+                Assert.True(await reader.ReadAsync(cancellationToken));
+                Assert.Equal("alpha", Convert.ToString(reader.GetValue(0), CultureInfo.InvariantCulture));
+            }
+        }
+        finally
+        {
+            DeleteDatabase(databasePath);
+        }
     }
 
     private static ViewerConnectionService CreateConnectionService(IServiceProvider provider) => new(
         provider.GetRequiredService<DatabaseFactory>(),
         Options.Create(new ScdmsOptions()),
         new ConnectionRegistry(new InMemoryConnectionSessionStore()));
+
+    [Fact]
+    public async Task MultiWriterOpen_OfASingleWriterDirectory_IsRefused_AndLeavesItIntact()
+    {
+        string databasePath = TempDatabasePath();
+        try
+        {
+            ServiceCollection services = new();
+            services.AddSharpCoreDB();
+            await using ServiceProvider provider = services.BuildServiceProvider();
+            DatabaseFactory factory = provider.GetRequiredService<DatabaseFactory>();
+            ViewerSessionState singleSession = LocalSession(databasePath, LocalConcurrencyMode.SingleWriter);
+            ViewerSessionState multiSession = LocalSession(databasePath, LocalConcurrencyMode.MultiWriter);
+
+            await using (IDatabase single = await Task.Run(
+                () => factory.CreateWithOptions(databasePath, Password, LocalDatabaseOptions.Create(singleSession)),
+                TestContext.Current.CancellationToken))
+            {
+                await single.ExecuteSQLAsync(
+                    "CREATE TABLE accounts (id INTEGER PRIMARY KEY, balance INTEGER);",
+                    TestContext.Current.CancellationToken);
+                await single.ExecuteSQLAsync(
+                    "INSERT INTO accounts (id, balance) VALUES (1, 100);",
+                    TestContext.Current.CancellationToken);
+            }
+
+            InvalidOperationException refused = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => Task.Run(
+                    () => factory.CreateWithOptions(databasePath, Password, LocalDatabaseOptions.Create(multiSession)),
+                    TestContext.Current.CancellationToken));
+            Assert.Contains("MultiWriter", refused.Message, StringComparison.Ordinal);
+            Assert.False(File.Exists(Path.Combine(databasePath, "mvcc.layout")));
+
+            await using IDatabase reopened = await Task.Run(
+                () => factory.CreateWithOptions(databasePath, Password, LocalDatabaseOptions.Create(singleSession)),
+                TestContext.Current.CancellationToken);
+            var rows = reopened.ExecuteQuery("SELECT balance FROM accounts WHERE id = 1", []);
+            Assert.Equal(100L, Convert.ToInt64(Assert.Single(rows)["balance"], CultureInfo.InvariantCulture));
+        }
+        finally
+        {
+            DeleteDatabase(databasePath);
+        }
+    }
 
     private static ViewerSessionState LocalSession(string databasePath, LocalConcurrencyMode concurrencyMode) => new()
     {

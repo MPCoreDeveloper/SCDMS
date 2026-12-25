@@ -50,7 +50,8 @@ You need it when reconnecting manually (recent connection profiles intentionally
 ## SQL dialect profile, SQLite rowid and writer concurrency (local connections)
 
 SharpCoreDB 2.3.16+ selects a **SQL dialect profile** and a **SQLite rowid mode** per connection, and
-2.3.18 adds the opt-in **writer concurrency mode** (requirement R-CW); the engine never guesses a dialect
+2.3.18 adds the opt-in **writer concurrency mode** (requirement R-CW; the provider carries it since 2.3.19 and
+transactions run on the MVCC store since 2.3.20); the engine never guesses a dialect
 per statement. SCDMS passes the selected values to the engine on every local open
 (`DatabaseOptions.DatabaseConfig`) and in the provider connection string of every query, data preview,
 SQL export/import and MCP call.
@@ -70,7 +71,7 @@ SQL export/import and MCP call.
 | Writer concurrency (`LocalConcurrencyMode`) | Engine behaviour |
 |---|---|
 | `SingleWriter` (default) | The existing engine: one writer at a time, directory or single-file layout. |
-| `MultiWriter` | Tables live on the MVCC row store (`mvcc.log`): overlapping writers, snapshot readers that never wait, per-row first-committer-wins conflicts; **directory layout only** — a `.scdb` path refuses the mode. |
+| `MultiWriter` | Tables live on the MVCC row store (`mvcc.log`): overlapping writers, snapshot readers that never wait, per-row first-committer-wins conflicts, transactions on the MVCC store for every embedded entry point (2.3.20); **directory layout only** — a `.scdb` path refuses the mode, an existing single-writer directory refuses MultiWriter (convert it with `DatabaseFactory.ConvertToMultiWriter`), and a multi-writer directory refuses a single-writer open (2.3.19 layout marker). |
 
 - Pick all three in the classic **New Connection** form (*SQL dialect*, *SQLite rowid*, *Concurrency
   mode*), or send them to `POST /api/connections` as `localSqlDialect` (`0` Native, `1` Sqlite,
@@ -79,14 +80,16 @@ SQL export/import and MCP call.
 - The active values appear in the classic Active Session panel, in the Studio connection tooltip and in
   the Capabilities dialog (`connection.sqlDialect`, `connection.sqliteRowIdMode`,
   `connection.concurrencyMode`, features `sql.dialect`, `sql.multi-writer`).
-- **MultiWriter readiness:** the engine and the server configuration (`ServerConfiguration.ConcurrencyMode`)
-  support the mode in SharpCoreDB 2.3.18, but the 2.3.18 ADO.NET provider does not yet carry a
-  `ConcurrencyMode` connection-string option — every provider connection (query, data preview/edit, SQL
-  export/import, MCP) would open a multi-writer directory as SingleWriter and read an empty database.
-  The studio therefore reports `sql.multi-writer` as engine-available and studio-unavailable for local
-  connections on that provider and refuses a MultiWriter connect with the reason; the provider option is
-  committed to SharpCoreDB master for the next release, after which selecting MultiWriter works without
-  any SCDMS change. A single-file local connection is always refused for MultiWriter.
+- **MultiWriter:** SharpCoreDB 2.3.19 carries `ConcurrencyMode` through the ADO.NET provider, so every
+  provider connection (query, data preview/edit, SQL export/import, MCP) opens a multi-writer directory on
+  the MVCC store. SharpCoreDB 2.3.20 runs transactions on the MVCC store for every embedded entry point and
+  guards the layouts both ways: a multi-writer directory records its layout (`mvcc.layout`) and refuses a
+  single-writer open, while an existing single-writer directory is refused as MultiWriter (the original
+  database stays intact; `DatabaseFactory.ConvertToMultiWriter` converts it — not yet wired into the studio).
+  Selecting MultiWriter on an existing single-writer directory therefore fails with the engine's refusal:
+  create a new directory database or convert it first. A single-file local connection is always refused for
+  MultiWriter; the capability contract reports `sql.multi-writer` as available for a local directory
+  connection and unavailable for single-file.
 - Server connections cannot select a dialect or concurrency mode per gRPC session: the SharpCoreDB server
   configures a database's dialect (`ServerConfiguration.Dialect`) and concurrency mode
   (`ServerConfiguration.ConcurrencyMode`) in its own configuration, so the capability contract reports
@@ -228,7 +231,7 @@ Use this when connecting to SharpCoreDB server:
 - `ServerPreferHttp3`
 - `Password`
 
-Server mode against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.18` is complete (verified with `tools/ServerProbe`, 22 checks): connecting, running
+Server mode against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.20` is complete (the contract is verified with `tools/ServerProbe`, 22 checks, against the 2.3.17 image and unchanged through 2.3.20): connecting, running
 queries, binding parameters, result metadata (names and types, also for zero-row results), schema
 metadata via the server's `GetSchema`, the bounded table preview, staged editing and transactions all
 work. The server rejects an empty password (`InvalidCredentials`); the image ships the development
@@ -258,7 +261,7 @@ table back).
 
 Upstream work this depends on — closed by SharpCoreDB 2.3.3 (#553–#560), 2.3.5 (#563), 2.3.6 (#566),
 2.3.7 (#570 views, #574 constraints and round-trip DDL), 2.3.9 (persisted catalog), 2.3.11 (#564,
-#658, #659, #660) and 2.3.17 (#874 metadata contract), all carried by the 2.3.18 packages and image (the contract itself landed in 2.3.17):
+#658, #659, #660) and 2.3.17 (#874 metadata contract), all carried by the 2.3.20 packages and image (the contract itself landed in 2.3.17; 2.3.18–2.3.20 add multi-writer/MVCC and durability fixes without changing it):
 
 | Issue | What it fixed for server mode | Status |
 |---|---|---|

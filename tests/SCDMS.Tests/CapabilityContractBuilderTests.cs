@@ -96,18 +96,20 @@ public sealed class CapabilityContractBuilderTests
         Assert.Equal(CapabilityState.Available, dialect.Studio);
         Assert.Contains("2.3.16", dialect.Reason ?? string.Empty, StringComparison.Ordinal);
 
-        // ConcurrencyMode.MultiWriter (SharpCoreDB 2.3.18, R-CW) is selectable for a local directory connection
-        // only when the loaded provider carries the ConcurrencyMode connection-string option.
+        // ConcurrencyMode.MultiWriter (SharpCoreDB 2.3.18; provider option 2.3.19; MVCC transactions 2.3.20, R-CW)
+        // is selectable for a local directory connection.
         Assert.Equal("SingleWriter", contract.Connection?.ConcurrencyMode);
         FeatureCapability multiWriter = GetFeature(contract, "sql.multi-writer");
         Assert.Equal(CapabilityState.Available, multiWriter.Engine);
-        Assert.Equal(
-            LocalDatabaseOptions.ProviderSupportsConcurrencyMode
-                ? CapabilityState.Available
-                : CapabilityState.Unavailable,
-            multiWriter.Studio);
-        Assert.Equal(LocalDatabaseOptions.ProviderSupportsConcurrencyMode, multiWriter.IsOffered);
+        Assert.Equal(CapabilityState.Available, multiWriter.Studio);
+        Assert.True(multiWriter.IsOffered);
         Assert.Contains("ConcurrencyMode", multiWriter.Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("2.3.20 opens a local directory database", multiWriter.Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("provider carries the mode", multiWriter.Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("MVCC row store", multiWriter.Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("mvcc.layout", multiWriter.Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("single-writer open", multiWriter.Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("connection string", multiWriter.Reason ?? string.Empty, StringComparison.Ordinal);
 
         FeatureCapability generatedColumns = GetFeature(contract, "sql.generated-columns");
         Assert.True(generatedColumns.IsOffered);
@@ -322,7 +324,9 @@ public sealed class CapabilityContractBuilderTests
         Assert.False(serverMultiWriter.IsOffered);
         Assert.Equal(CapabilityState.Available, serverMultiWriter.Engine);
         Assert.Equal(CapabilityState.Unavailable, serverMultiWriter.Studio);
+        Assert.Contains("in its own configuration", serverMultiWriter.Reason ?? string.Empty, StringComparison.Ordinal);
         Assert.Contains("ServerConfiguration.ConcurrencyMode", serverMultiWriter.Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("does not select it per session", serverMultiWriter.Reason ?? string.Empty, StringComparison.Ordinal);
 
         // Generated columns are read from sqlite_master.sql over the same gRPC session, so a server
         // connection keeps the feature unlike the per-connection dialect profile.
@@ -459,7 +463,9 @@ public sealed class CapabilityContractBuilderTests
         Assert.Equal(CapabilityState.Available, GetFeature(contract, "sql.transactions").Studio);
         Assert.Null(GetFeature(contract, "sql.transactions").Reason);
         Assert.Contains("directory layout only", GetFeature(contract, "sql.multi-writer").Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("single-writer engine", GetFeature(contract, "sql.multi-writer").Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(CapabilityState.Unavailable, GetFeature(contract, "sql.multi-writer").Studio);
+        Assert.False(GetFeature(contract, "sql.multi-writer").IsOffered);
     }
 
     [Fact]

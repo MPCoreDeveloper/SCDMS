@@ -221,7 +221,7 @@
                             </div>
                             <div class="scdb-form-group">
                                 <label class="scdb-label" asp-for="Connection.LocalConcurrencyMode"
-                                       title="Writer concurrency (SharpCoreDB 2.3.18, R-CW): MultiWriter keeps the tables on the MVCC row store; directory layout only and needs a provider that carries ConcurrencyMode">Concurrency mode</label>
+                                       title="Writer concurrency (SharpCoreDB 2.3.18 engine, 2.3.19 provider option, 2.3.20 MVCC transactions, R-CW): MultiWriter keeps the tables on the MVCC row store; directory layout only — an existing single-writer directory is refused as MultiWriter and converts with DatabaseFactory.ConvertToMultiWriter">Concurrency mode</label>
                                 <select class="scdb-select" asp-for="Connection.LocalConcurrencyMode">
                                     <option value="SingleWriter">Single writer (default)</option>
                                     <option value="MultiWriter">Multi writer (MVCC row store)</option>

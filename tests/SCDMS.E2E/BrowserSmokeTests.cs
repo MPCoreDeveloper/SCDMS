@@ -102,6 +102,8 @@ public sealed class BrowserSmokeTests : IAsyncLifetime
         Assert.Contains("\"connected\":true", capabilityJson, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("SharpCoreDB", capabilityJson, StringComparison.Ordinal);
         Assert.Contains("schema.metadata", capabilityJson, StringComparison.Ordinal);
+        Assert.Contains("\"sql.multi-writer\"", capabilityJson, StringComparison.Ordinal);
+        Assert.Contains("\"concurrencyMode\":\"SingleWriter\"", capabilityJson, StringComparison.OrdinalIgnoreCase);
 
         string? antiforgeryToken = await page
             .Locator("meta[name='scdb-request-verification-token']")
@@ -233,6 +235,9 @@ public sealed class BrowserSmokeTests : IAsyncLifetime
         Assert.Equal(
             1,
             await page.Locator("select[name='Connection.LocalSqliteRowIdMode'] option[value='VirtualInteger']").CountAsync());
+        ILocator concurrencySelect = page.Locator("select[name='Connection.LocalConcurrencyMode']");
+        Assert.Equal(2, await concurrencySelect.Locator("option").CountAsync());
+        Assert.Equal(1, await concurrencySelect.Locator("option[value='MultiWriter']").CountAsync());
 
         Assert.Empty(_browserErrors);
     }
@@ -566,6 +571,91 @@ public sealed class BrowserSmokeTests : IAsyncLifetime
         Assert.Equal(
             firstId,
             afterDocument.RootElement.GetProperty("activeConnectionId").GetGuid());
+
+        Assert.Empty(_browserErrors);
+    }
+
+    [Fact]
+    public async Task StudioConnections_MultiWriterConnectionIsSelectableAndRunsOnTheMvccStore()
+    {
+        IPage page = _page ?? throw new InvalidOperationException("Playwright page was not initialized.");
+        ScdmsTestServer server = _server ?? throw new InvalidOperationException("SCDMS test server was not initialized.");
+
+        await page.GotoAsync($"{server.BaseUrl}/studio", new PageGotoOptions
+        {
+            WaitUntil = WaitUntilState.DOMContentLoaded
+        });
+        await page.WaitForFunctionAsync(
+            "() => document.querySelectorAll('#studio-connection-select option').length === 1");
+        string token = await page
+            .Locator("meta[name='scdb-request-verification-token']")
+            .GetAttributeAsync("content") ?? string.Empty;
+        Dictionary<string, string> headers = new()
+        {
+            ["RequestVerificationToken"] = token
+        };
+
+        string multiPath = $"e2e-multi-{Guid.NewGuid():N}";
+        IAPIResponse created = await page.APIRequest.PostAsync(
+            $"{server.BaseUrl}/api/connections",
+            new APIRequestContextOptions
+            {
+                Headers = headers,
+                DataObject = new
+                {
+                    name = "E2E multi-writer database",
+                    connectionMode = 0,
+                    localDatabasePath = multiPath,
+                    localStorageMode = 0,
+                    localConcurrencyMode = 1,
+                    localReadOnly = false,
+                    password = "scdb"
+                }
+            });
+        Assert.Equal(201, created.Status);
+
+        IAPIResponse listed = await page.APIRequest.GetAsync($"{server.BaseUrl}/api/connections");
+        Assert.True(listed.Ok);
+        using JsonDocument listDocument = JsonDocument.Parse(await listed.TextAsync());
+        JsonElement connections = listDocument.RootElement.GetProperty("connections");
+        JsonElement multiConnection = connections.EnumerateArray()
+            .First(connection => connection.GetProperty("name").GetString() == "E2E multi-writer database");
+        Assert.Equal("MultiWriter", multiConnection.GetProperty("localConcurrencyMode").GetString());
+        Guid multiId = multiConnection.GetProperty("id").GetGuid();
+
+        IAPIResponse capabilityResponse = await page.APIRequest.GetAsync(
+            $"{server.BaseUrl}/api/session/capabilities");
+        Assert.True(capabilityResponse.Ok);
+        string capabilityJson = await capabilityResponse.TextAsync();
+        Assert.Contains("\"concurrencyMode\":\"MultiWriter\"", capabilityJson, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("\"id\":\"sql.multi-writer\"", capabilityJson, StringComparison.OrdinalIgnoreCase);
+
+        IAPIResponse executionResponse = await page.APIRequest.PostAsync(
+            $"{server.BaseUrl}/api/executions",
+            new APIRequestContextOptions
+            {
+                DataObject = new
+                {
+                    sql = "CREATE TABLE mw_items (id INTEGER PRIMARY KEY, name TEXT);"
+                        + " INSERT INTO mw_items (id, name) VALUES (1, 'first');"
+                        + " SELECT name FROM mw_items;",
+                    parametersJson = string.Empty
+                },
+                Headers = headers
+            });
+        Assert.Equal(202, executionResponse.Status);
+        JsonElement execution = (await executionResponse.JsonAsync())!.Value;
+        Guid executionId = execution.GetProperty("id").GetGuid();
+        JsonElement completed = await WaitForExecutionAsync(page, server.BaseUrl, executionId);
+        Assert.Equal("Succeeded", completed.GetProperty("status").GetString());
+        JsonElement statements = completed.GetProperty("statements");
+        Assert.Equal(3, statements.GetArrayLength());
+        Assert.Equal("first", statements[2].GetProperty("rows")[0][0].GetString());
+
+        IAPIResponse removed = await page.APIRequest.DeleteAsync(
+            $"{server.BaseUrl}/api/connections/{multiId}",
+            new APIRequestContextOptions { Headers = headers });
+        Assert.Equal(204, removed.Status);
 
         Assert.Empty(_browserErrors);
     }

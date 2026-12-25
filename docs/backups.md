@@ -91,7 +91,7 @@ The `scdms://database/backups` resource carries the same payload as `GET /api/da
 
 ## Verifying a deployment
 
-Verified against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.18` (2026-12-24):
+Verified against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.18` (2026-12-24); the backup surface is unchanged through 2.3.20 (the image SCDMS pins):
 
 - **Local:** `tests/SCDMS.Tests/DatabaseBackupServiceTests` runs the real engine — a logical copy opens
   with its password and carries the rows, an existing target and a read-only session are refused — and

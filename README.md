@@ -8,7 +8,7 @@
 - 📄 SQL file export/import: whole-database `.sql` scripts (sequences, tables, indexes, views, procedures and data) in ANSI, T-SQL, PostgreSQL or MySQL dialect, and statement-by-statement script import with a failure report
 - ⚡ SQL editor with multi-statement execution, named parameters, saved queries & history
 - 🔀 Local databases (directory or single-file `.scdb`) **and** remote SharpCoreDB servers (gRPC)
-- 🧭 Per-connection SQL dialect profile (Native, SQLite, PostgreSQL, T-SQL), SQLite rowid mode and writer concurrency mode (SingleWriter / MultiWriter, directory layout only; SharpCoreDB 2.3.16 / 2.3.18)
+- 🧭 Per-connection SQL dialect profile (Native, SQLite, PostgreSQL, T-SQL), SQLite rowid mode and writer concurrency mode (SingleWriter / MultiWriter, directory layout only; SharpCoreDB 2.3.16 / 2.3.20)
 - 💾 Backups: local snapshots/logical copies through the engine and server backups over the typed client
 - 🛡️ Secure-by-default: HTTPS, SafeWebCore strict A+ headers, no password persistence
 - 🪟🐧🍎 Windows, Linux & macOS — no .NET installation required
@@ -127,7 +127,7 @@ again. See [docs/security.md](docs/security.md) and [ADR-0006](docs/adr/0006-cre
 
 SCDMS is container-ready and talks to SharpCoreDB **exclusively over gRPC** in server mode.
 
-> **Server-mode status:** pinned to `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.18`; the gRPC metadata contract is verified with [`tools/ServerProbe`](tools/ServerProbe/Program.cs) (22 checks) against the 2.3.17 image and unchanged in 2.3.18. Server mode is
+> **Server-mode status:** pinned to `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.20`; the gRPC metadata contract is verified with [`tools/ServerProbe`](tools/ServerProbe/Program.cs) (22 checks) against the 2.3.17 image and unchanged in 2.3.18–2.3.20. Server mode is
 > feature-complete for a database studio: `Connect` issues the JWT the client sends as `Bearer`, queries,
 > parameter binding, result metadata (names *and* types, also for zero-row results), `sqlite_master`,
 > `rowsAffected`, `GetSchema` (including views, foreign keys, stored procedures, computed and identity
@@ -152,7 +152,7 @@ SCDMS is container-ready and talks to SharpCoreDB **exclusively over gRPC** in s
 > their expression, storage, generation and boundaries; sequences come through `GetSchema(includeSequences)`
 > and `information_schema.sequences`, schemas through `TableInfo.Schema`/`GetSchemas()`, declared constraint
 > names through `ConstraintDescriptor.Name`, and the round-trip `CREATE TABLE` script keeps the computed and
-> identity clauses. It also removes the embedded WebAdmin portal from the server — SCDMS is the studio. 2.3.18 adds the opt-in multi-writer engine (ConcurrencyMode.MultiWriter, requirement R-CW / issue #917) and a PostgreSQL-wire feature pass (advisory locks, LISTEN/NOTIFY, row-level security policies, SKIP LOCKED inside CTEs); the metadata contract SCDMS uses is unchanged. SCDMS exposes the writer concurrency mode per local connection (directory layout only); the 2.3.18 provider does not carry the `ConcurrencyMode` connection-string option yet, so the studio reports `sql.multi-writer` unavailable on that provider until the next SharpCoreDB release (provider support is already on SharpCoreDB master). The
+> identity clauses. It also removes the embedded WebAdmin portal from the server — SCDMS is the studio. 2.3.18 adds the opt-in multi-writer engine (ConcurrencyMode.MultiWriter, requirement R-CW / issue #917) and a PostgreSQL-wire feature pass (advisory locks, LISTEN/NOTIFY, row-level security policies, SKIP LOCKED inside CTEs); 2.3.19 carries `ConcurrencyMode` through the ADO.NET provider (pool keys keyed by the mode, a single-file path refused), records the multi-writer layout (`mvcc.layout`) so a single-writer open of a multi-writer directory is refused, and fixes the single-file flush race (#921); 2.3.20 runs transactions on the MVCC store for every embedded entry point (ADO.NET `BeginTransaction`, SQL `BEGIN`, the engine API, EF Core; #927, #929), refuses a single-writer directory opened as MultiWriter and adds `DatabaseFactory.ConvertToMultiWriter` (#926), and makes uncommitted transactions crash-atomic (#928). The metadata contract SCDMS uses is unchanged. SCDMS exposes the writer concurrency mode per local connection (directory layout only): the studio passes it to the engine and the provider connection string on every open, and `sql.multi-writer` is studio-available for a local directory connection. An existing single-writer directory cannot be opened as MultiWriter (the engine refuses it); convert it with `DatabaseFactory.ConvertToMultiWriter` (not yet wired into the studio). The
 > image ships the development accounts `admin`/`writer`/`reader`; supply the password through
 > `SCDMS__DefaultServerUsername` / `SCDMS__DefaultServerPassword`. Verify any deployment with
 > [`tools/ServerProbe`](tools/ServerProbe/Program.cs).
