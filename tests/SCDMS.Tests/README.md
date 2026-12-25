@@ -13,7 +13,8 @@ dotnet test tests/SCDMS.Tests/SCDMS.Tests.csproj
 - `EngineVersionResolverTests`: engine-version precedence, build-metadata stripping and the `0.0.0`
   placeholder rejection that keeps the contract from reporting a versionless SharpCoreDB assembly.
 - `CatalogServiceTests`: table search and inspector mapping for columns, indexes, triggers, DDL and the
-  `table`/`view`/`procedure` kinds Open Anything reports.
+  `table`/`view`/`procedure`/`sequence` kinds Open Anything reports, plus the sequence inspector
+  (schema, start, increment, last value and `CREATE SEQUENCE`).
 - `SqlParsingTests`: batch splitting (including a stored-procedure `BEGIN … END` body), comments/literals
   and parameter parsing.
 - `SqlSafetyClassifierTests`: Safe Mode top-level keyword/WHERE classification, quoted text/comment
@@ -29,14 +30,17 @@ dotnet test tests/SCDMS.Tests/SCDMS.Tests.csproj
 - `SqlExportDialectTests`: dialect quoting, type mapping, identity placement, literals, defaults and
   CHECK-expression re-quoting for ANSI, T-SQL, PostgreSQL and MySQL.
 - `SqlScriptWriterTests`: CREATE TABLE/INDEX/VIEW/SEQUENCE and INSERT generation from metadata, dependency order,
-  hidden-column filtering, SELECT ordering and generated columns (per-dialect computed-column syntax,
+  hidden-column filtering, SELECT ordering, generated columns (per-dialect computed-column syntax,
+  skipped in the data SELECT and INSERTs), schema-qualified quoting, `CREATE SCHEMA`, declared
+  constraint names and identity generation options (START WITH / INCREMENT BY per dialect).
   skipped in the data SELECT and INSERTs).
 - `GeneratedColumnSqlTests`: scanning the recorded `CREATE TABLE` text (`sqlite_master.sql`) for
   `GENERATED ALWAYS AS (expr) [STORED|VIRTUAL]` and the short `AS (expr)` form, with quoted names,
   nested calls, string literals and table constraints ignored — the fallback for an engine older than
   2.3.17, which reports generation through `ColumnInfo` and the gRPC schema.
 - `TableDesignerServiceTests`: DDL preview for columns/keys/constraints/indexes, fragment and identifier
-  validation, generated-column rules (storage, no PK/AUTOINCREMENT/UNIQUE/DEFAULT/CHECK) and execution.
+  validation, generated-column rules (storage, no PK/AUTOINCREMENT/UNIQUE/DEFAULT/CHECK), identity
+  options (ALWAYS/BY DEFAULT, start, increment, increment 0 rejected) and execution.
 - `SqlScriptImportServiceTests`: real SharpCoreDB script imports (schema, data, index), stop-at-first-error
   reporting, Safe Mode confirmation, size/statement limits and read-only/no-session gating.
 - `SqlDialectTests`: SharpCoreDB 2.3.16+ dialect profile + SQLite rowid mode mapping into the embedded
@@ -48,7 +52,8 @@ dotnet test tests/SCDMS.Tests/SCDMS.Tests.csproj
 - `MetadataServiceTests`: the embedded metadata route against a real 2.3.17 database — constraints, foreign
   keys, the engine's round-trip `CREATE TABLE`, the `ddlIsApproximate` flag, engine-reported
   computed/identity columns (2.3.17, #874) with the recorded `CREATE TABLE` text as fallback for an older
-  engine, sequences and declared constraint names, declared index definitions and
+  engine, sequences and declared constraint names, schemas (`GetSchemas`, schema-qualified objects in
+  the object list, identity start/increment), declared index definitions and
   stored procedures with their parameters and `CREATE PROCEDURE` script (issue #658).
 - `DatabaseBackupServiceTests`: the local backup route against the real engine (issue #660) — a backup opens
   with its password and carries the rows, an existing target is refused, a read-only session is refused, and

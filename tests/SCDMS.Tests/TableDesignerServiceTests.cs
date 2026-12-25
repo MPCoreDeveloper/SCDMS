@@ -352,6 +352,75 @@ public sealed class TableDesignerServiceTests
     }
 
     [Fact]
+    public async Task PreviewAsync_WritesIdentityColumnsWithGenerationStartAndStep()
+    {
+        TableDesignerService service = CreateService(new FakeQueryService());
+
+        TableDesignPreview preview = await service.PreviewAsync(
+            new TableDesignRequest
+            {
+                TableName = "gadgets",
+                Columns =
+                [
+                    new TableDesignColumn
+                    {
+                        Name = "id",
+                        DataType = "INTEGER",
+                        IsNullable = false,
+                        IsAutoIncrement = true,
+                        IdentityGeneration = "ALWAYS",
+                        IdentityStart = 100,
+                        IdentityIncrement = 5
+                    },
+                    new TableDesignColumn { Name = "name", DataType = "TEXT" }
+                ],
+                PrimaryKeyColumns = ["id"]
+            },
+            TestContext.Current.CancellationToken);
+
+        Assert.True(preview.IsValid, string.Join(" | ", preview.Errors));
+        Assert.Equal(
+            "CREATE TABLE \"gadgets\" (\n"
+            + "    \"id\" INTEGER NOT NULL PRIMARY KEY GENERATED ALWAYS AS IDENTITY (START WITH 100 INCREMENT BY 5),\n"
+            + "    \"name\" TEXT\n"
+            + ");",
+            preview.Sql);
+    }
+
+    [Fact]
+    public async Task PreviewAsync_RejectsInvalidIdentityOptions()
+    {
+        TableDesignerService service = CreateService(new FakeQueryService());
+
+        TableDesignPreview preview = await service.PreviewAsync(
+            new TableDesignRequest
+            {
+                TableName = "bad_gadgets",
+                Columns =
+                [
+                    new TableDesignColumn
+                    {
+                        Name = "id",
+                        DataType = "INTEGER",
+                        IsAutoIncrement = true,
+                        IdentityGeneration = "SOMETIMES",
+                        IdentityIncrement = 0
+                    },
+                    new TableDesignColumn { Name = "other", DataType = "INTEGER", IdentityGeneration = "ALWAYS" },
+                    new TableDesignColumn { Name = "third", DataType = "INTEGER", IdentityStart = 10 }
+                ],
+                PrimaryKeyColumns = ["id"]
+            },
+            TestContext.Current.CancellationToken);
+
+        Assert.False(preview.IsValid);
+        Assert.Contains(preview.Errors, error => error.Contains("ALWAYS or BY DEFAULT", StringComparison.Ordinal));
+        Assert.Contains(preview.Errors, error => error.Contains("identity increment cannot be 0", StringComparison.Ordinal));
+        Assert.Contains(preview.Errors, error => error.Contains("not marked auto-increment", StringComparison.Ordinal));
+        Assert.Contains(preview.Errors, error => error.Contains("without GENERATED ... AS IDENTITY", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task CreateAsync_RunsTheGeneratedScriptThroughTheQueryService()
     {
         FakeQueryService queryService = new()
@@ -464,6 +533,11 @@ public sealed class TableDesignerServiceTests
         public Task<ProcedureMetadata?> GetProcedureAsync(
             string procedureName,
             CancellationToken cancellationToken = default) => Task.FromResult<ProcedureMetadata?>(null);
+
+        public Task<IReadOnlyList<string>> GetSchemasAsync(CancellationToken cancellationToken = default) =>
+
+            Task.FromResult<IReadOnlyList<string>>(["public"]);
+
 
         public Task<IReadOnlyList<SequenceMetadata>> GetSequencesAsync(
             CancellationToken cancellationToken = default) =>

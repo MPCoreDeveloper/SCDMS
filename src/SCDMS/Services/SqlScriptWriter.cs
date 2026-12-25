@@ -101,7 +101,16 @@ public static class SqlScriptWriter
         List<string> primaryKey = [.. table.PrimaryKeyColumns
             .Where(visibleNames.Contains)
             .Distinct(StringComparer.OrdinalIgnoreCase)];
-        string? inlineKey = primaryKey.Count == 1 ? primaryKey[0] : null;
+        TableConstraintMetadata? namedPrimaryKey = table.Constraints.FirstOrDefault(constraint =>
+            string.Equals(constraint.Kind, "PRIMARY KEY", StringComparison.OrdinalIgnoreCase)
+            && constraint.IsDeclaredName
+            && !string.IsNullOrWhiteSpace(constraint.Name));
+        if (primaryKey.Count == 0 && namedPrimaryKey is { Columns.Count: > 0 })
+        {
+            primaryKey = [.. namedPrimaryKey.Columns.Where(visibleNames.Contains)];
+        }
+
+        string? inlineKey = primaryKey.Count == 1 && namedPrimaryKey is null ? primaryKey[0] : null;
         var clauses = new List<string>(columns.Count + 6);
 
         foreach (TableColumnMetadata column in columns)
@@ -114,9 +123,14 @@ public static class SqlScriptWriter
 
             var line = new StringBuilder("    ");
             bool isKeyColumn = primaryKey.Contains(column.Name, StringComparer.OrdinalIgnoreCase);
+            bool isIdentity = column.IsIdentity && column.IsAutoIncrement;
+            long identityStart = column.IdentityStart ?? 1;
+            long identityIncrement = column.IdentityIncrement ?? 1;
             line.Append(dialect.QuoteIdentifier(column.Name))
                 .Append(' ')
-                .Append(dialect.TypeClause(column.DataType, column.IsAutoIncrement));
+                .Append(isIdentity
+                    ? dialect.IdentityTypeClause(column.DataType, identityStart, identityIncrement)
+                    : dialect.TypeClause(column.DataType, column.IsAutoIncrement));
             if (!column.IsNullable || isKeyColumn)
             {
                 line.Append(" NOT NULL");
@@ -130,26 +144,46 @@ public static class SqlScriptWriter
             if (inlineKey is not null && string.Equals(inlineKey, column.Name, StringComparison.OrdinalIgnoreCase))
             {
                 line.Append(" PRIMARY KEY");
-                line.Append(dialect.IdentityAfterPrimaryKey(column.IsAutoIncrement));
+                if (!isIdentity)
+                {
+                    line.Append(dialect.IdentityAfterPrimaryKey(column.IsAutoIncrement));
+                }
+            }
+
+            // SharpCoreDB spells an identity key as GENERATED {ALWAYS|BY DEFAULT} AS IDENTITY (...) after
+            // the key, as its own round-trip script does (2.3.17, issue #874).
+            if (isIdentity && dialect.Id == SqlExportDialect.Ansi)
+            {
+                string generation = string.Equals(column.IdentityGeneration, "ALWAYS", StringComparison.OrdinalIgnoreCase)
+                    ? "ALWAYS"
+                    : "BY DEFAULT";
+                line.Append(" GENERATED ").Append(generation).Append(" AS IDENTITY (START WITH ")
+                    .Append(identityStart.ToString(CultureInfo.InvariantCulture))
+                    .Append(" INCREMENT BY ")
+                    .Append(identityIncrement.ToString(CultureInfo.InvariantCulture))
+                    .Append(')');
             }
 
             AppendDefault(line, column, dialect);
             clauses.Add(line.ToString());
         }
 
-        if (primaryKey.Count > 1)
+        if (primaryKey.Count > 1 || (primaryKey.Count > 0 && namedPrimaryKey is not null))
         {
-            clauses.Add($"    PRIMARY KEY ({JoinIdentifiers(primaryKey, dialect)})");
+            string prefix = namedPrimaryKey is null ? string.Empty : BuildConstraintPrefix(namedPrimaryKey.Name, dialect);
+            clauses.Add($"    {prefix}PRIMARY KEY ({JoinIdentifiers(primaryKey, dialect)})");
         }
 
-        foreach (IReadOnlyList<string> unique in UniqueConstraintColumns(table, columns, visibleNames))
+        foreach ((IReadOnlyList<string> uniqueColumns, string? name) in UniqueConstraintColumns(table, columns, visibleNames))
         {
-            clauses.Add($"    UNIQUE ({JoinIdentifiers(unique, dialect)})");
+            string prefix = name is null ? string.Empty : BuildConstraintPrefix(name, dialect);
+            clauses.Add($"    {prefix}UNIQUE ({JoinIdentifiers(uniqueColumns, dialect)})");
         }
 
-        foreach (string check in CheckExpressions(table))
+        foreach ((string check, string? name) in CheckExpressions(table))
         {
-            clauses.Add($"    CHECK ({dialect.Expression(check)})");
+            string prefix = name is null ? string.Empty : BuildConstraintPrefix(name, dialect);
+            clauses.Add($"    {prefix}CHECK ({dialect.Expression(check)})");
         }
 
         foreach (string foreignKey in ForeignKeyClauses(table, dialect, visibleNames))
@@ -158,16 +192,39 @@ public static class SqlScriptWriter
         }
 
         var builder = new StringBuilder("CREATE TABLE ")
-            .Append(dialect.QuoteIdentifier(table.Name))
+            .Append(dialect.QuoteQualifiedName(table.Name))
             .Append(" (\n");
         for (var index = 0; index < clauses.Count; index++)
         {
             builder.Append(clauses[index]).Append(index == clauses.Count - 1 ? "\n" : ",\n");
         }
 
-        builder.Append(");");
+        builder.Append(')');
+        long? mysqlAutoIncrementStart = dialect.Id == SqlExportDialect.MySql ? FirstIdentityStart(columns) : null;
+        if (mysqlAutoIncrementStart is { } autoIncrementStart)
+        {
+            builder.Append("\nAUTO_INCREMENT = ").Append(autoIncrementStart.ToString(CultureInfo.InvariantCulture));
+        }
+
+        builder.Append(';');
         return builder.ToString();
     }
+
+    private static long? FirstIdentityStart(IReadOnlyList<TableColumnMetadata> columns)
+    {
+        foreach (TableColumnMetadata column in columns)
+        {
+            if (column.IsIdentity && column.IsAutoIncrement && (column.IdentityStart ?? 1) != 1)
+            {
+                return column.IdentityStart ?? 1;
+            }
+        }
+
+        return null;
+    }
+
+    private static string BuildConstraintPrefix(string name, SqlExportDialect dialect) =>
+        $"CONSTRAINT {dialect.QuoteIdentifier(name)} ";
 
     private static void AppendDefault(StringBuilder line, TableColumnMetadata column, SqlExportDialect dialect)
     {
@@ -215,19 +272,40 @@ public static class SqlScriptWriter
         return $"    {name} {typeClause} GENERATED ALWAYS AS ({expression}){storage}";
     }
 
-    private static IEnumerable<IReadOnlyList<string>> UniqueConstraintColumns(
+    private static IEnumerable<(IReadOnlyList<string> Columns, string? Name)> UniqueConstraintColumns(
         TableMetadata table,
         IReadOnlyList<TableColumnMetadata> columns,
         HashSet<string> visibleNames)
     {
+        var declaredNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (TableConstraintMetadata constraint in table.Constraints)
+        {
+            if (!string.Equals(constraint.Kind, "UNIQUE", StringComparison.OrdinalIgnoreCase)
+                || !constraint.IsDeclaredName
+                || string.IsNullOrWhiteSpace(constraint.Name))
+            {
+                continue;
+            }
+
+            List<string> resolvedConstraint = [.. constraint.Columns.Where(visibleNames.Contains)];
+            if (resolvedConstraint.Count > 0)
+            {
+                declaredNames.TryAdd(string.Join("\u0001", resolvedConstraint), constraint.Name);
+            }
+        }
+
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var uniqueSets = new List<IReadOnlyList<string>>();
+        var uniqueSets = new List<(IReadOnlyList<string> Columns, string? Name)>();
         foreach (IReadOnlyList<string> unique in table.UniqueConstraints)
         {
             List<string> resolved = [.. unique.Where(visibleNames.Contains)];
-            if (resolved.Count > 0 && seen.Add(string.Join("\u0001", resolved)))
+            if (resolved.Count > 0)
             {
-                uniqueSets.Add(resolved);
+                string key = string.Join("\u0001", resolved);
+                if (seen.Add(key))
+                {
+                    uniqueSets.Add((resolved, declaredNames.GetValueOrDefault(key)));
+                }
             }
         }
 
@@ -237,7 +315,7 @@ public static class SqlScriptWriter
         {
             if (seen.Add(column.Name))
             {
-                uniqueSets.Add([column.Name]);
+                uniqueSets.Add(([column.Name], declaredNames.GetValueOrDefault(column.Name)));
             }
         }
 
@@ -247,7 +325,7 @@ public static class SqlScriptWriter
     private static string JoinIdentifiers(IReadOnlyList<string> identifiers, SqlExportDialect dialect) =>
         string.Join(", ", identifiers.Select(dialect.QuoteIdentifier));
 
-    private static IEnumerable<string> CheckExpressions(TableMetadata table)
+    private static IEnumerable<(string Expression, string? Name)> CheckExpressions(TableMetadata table)
     {
         foreach (TableConstraintMetadata constraint in table.Constraints)
         {
@@ -259,7 +337,10 @@ public static class SqlScriptWriter
             string expression = NormalizeCheckExpression(constraint.Expression);
             if (expression.Length > 0)
             {
-                yield return expression;
+                string? name = constraint.IsDeclaredName && !string.IsNullOrWhiteSpace(constraint.Name)
+                    ? constraint.Name
+                    : null;
+                yield return (expression, name);
             }
         }
     }
@@ -352,10 +433,15 @@ public static class SqlScriptWriter
                 continue;
             }
 
-            var line = new StringBuilder("    FOREIGN KEY (")
+            string constraintPrefix = constraint.IsDeclaredName && !string.IsNullOrWhiteSpace(constraint.Name)
+                ? BuildConstraintPrefix(constraint.Name, dialect)
+                : string.Empty;
+            var line = new StringBuilder("    ")
+                .Append(constraintPrefix)
+                .Append("FOREIGN KEY (")
                 .Append(JoinIdentifiers(columns, dialect))
                 .Append(") REFERENCES ")
-                .Append(dialect.QuoteIdentifier(constraint.ReferencedTable));
+                .Append(dialect.QuoteQualifiedName(constraint.ReferencedTable));
             List<string> referencedColumns = [.. constraint.ReferencedColumns.Where(static name => !string.IsNullOrWhiteSpace(name))];
             if (referencedColumns.Count > 0)
             {
@@ -424,7 +510,7 @@ public static class SqlScriptWriter
             }
 
             statement.Append("INDEX ").Append(dialect.QuoteIdentifier(name))
-                .Append(" ON ").Append(dialect.QuoteIdentifier(table.Name))
+                .Append(" ON ").Append(dialect.QuoteQualifiedName(table.Name))
                 .Append(" (").Append(JoinIdentifiers(columns, dialect)).Append(");");
             statements.Add(statement.ToString());
         }
@@ -449,7 +535,7 @@ public static class SqlScriptWriter
         {
             return (
                 null,
-                $"-- View {dialect.QuoteIdentifier(view.Name)}: the active connection does not expose its defining SELECT; recreate it from a query tab.");
+                $"-- View {dialect.QuoteQualifiedName(view.Name)}: the active connection does not expose its defining SELECT; recreate it from a query tab.");
         }
 
         bool materialized = view.IsMaterialized;
@@ -457,11 +543,11 @@ public static class SqlScriptWriter
         if (materialized && dialect.Id is not (SqlExportDialect.Ansi or SqlExportDialect.PostgreSql))
         {
             materialized = false;
-            note = $"-- View {dialect.QuoteIdentifier(view.Name)} is a SharpCoreDB materialized view; {dialect.DisplayName} has no materialized views, so it is created as a plain view.";
+            note = $"-- View {dialect.QuoteQualifiedName(view.Name)} is a SharpCoreDB materialized view; {dialect.DisplayName} has no materialized views, so it is created as a plain view.";
         }
 
         string statement = $"CREATE {(materialized ? "MATERIALIZED " : string.Empty)}VIEW "
-            + $"{dialect.QuoteIdentifier(view.Name)} AS {definition};";
+            + $"{dialect.QuoteQualifiedName(view.Name)} AS {definition};";
         return (statement, note);
     }
 
@@ -485,7 +571,7 @@ public static class SqlScriptWriter
         {
             return (
                 null,
-                $"-- Sequence {dialect.QuoteIdentifier(sequence.Name)} is SharpCoreDB-specific; MySQL has no sequences.");
+                $"-- Sequence {dialect.QuoteQualifiedName(sequence.Name)} is SharpCoreDB-specific; MySQL has no sequences.");
         }
 
         string statement = $"CREATE SEQUENCE {dialect.QuoteQualifiedName(sequence.Name)} START WITH "
@@ -497,6 +583,39 @@ public static class SqlScriptWriter
         }
 
         return (statement, null);
+    }
+
+    private static readonly string[] BuiltInSchemas = ["public", "information_schema", "pg_catalog"];
+
+    /// <summary>
+    /// Gets whether a schema is one the engine reports but an export script never creates
+    /// (<c>public</c>, <c>information_schema</c> and <c>pg_catalog</c>).
+    /// </summary>
+    /// <param name="schema">The schema name.</param>
+    /// <returns><see langword="true"/> for a built-in schema.</returns>
+    public static bool IsBuiltInSchema(string schema) =>
+        BuiltInSchemas.Contains(schema, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Builds the <c>CREATE SCHEMA</c> statement for one schema (SharpCoreDB 2.3.17, issue #874). ANSI,
+    /// PostgreSQL and T-SQL share the standard spelling; MySQL treats a schema as a database, so it gets
+    /// a comment instead.
+    /// </summary>
+    /// <param name="schema">The schema name.</param>
+    /// <param name="dialect">The export dialect.</param>
+    /// <returns>The statement, or <see langword="null"/> with a note when the dialect has no schema DDL.</returns>
+    public static (string? Statement, string? Note) BuildSchemaStatement(string schema, SqlExportDialect dialect)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(schema);
+        ArgumentNullException.ThrowIfNull(dialect);
+        if (dialect.Id == SqlExportDialect.MySql)
+        {
+            return (
+                null,
+                $"-- Schema {dialect.QuoteIdentifier(schema)}: MySQL treats a schema as a database; create and select it before importing.");
+        }
+
+        return ($"CREATE SCHEMA {dialect.QuoteIdentifier(schema)};", null);
     }
 
     /// <summary>Builds one <c>INSERT</c> statement for a row.</summary>
@@ -517,10 +636,21 @@ public static class SqlScriptWriter
         ArgumentNullException.ThrowIfNull(dialect);
 
         var builder = new StringBuilder("INSERT INTO ")
-            .Append(dialect.QuoteIdentifier(tableName))
+            .Append(dialect.QuoteQualifiedName(tableName))
             .Append(" (")
             .Append(string.Join(", ", columns.Select(column => dialect.QuoteIdentifier(column.Name))))
-            .Append(") VALUES (");
+            .Append(')');
+        // SharpCoreDB 2.3.17 enforces PostgreSQL's rule for an explicit key of an ALWAYS identity column,
+        // so the ANSI restore script needs the overriding clause; T-SQL uses SET IDENTITY_INSERT and
+        // PostgreSQL is exported as BY DEFAULT.
+        if (dialect.Id == SqlExportDialect.Ansi
+            && columns.Any(static column => column.IsIdentity && column.IsAutoIncrement
+                && string.Equals(column.IdentityGeneration, "ALWAYS", StringComparison.OrdinalIgnoreCase)))
+        {
+            builder.Append(" OVERRIDING SYSTEM VALUE");
+        }
+
+        builder.Append(" VALUES (");
         for (var index = 0; index < columns.Count; index++)
         {
             if (index > 0)
@@ -562,7 +692,7 @@ public static class SqlScriptWriter
 
         return "SELECT "
             + string.Join(", ", columns.Select(column => QuoteSourceIdentifier(column.Name)))
-            + " FROM " + QuoteSourceIdentifier(table.Name)
+            + " FROM " + QuoteQualifiedSourceIdentifier(table.Name)
             + " ORDER BY " + string.Join(", ", orderColumns.Select(QuoteSourceIdentifier));
     }
 
@@ -577,4 +707,13 @@ public static class SqlScriptWriter
 
     private static string QuoteSourceIdentifier(string identifier) =>
         string.Concat("\"", identifier.Replace("\"", "\"\"", StringComparison.Ordinal), "\"");
+
+    /// <summary>Quotes a schema-qualified source name part by part for a SharpCoreDB SELECT (2.3.17).</summary>
+    private static string QuoteQualifiedSourceIdentifier(string name)
+    {
+        int dot = name.IndexOf('.');
+        return dot > 0 && dot < name.Length - 1
+            ? QuoteSourceIdentifier(name[..dot]) + "." + QuoteSourceIdentifier(name[(dot + 1)..])
+            : QuoteSourceIdentifier(name);
+    }
 }

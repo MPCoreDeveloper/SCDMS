@@ -216,6 +216,85 @@ public sealed class MetadataServiceTests
     }
 
     [Fact]
+    public async Task LocalMetadata_ReportsSchemasObjectsAndIdentityOptions()
+    {
+        string databasePath = CreateDatabasePath();
+        try
+        {
+            ServiceCollection services = new();
+            services.AddSharpCoreDB();
+            await using ServiceProvider provider = services.BuildServiceProvider();
+            DatabaseFactory factory = provider.GetRequiredService<DatabaseFactory>();
+
+            await using (var database = await Task.Run(() => factory.CreateWithOptions(
+                databasePath, Password, DatabaseOptions.CreateDirectoryDefault())))
+            {
+                await database.ExecuteSQLAsync("CREATE SCHEMA sales;", TestContext.Current.CancellationToken);
+                await database.ExecuteSQLAsync(
+                    "CREATE TABLE sales.orders (id INTEGER PRIMARY KEY, amount INTEGER);",
+                    TestContext.Current.CancellationToken);
+                await database.ExecuteSQLAsync(
+                    "CREATE SEQUENCE sales.order_seq START WITH 3 INCREMENT BY 2;",
+                    TestContext.Current.CancellationToken);
+                await database.ExecuteSQLAsync(
+                    "CREATE TABLE gadgets (id INTEGER GENERATED ALWAYS AS IDENTITY (START WITH 100 INCREMENT BY 5) PRIMARY KEY, name TEXT);",
+                    TestContext.Current.CancellationToken);
+            }
+
+            MetadataService metadata = new(new FakeConnectionService(CreateSession(databasePath)), factory);
+
+            // SharpCoreDB 2.3.17 lists created and implied schemas (issue #874); built-ins stay.
+            IReadOnlyList<string> schemas = await metadata.GetSchemasAsync(TestContext.Current.CancellationToken);
+            Assert.Contains("public", schemas, StringComparer.OrdinalIgnoreCase);
+            Assert.Contains("sales", schemas, StringComparer.OrdinalIgnoreCase);
+            Assert.Contains("information_schema", schemas, StringComparer.OrdinalIgnoreCase);
+            Assert.True(schemas.Count == schemas.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+
+            // The object list carries a sequence beside tables, views and procedures.
+            IReadOnlyList<DatabaseObjectMetadata> objects =
+                await metadata.GetObjectsAsync(TestContext.Current.CancellationToken);
+            DatabaseObjectMetadata sequenceObject = Assert.Single(
+                objects,
+                item => item.Kind == DatabaseObjectKinds.Sequence && item.Name == "sales.order_seq");
+            Assert.Equal("sales", sequenceObject.Schema);
+            Assert.Equal("order_seq", sequenceObject.LocalName);
+
+            IReadOnlyList<SequenceMetadata> sequences =
+                await metadata.GetSequencesAsync(TestContext.Current.CancellationToken);
+            SequenceMetadata salesSequence = Assert.Single(sequences, item => item.Name == "sales.order_seq");
+            Assert.Equal("sales", salesSequence.Schema);
+            Assert.Equal("order_seq", salesSequence.LocalName);
+            Assert.Equal(3, salesSequence.StartWith);
+            Assert.Equal(2, salesSequence.IncrementBy);
+            Assert.Null(salesSequence.CurrentValue);
+
+            TableMetadata orders = Assert.IsType<TableMetadata>(
+                await metadata.GetTableMetadataAsync("sales.orders", TestContext.Current.CancellationToken));
+            Assert.Equal("sales.orders", orders.Name);
+            Assert.Equal("sales", orders.Schema);
+            Assert.Equal("orders", orders.LocalName);
+            Assert.False(orders.DdlIsApproximate);
+            Assert.Contains("CREATE TABLE sales.orders", orders.Ddl, StringComparison.OrdinalIgnoreCase);
+
+            TableMetadata gadgets = Assert.IsType<TableMetadata>(
+                await metadata.GetTableMetadataAsync("gadgets", TestContext.Current.CancellationToken));
+            TableColumnMetadata identity = Assert.Single(gadgets.Columns, column => column.Name == "id");
+            Assert.True(identity.IsIdentity);
+            Assert.Equal("ALWAYS", identity.IdentityGeneration);
+            Assert.Equal(100, identity.IdentityStart);
+            Assert.Equal(5, identity.IdentityIncrement);
+            Assert.Contains(
+                "GENERATED ALWAYS AS IDENTITY (START WITH 100 INCREMENT BY 5)",
+                gadgets.Ddl,
+                StringComparison.Ordinal);
+        }
+        finally
+        {
+            TryDeleteDirectory(databasePath);
+        }
+    }
+
+    [Fact]
     public async Task LocalMetadata_ReportsDeclaredIndexDefinitions()
     {
         string databasePath = CreateDatabasePath();

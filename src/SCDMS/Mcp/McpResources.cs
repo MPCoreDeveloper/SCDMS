@@ -65,12 +65,14 @@ public sealed class McpResources
     }
 
     [McpServerResource(UriTemplate = McpResourceUris.Schema, Name = "Database schema", MimeType = "application/json")]
-    [Description("A JSON snapshot of all tables, views and stored procedures in the active database, with their columns, constraints and key metadata.")]
+    [Description("A JSON snapshot of all schemas, tables, views, stored procedures and sequences in the active database, with their columns, constraints and key metadata.")]
     public async Task<string> Schema()
     {
         using IServiceScope scope = _services.CreateScope();
         IMetadataService metadata = scope.ServiceProvider.GetRequiredService<IMetadataService>();
         IReadOnlyList<DatabaseObjectMetadata> objects = await metadata.GetObjectsAsync().ConfigureAwait(false);
+        IReadOnlyList<SequenceMetadata> sequences = await metadata.GetSequencesAsync().ConfigureAwait(false);
+        IReadOnlyList<string> schemas = await metadata.GetSchemasAsync().ConfigureAwait(false);
         List<object> snapshot = [];
         foreach (DatabaseObjectMetadata item in objects)
         {
@@ -94,6 +96,29 @@ public sealed class McpResources
                 continue;
             }
 
+            if (string.Equals(item.Kind, DatabaseObjectKinds.Sequence, StringComparison.OrdinalIgnoreCase))
+            {
+                // Sequences carry a start value, an increment and the last handed-out value
+                // (SharpCoreDB 2.3.17, issue #874).
+                SequenceMetadata? sequence = sequences.FirstOrDefault(candidate =>
+                    string.Equals(candidate.Name, item.Name, StringComparison.OrdinalIgnoreCase));
+                if (sequence is not null)
+                {
+                    snapshot.Add(new
+                    {
+                        name = sequence.Name,
+                        kind = "sequence",
+                        schema = sequence.Schema,
+                        localName = sequence.LocalName,
+                        startWith = sequence.StartWith,
+                        incrementBy = sequence.IncrementBy,
+                        currentValue = sequence.CurrentValue
+                    });
+                }
+
+                continue;
+            }
+
             TableMetadata? info = await metadata.GetTableMetadataAsync(item.Name).ConfigureAwait(false);
             if (info is null)
             {
@@ -104,6 +129,8 @@ public sealed class McpResources
             {
                 name = info.Name,
                 kind = info.IsView ? "view" : "table",
+                schema = info.Schema,
+                localName = info.LocalName,
                 materialized = info.IsMaterialized,
                 definition = info.Definition,
                 indexes = info.IndexDefinitions,
@@ -118,13 +145,17 @@ public sealed class McpResources
                     unique = column.IsUnique,
                     generated = column.IsGenerated,
                     generationExpression = column.GenerationExpression,
+                    generatedStorage = column.GeneratedStorage,
                     identity = column.IsIdentity,
-                    identityGeneration = column.IdentityGeneration
+                    identityGeneration = column.IdentityGeneration,
+                    identityStart = column.IdentityStart,
+                    identityIncrement = column.IdentityIncrement
                 }),
                 constraints = info.Constraints.Select(constraint => new
                 {
                     name = constraint.Name,
                     kind = constraint.Kind,
+                    declaredName = constraint.IsDeclaredName,
                     columns = constraint.Columns,
                     expression = constraint.Expression,
                     referencedTable = constraint.ReferencedTable,
@@ -135,7 +166,7 @@ public sealed class McpResources
             });
         }
 
-        return JsonSerializer.Serialize(new { objectCount = snapshot.Count, objects = snapshot }, JsonOptions);
+        return JsonSerializer.Serialize(new { schemas, objectCount = snapshot.Count, objects = snapshot }, JsonOptions);
     }
 
     [McpServerResource(UriTemplate = McpResourceUris.Backups, Name = "Database backups", MimeType = "application/json")]

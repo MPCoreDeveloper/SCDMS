@@ -105,11 +105,12 @@ public sealed class TableDesignerService(
     {
         List<string> errors = [];
 
-        // Tables and views share the namespace an index name also lives in; procedures do not.
+        // Tables and views share the namespace an index name also lives in; procedures and sequences do not.
         var existingNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (DatabaseObjectMetadata item in await _metadataService.GetObjectsAsync(cancellationToken).ConfigureAwait(false))
         {
-            if (!string.Equals(item.Kind, DatabaseObjectKinds.Procedure, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(item.Kind, DatabaseObjectKinds.Procedure, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(item.Kind, DatabaseObjectKinds.Sequence, StringComparison.OrdinalIgnoreCase))
             {
                 existingNames.Add(item.Name);
             }
@@ -244,6 +245,43 @@ public sealed class TableDesignerService(
                 }
             }
 
+            string? identityGeneration = null;
+            long? identityStart = null;
+            long? identityIncrement = null;
+            string rawIdentityGeneration = (column.IdentityGeneration ?? string.Empty).Trim().ToUpperInvariant();
+            if (rawIdentityGeneration.Length > 0)
+            {
+                if (rawIdentityGeneration is "ALWAYS" or "BY DEFAULT")
+                {
+                    identityGeneration = rawIdentityGeneration;
+                }
+                else
+                {
+                    errors.Add(
+                        $"Column '{name}' identity generation '{(column.IdentityGeneration ?? string.Empty).Trim()}' "
+                        + "is not supported. Use ALWAYS or BY DEFAULT.");
+                    identityGeneration = "BY DEFAULT";
+                }
+
+                if (!column.IsAutoIncrement)
+                {
+                    errors.Add($"Column '{name}' declares identity generation but is not marked auto-increment.");
+                }
+
+                identityStart = column.IdentityStart ?? 1;
+                identityIncrement = column.IdentityIncrement ?? 1;
+                if (identityIncrement == 0)
+                {
+                    errors.Add($"Column '{name}' identity increment cannot be 0.");
+                    identityIncrement = 1;
+                }
+            }
+            else if (column.IdentityStart is not null || column.IdentityIncrement is not null)
+            {
+                errors.Add(
+                    $"Column '{name}' sets identity start or increment without GENERATED ... AS IDENTITY generation.");
+            }
+
             columns.Add(new NormalizedColumn
             {
                 Name = name,
@@ -254,7 +292,10 @@ public sealed class TableDesignerService(
                 Default = defaultFragment,
                 Check = checkFragment,
                 GeneratedExpression = generatedExpression,
-                GeneratedStorage = generatedStorage
+                GeneratedStorage = generatedStorage,
+                IdentityGeneration = identityGeneration,
+                IdentityStart = identityStart,
+                IdentityIncrement = identityIncrement
             });
         }
 
@@ -726,7 +767,20 @@ public sealed class TableDesignerService(
 
             if (column.IsAutoIncrement)
             {
-                line.Append(" AUTOINCREMENT");
+                if (column.IdentityGeneration is not null)
+                {
+                    line.Append(" GENERATED ")
+                        .Append(column.IdentityGeneration)
+                        .Append(" AS IDENTITY (START WITH ")
+                        .Append((column.IdentityStart ?? 1).ToString(CultureInfo.InvariantCulture))
+                        .Append(" INCREMENT BY ")
+                        .Append((column.IdentityIncrement ?? 1).ToString(CultureInfo.InvariantCulture))
+                        .Append(')');
+                }
+                else
+                {
+                    line.Append(" AUTOINCREMENT");
+                }
             }
 
             if (column.Default is not null)
@@ -826,6 +880,12 @@ public sealed class TableDesignerService(
         public string? GeneratedExpression { get; init; }
 
         public string? GeneratedStorage { get; init; }
+
+        public string? IdentityGeneration { get; init; }
+
+        public long? IdentityStart { get; init; }
+
+        public long? IdentityIncrement { get; init; }
     }
 
     private sealed record class NormalizedForeignKey

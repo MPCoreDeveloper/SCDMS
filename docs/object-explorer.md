@@ -6,11 +6,11 @@ Studio exposes a read-only catalog view of the active connection.
 
 - The tree is populated from `GET /api/catalog/objects` and refreshes after each terminal execution,
   so tables, views and procedures created/dropped by the current session appear without a page reload.
-- Each item is tagged `kind` = `table`, `view` or `procedure`; views and procedures get their own icon
-  and a `view`/`procedure` badge.
+- Each item is tagged `kind` = `table`, `view`, `procedure` or `sequence`; views, procedures and sequences get their own icon
+  and a `view`/`procedure`/`sequence` badge.
 - The existing sidebar filter still applies after each refresh.
 - Clicking an object opens the inspector; double-clicking opens and runs a 100-row preview (a
-  procedure has no rows, so its inspector opens instead).
+  procedure or sequence has no rows, so its inspector opens instead).
 - While the Data activity is active, clicking a table loads its bounded preview with staged editing instead.
 - The current selection is highlighted.
 
@@ -18,7 +18,7 @@ Studio exposes a read-only catalog view of the active connection.
 
 `GET /api/catalog/inspect?name=…` returns:
 
-- object name and `kind` (`table`/`view`);
+- object name, `kind` (`table`/`view`) and `schema`/`localName` (SharpCoreDB 2.3.17, issue #874);
 - for a view: its defining `SELECT` when the active route exposes it;
 - columns with data type, nullability, hidden flag and primary/unique/auto-increment metadata, plus
   computed columns (`generationExpression`, `generatedStorage`) and `GENERATED AS IDENTITY` columns
@@ -33,6 +33,10 @@ Studio exposes a read-only catalog view of the active connection.
 A stored procedure is described by its own route, `GET /api/catalog/procedure?name=…`, because it has
 no columns, key or row locator: it returns the declared parameters (`IN`/`OUT`/`INOUT`), the engine's
 body and the rebuilt `CREATE PROCEDURE` script (SharpCoreDB 2.3.11, issue #658).
+
+A sequence is described by `GET /api/catalog/sequence?name=...` (SharpCoreDB 2.3.17, issue #874): its
+schema, declared `START WITH` / `INCREMENT BY`, the last handed-out value (`null` before the first
+`NEXT VALUE FOR`) and the `CREATE SEQUENCE` script.
 
 The inspector offers:
 

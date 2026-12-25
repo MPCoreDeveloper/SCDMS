@@ -99,13 +99,15 @@ public sealed class CapabilityContractBuilder
             GeneratedColumnsReason(isServer)),
         Feature("schema.metadata", CapabilityState.Available, CapabilityState.Available, MetadataReason(isServer)),
         Feature("schema.sequences", CapabilityState.Available, CapabilityState.Available, SequencesReason(isServer)),
+        Feature("schema.schemas", CapabilityState.Available, CapabilityState.Available, SchemasReason(isServer)),
         Feature(
             "schema.design",
             CapabilityState.Available,
             CapabilityState.Available,
             "The table designer builds CREATE TABLE and CREATE INDEX DDL from typed columns, generated "
-            + "columns, keys, CHECK expressions, foreign keys and indexes, previews the script and runs it "
-            + "through the normal execution path; altering an existing table stays in a query tab."),
+            + "columns, identity columns (ALWAYS or BY DEFAULT with START WITH and INCREMENT BY), keys, "
+            + "CHECK expressions, foreign keys and indexes, previews the script and runs it through the "
+            + "normal execution path; altering an existing table stays in a query tab."),
         Feature("data.browse", engineSqlState, CapabilityState.Available, "The Data activity shows a bounded, sorted table preview with typed filters and offset paging."),
         Feature(
             "data.edit",
@@ -117,7 +119,9 @@ public sealed class CapabilityContractBuilder
             CapabilityState.Available,
             CapabilityState.Available,
             "The SQL File dialog exports the whole database as a SQL script in ANSI, T-SQL, PostgreSQL or "
-            + "MySQL dialect (schema and/or data, one INSERT per row, streamed from a spool file)."),
+            + "MySQL dialect (CREATE SCHEMA, CREATE SEQUENCE, tables in foreign-key order with declared "
+            + "constraint names, computed and identity columns, indexes, views, procedures and/or data "
+            + "as one INSERT per row, streamed from a spool file)."),
         Feature(
             "data.sql-import",
             CapabilityState.Available,
@@ -220,12 +224,22 @@ public sealed class CapabilityContractBuilder
     /// <summary>
     /// SharpCoreDB 2.3.17 exposes sequences through <c>IMetadataProvider.GetSequences</c>,
     /// <c>information_schema.sequences</c> and gRPC <c>GetSchema</c> (<c>include_sequences</c>, issue #874).
-    /// The studio scripts them in the SQL export and lists them through MCP; the object explorer has no
-    /// sequence inspector yet.
+    /// The studio lists them in the object explorer with an inspector, scripts them in the SQL export
+    /// and lists them through MCP.
     /// </summary>
     private static string SequencesReason(bool isServer) => isServer
-        ? "SharpCoreDB 2.3.17 reports sequences over gRPC GetSchema (include_sequences) with their schema, start value, increment and last value; the SQL export writes CREATE SEQUENCE and MCP lists them. An older server reports none."
-        : "SharpCoreDB 2.3.17 reports sequences through IMetadataProvider.GetSequences (and information_schema.sequences) with their schema, start value, increment and last value; the SQL export writes CREATE SEQUENCE and MCP lists them. An older engine reports none.";
+        ? "SharpCoreDB 2.3.17 reports sequences over gRPC GetSchema (include_sequences) with their schema, start value, increment and last value; the object explorer opens a sequence inspector, the SQL export writes CREATE SEQUENCE and MCP lists them. An older server reports none."
+        : "SharpCoreDB 2.3.17 reports sequences through IMetadataProvider.GetSequences (and information_schema.sequences) with their schema, start value, increment and last value; the object explorer opens a sequence inspector, the SQL export writes CREATE SEQUENCE and MCP lists them. An older engine reports none.";
+
+    /// <summary>
+    /// SharpCoreDB 2.3.17 reports schemas through <c>IMetadataProvider.GetSchemas</c>,
+    /// <c>information_schema.schemata</c> and gRPC <c>GetSchema</c> (<c>SchemaResponse.schemas</c> and
+    /// <c>TableSchema.schema_name</c>, issue #874). The studio shows the schema in the inspector and
+    /// writes <c>CREATE SCHEMA</c> with part-by-part quoted names in the SQL export.
+    /// </summary>
+    private static string SchemasReason(bool isServer) => isServer
+        ? "SharpCoreDB 2.3.17 reports every schema over gRPC GetSchema (SchemaResponse.schemas and TableSchema.schema_name); the studio shows the schema in the inspector and writes CREATE SCHEMA with part-by-part quoted names in the SQL export."
+        : "SharpCoreDB 2.3.17 reports every schema through IMetadataProvider.GetSchemas (and information_schema.schemata); the studio shows the schema in the inspector and writes CREATE SCHEMA with part-by-part quoted names in the SQL export.";
 
     /// <summary>
     /// Both routes exist since SharpCoreDB 2.3.11: the embedded <c>DatabaseFactory.CreateBackup</c>

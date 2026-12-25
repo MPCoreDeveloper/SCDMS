@@ -1046,6 +1046,10 @@ public sealed class BrowserSmokeTests : IAsyncLifetime
         await page.Locator("#scdb-sql-editor").FillAsync(
             "CREATE TABLE e2e_rows (id INTEGER PRIMARY KEY, label TEXT);"
             + "INSERT INTO e2e_rows (id, label) VALUES (1, 'alpha');"
+            + "CREATE SCHEMA e2e_sales;"
+            + "CREATE SEQUENCE e2e_sales.e2e_seq START WITH 10 INCREMENT BY 5;"
+            + "CREATE TABLE e2e_sales.e2e_items (id INTEGER GENERATED ALWAYS AS IDENTITY (START WITH 100 INCREMENT BY 5) PRIMARY KEY, "
+            + "qty INTEGER, total INTEGER GENERATED ALWAYS AS (qty * 2) STORED);"
             + "CREATE PROCEDURE e2e_seed @id INTEGER, @note TEXT OUT "
             + "BEGIN INSERT INTO e2e_rows (id, label) VALUES (@id, 'seeded'); END;");
         await page.Locator("#studio-run").ClickAsync();
@@ -1068,6 +1072,41 @@ public sealed class BrowserSmokeTests : IAsyncLifetime
         string inspector = await page.Locator("#studio-inspector-body").InnerTextAsync();
         Assert.Contains("@id", inspector, StringComparison.Ordinal);
         Assert.Contains("OUT", inspector, StringComparison.Ordinal);
+
+        // Sequences join the object tree with their own icon, badge and inspector (SharpCoreDB 2.3.17).
+        ILocator sequence = page.Locator("#studio-table-list button[data-studio-kind='sequence']");
+        await sequence.WaitForAsync(new LocatorWaitForOptions
+        {
+            State = WaitForSelectorState.Visible
+        });
+        string sequenceButton = await sequence.InnerTextAsync();
+        Assert.Contains("e2e_sales.e2e_seq", sequenceButton, StringComparison.Ordinal);
+        Assert.Contains("sequence", sequenceButton, StringComparison.OrdinalIgnoreCase);
+        await sequence.ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-inspector-body')?.textContent?.includes('CREATE SEQUENCE') === true");
+        string sequenceInspector = await page.Locator("#studio-inspector-body").InnerTextAsync();
+        Assert.Contains("schema e2e_sales", sequenceInspector, StringComparison.Ordinal);
+        Assert.Contains("START WITH 10", sequenceInspector, StringComparison.Ordinal);
+        Assert.Contains("INCREMENT BY 5", sequenceInspector, StringComparison.Ordinal);
+        Assert.Contains("last value not used yet", sequenceInspector, StringComparison.Ordinal);
+
+        // A schema-qualified table reports its schema, generated column and identity options.
+        ILocator schemaTable = page.Locator("#studio-table-list button[data-studio-table='e2e_sales.e2e_items']");
+        await schemaTable.WaitForAsync(new LocatorWaitForOptions
+        {
+            State = WaitForSelectorState.Visible
+        });
+        await schemaTable.ClickAsync();
+        await page.WaitForFunctionAsync(
+            "() => document.getElementById('studio-inspector-body')?.textContent?.includes('schema e2e_sales') === true"
+            + " && document.getElementById('studio-inspector-body')?.textContent?.includes('Identity columns:') === true");
+        string tableInspector = await page.Locator("#studio-inspector-body").InnerTextAsync();
+        Assert.Contains("Generated columns: total AS (qty * 2) STORED", tableInspector, StringComparison.Ordinal);
+        Assert.Contains(
+            "Identity columns: id ALWAYS (START WITH 100 INCREMENT BY 5)",
+            tableInspector,
+            StringComparison.Ordinal);
 
         // The Data activity must not offer a procedure: it has no columns, key or row locator.
         await page.Locator("[data-studio-mode-target='data']").ClickAsync();

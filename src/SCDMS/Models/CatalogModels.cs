@@ -3,12 +3,46 @@ namespace Scdms.Models;
 /// <summary>Lightweight searchable object returned by Open Anything.</summary>
 public sealed record class CatalogObjectInfo
 {
-    /// <summary><c>table</c>, <c>view</c> or <c>procedure</c>.</summary>
+    /// <summary><c>table</c>, <c>view</c>, <c>procedure</c> or <c>sequence</c>.</summary>
     public string Kind { get; init; } = "table";
 
     public required string Name { get; init; }
 
+    /// <summary>The schema the object lives in; <c>public</c> when the name is unqualified (2.3.17).</summary>
+    public string Schema => QualifiedNames.Split(Name).Schema;
+
+    /// <summary>The name within <see cref="Schema"/>.</summary>
+    public string LocalName => QualifiedNames.Split(Name).LocalName;
+
     public string? Detail { get; init; }
+}
+
+/// <summary>
+/// Inspector payload for one sequence (SharpCoreDB 2.3.17, issue #874): declared start/increment,
+/// the last handed-out value and its <c>CREATE SEQUENCE</c> script.
+/// </summary>
+public sealed record class CatalogSequenceDetails
+{
+    public required string Name { get; init; }
+
+    public string Kind => DatabaseObjectKinds.Sequence;
+
+    /// <summary>The schema the sequence lives in; <c>public</c> when the name is unqualified.</summary>
+    public string Schema => QualifiedNames.Split(Name).Schema;
+
+    /// <summary>The name within <see cref="Schema"/>.</summary>
+    public string LocalName => QualifiedNames.Split(Name).LocalName;
+
+    public long StartWith { get; init; } = 1;
+
+    public long IncrementBy { get; init; } = 1;
+
+    /// <summary>The value last handed out, or <see langword="null"/> before the first <c>NEXT VALUE FOR</c>.</summary>
+    public long? CurrentValue { get; init; }
+
+    public required string Ddl { get; init; }
+
+    public bool DdlIsApproximate { get; init; }
 }
 
 /// <summary>
@@ -38,6 +72,12 @@ public sealed record class CatalogTableDetails
 
     /// <summary><see cref="DatabaseObjectKinds.Table"/> or <see cref="DatabaseObjectKinds.View"/>.</summary>
     public string Kind { get; init; } = DatabaseObjectKinds.Table;
+
+    /// <summary>The schema the table or view lives in; <c>public</c> when the name is unqualified (2.3.17).</summary>
+    public string Schema => QualifiedNames.Split(Name).Schema;
+
+    /// <summary>The name within <see cref="Schema"/>.</summary>
+    public string LocalName => QualifiedNames.Split(Name).LocalName;
 
     public bool IsView => string.Equals(Kind, DatabaseObjectKinds.View, StringComparison.OrdinalIgnoreCase);
 

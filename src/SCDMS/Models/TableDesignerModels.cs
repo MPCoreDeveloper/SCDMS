@@ -60,6 +60,19 @@ public sealed record class TableDesignColumn
 
     /// <summary><c>STORED</c> or <c>VIRTUAL</c>; defaults to <c>VIRTUAL</c> when <see cref="GeneratedExpression"/> is set.</summary>
     public string? GeneratedStorage { get; init; }
+
+    /// <summary>
+    /// <c>ALWAYS</c> or <c>BY DEFAULT</c> for a <c>GENERATED … AS IDENTITY (START WITH n INCREMENT BY m)</c>
+    /// key column (SharpCoreDB 2.3.17). <see langword="null"/> leaves a plain <c>AUTOINCREMENT</c> key.
+    /// Requires <see cref="IsAutoIncrement"/> on the single INTEGER/BIGINT primary-key column.
+    /// </summary>
+    public string? IdentityGeneration { get; init; }
+
+    /// <summary>The identity column's <c>START WITH</c> value; defaults to 1 when omitted.</summary>
+    public long? IdentityStart { get; init; }
+
+    /// <summary>The identity column's <c>INCREMENT BY</c> value; defaults to 1 when omitted and must not be 0.</summary>
+    public long? IdentityIncrement { get; init; }
 }
 
 /// <summary>One designed foreign key from a column of the new table to an existing table.</summary>

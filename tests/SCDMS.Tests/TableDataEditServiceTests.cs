@@ -1021,6 +1021,11 @@ public sealed class TableDataEditServiceTests
             string procedureName,
             CancellationToken cancellationToken = default) => Task.FromResult<ProcedureMetadata?>(null);
 
+        public Task<IReadOnlyList<string>> GetSchemasAsync(CancellationToken cancellationToken = default) =>
+
+            Task.FromResult<IReadOnlyList<string>>(["public"]);
+
+
         public Task<IReadOnlyList<SequenceMetadata>> GetSequencesAsync(
             CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<SequenceMetadata>>([]);
@@ -1056,6 +1061,11 @@ public sealed class TableDataEditServiceTests
         public Task<ProcedureMetadata?> GetProcedureAsync(
             string procedureName,
             CancellationToken cancellationToken = default) => Task.FromResult<ProcedureMetadata?>(null);
+
+        public Task<IReadOnlyList<string>> GetSchemasAsync(CancellationToken cancellationToken = default) =>
+
+            Task.FromResult<IReadOnlyList<string>>(["public"]);
+
 
         public Task<IReadOnlyList<SequenceMetadata>> GetSequencesAsync(
             CancellationToken cancellationToken = default) =>

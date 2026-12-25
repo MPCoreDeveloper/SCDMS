@@ -36,12 +36,46 @@ public sealed class CatalogService(IMetadataService metadataService) : ICatalogS
     private static string ToCatalogKind(DatabaseObjectMetadata item) =>
         string.Equals(item.Kind, DatabaseObjectKinds.Procedure, StringComparison.OrdinalIgnoreCase)
             ? "procedure"
-            : item.IsView ? "view" : "table";
+            : string.Equals(item.Kind, DatabaseObjectKinds.Sequence, StringComparison.OrdinalIgnoreCase)
+                ? "sequence"
+                : item.IsView ? "view" : "table";
 
     private static string ToCatalogDetail(DatabaseObjectMetadata item) =>
         string.Equals(item.Kind, DatabaseObjectKinds.Procedure, StringComparison.OrdinalIgnoreCase)
             ? "Stored procedure"
-            : item.IsView ? "View" : "Table";
+            : string.Equals(item.Kind, DatabaseObjectKinds.Sequence, StringComparison.OrdinalIgnoreCase)
+                ? "Sequence"
+                : item.IsView ? "View" : "Table";
+
+    public async Task<CatalogSequenceDetails?> InspectSequenceAsync(
+        string sequenceName,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sequenceName);
+
+        IReadOnlyList<SequenceMetadata> sequences = await _metadataService
+            .GetSequencesAsync(cancellationToken)
+            .ConfigureAwait(false);
+        SequenceMetadata? sequence = sequences.FirstOrDefault(candidate =>
+            string.Equals(candidate.Name, sequenceName, StringComparison.OrdinalIgnoreCase));
+        if (sequence is null)
+        {
+            return null;
+        }
+
+        return new CatalogSequenceDetails
+        {
+            Name = sequence.Name,
+            StartWith = sequence.StartWith,
+            IncrementBy = sequence.IncrementBy,
+            CurrentValue = sequence.CurrentValue,
+            Ddl = SqlScriptWriter.BuildSequenceStatement(
+                sequence,
+                SqlExportDialect.Parse(SqlExportDialect.Ansi)).Statement
+                ?? string.Empty,
+            DdlIsApproximate = false
+        };
+    }
 
     public async Task<CatalogTableDetails?> InspectAsync(
         string tableName,

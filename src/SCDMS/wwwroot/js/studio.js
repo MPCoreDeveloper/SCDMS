@@ -680,17 +680,20 @@
         }
         catalogObjects.forEach(objectInfo => {
             const kindLabel = objectInfo.kind === 'view' ? 'View'
-                : objectInfo.kind === 'procedure' ? 'Procedure' : 'Table';
+                : objectInfo.kind === 'procedure' ? 'Procedure'
+                : objectInfo.kind === 'sequence' ? 'Sequence' : 'Table';
             commands.push({
                 label: `Open ${kindLabel}: ${objectInfo.name}`,
                 hint: kindLabel,
                 action: () => (objectInfo.kind === 'procedure'
                     ? inspectProcedure(objectInfo.name)
-                    : inspectTable(objectInfo.name))
+                    : objectInfo.kind === 'sequence'
+                        ? inspectSequence(objectInfo.name)
+                        : inspectTable(objectInfo.name))
             });
 
-            if (objectInfo.kind !== 'procedure') {
-                // A procedure has no rows: only tables and views get a data command.
+            if (objectInfo.kind !== 'procedure' && objectInfo.kind !== 'sequence') {
+                // A procedure or sequence has no rows: only tables and views get a data command.
                 commands.push({
                     label: `Browse Data: ${objectInfo.name}`,
                     hint: 'Read-only',
@@ -930,6 +933,14 @@
             return icon;
         }
 
+        if (kind === 'sequence') {
+            // A sequence is a running counter: a rising step, not a grid.
+            const step = document.createElementNS(svgNs, 'path');
+            step.setAttribute('d', 'M1.5 11h2.5V8h2.5V5h2.5V2h2.5');
+            icon.appendChild(step);
+            return icon;
+        }
+
         const grid = document.createElementNS(svgNs, 'rect');
         grid.setAttribute('x', '1');
         grid.setAttribute('y', '2');
@@ -957,7 +968,8 @@
             button.dataset.studioKind = kind;
             button.title = kind === 'view'
                 ? `${objectInfo.name} (view)`
-                : kind === 'procedure' ? `${objectInfo.name} (stored procedure)` : objectInfo.name;
+                : kind === 'procedure' ? `${objectInfo.name} (stored procedure)`
+                    : kind === 'sequence' ? `${objectInfo.name} (sequence)` : objectInfo.name;
 
             button.appendChild(createTreeIcon(kind));
             button.appendChild(element('span', 'studio-truncate', objectInfo.name));
@@ -1020,7 +1032,7 @@
         inspectorBody.appendChild(element(
             'div',
             'studio-inspector__meta',
-            `${isView ? 'view' : 'table'} · ${details.columns?.length ?? 0} columns · ${details.indexes?.length ?? 0} indexes · ${details.triggers?.length ?? 0} triggers · ${keySummary}`));
+            `schema ${details.schema || 'public'} · ${isView ? 'view' : 'table'} · ${details.columns?.length ?? 0} columns · ${details.indexes?.length ?? 0} indexes · ${details.triggers?.length ?? 0} triggers · ${keySummary}`));
 
         if (isView) {
             inspectorBody.appendChild(element(
@@ -1091,6 +1103,14 @@
                     + (column.generatedStorage ? ` ${column.generatedStorage}` : ''))
                 .join(', ');
             inspectorBody.appendChild(element('div', 'studio-inspector__meta', `Generated columns: ${summary}`));
+        }
+        const identityColumns = columns.filter(column => column.isIdentity);
+        if (identityColumns.length > 0) {
+            const summary = identityColumns
+                .map(column => `${column.name} ${column.identityGeneration || 'BY DEFAULT'}`
+                    + ` (START WITH ${column.identityStart ?? 1} INCREMENT BY ${column.identityIncrement ?? 1})`)
+                .join(', ');
+            inspectorBody.appendChild(element('div', 'studio-inspector__meta', `Identity columns: ${summary}`));
         }
     }
 
@@ -1265,6 +1285,69 @@
         inspectorBody.appendChild(actions);
 
         appendProcedureParameters(inspectorBody, parameters);
+        if (details.ddlIsApproximate) {
+            inspectorBody.appendChild(element(
+                'div',
+                'studio-inspector__warning',
+                'The script is approximate: the active metadata route returned no complete definition.'));
+        }
+        inspectorBody.appendChild(element('pre', 'studio-inspector__ddl', details.ddl || 'No DDL available.'));
+    }
+
+    /** Shows a sequence: start, increment, last handed-out value and its CREATE SEQUENCE (SharpCoreDB 2.3.17). */
+    async function inspectSequence(sequenceName) {
+        if (!inspector || !inspectorBody) {
+            return;
+        }
+        selectedTableName = sequenceName;
+        selectTableButton(sequenceName);
+        inspector.hidden = false;
+        inspectorBody.replaceChildren(element('div', 'studio-inspector__meta', 'Loading sequence…'));
+        try {
+            const response = await fetch(`/api/catalog/sequence?name=${encodeURIComponent(sequenceName)}`, {
+                credentials: 'same-origin',
+                cache: 'no-store',
+                headers: { Accept: 'application/json' }
+            });
+            if (!response.ok) {
+                throw new Error(await readError(response));
+            }
+            renderSequenceInspector(await response.json());
+        } catch (error) {
+            inspectorBody.replaceChildren(element(
+                'div',
+                'studio-inspector__warning',
+                error instanceof Error ? error.message : 'Could not load the sequence.'));
+        }
+    }
+
+    function renderSequenceInspector(details) {
+        if (!inspector || !inspectorBody) {
+            return;
+        }
+        inspector.hidden = false;
+        inspectorBody.replaceChildren();
+
+        const title = element('h3', 'studio-inspector__title', details.name);
+        title.appendChild(element('span', 'studio-tree__kind', 'sequence'));
+        inspectorBody.appendChild(title);
+
+        const currentValue = details.currentValue === null || details.currentValue === undefined
+            ? 'not used yet'
+            : String(details.currentValue);
+        inspectorBody.appendChild(element(
+            'div',
+            'studio-inspector__meta',
+            `schema ${details.schema || 'public'} · START WITH ${details.startWith ?? 1}`
+            + ` · INCREMENT BY ${details.incrementBy ?? 1} · last value ${currentValue}`));
+
+        const actions = element('div', 'studio-inspector__actions');
+        actions.appendChild(addInspectorAction(
+            'Open script',
+            'studio-button--primary',
+            () => openTableDdl(details.name, details.ddl)));
+        inspectorBody.appendChild(actions);
+
         if (details.ddlIsApproximate) {
             inspectorBody.appendChild(element(
                 'div',
@@ -2962,9 +3045,13 @@
             const tableName = button.dataset.studioTable || '';
             const kind = button.dataset.studioKind || 'table';
             if (studioMode === 'data') {
-                if (kind === 'procedure') {
-                    // A stored procedure has no rows to page or edit; keep the inspector as the target.
-                    void inspectProcedure(tableName);
+                if (kind === 'procedure' || kind === 'sequence') {
+                    // A stored procedure or sequence has no rows to page or edit; keep the inspector as the target.
+                    if (kind === 'sequence') {
+                        void inspectSequence(tableName);
+                    } else {
+                        void inspectProcedure(tableName);
+                    }
                     return;
                 }
                 if (!confirmDataNavigation()) {
@@ -2982,6 +3069,10 @@
                 void inspectProcedure(tableName);
                 return;
             }
+            if (kind === 'sequence') {
+                void inspectSequence(tableName);
+                return;
+            }
             void inspectTable(tableName);
         });
         tableList.addEventListener('dblclick', event => {
@@ -2990,9 +3081,14 @@
                 return;
             }
             const tableName = button.dataset.studioTable || '';
-            if ((button.dataset.studioKind || 'table') === 'procedure') {
-                // A SELECT against a procedure would just fail, so open its script instead.
-                void inspectProcedure(tableName);
+            const doubleClickKind = button.dataset.studioKind || 'table';
+            if (doubleClickKind === 'procedure' || doubleClickKind === 'sequence') {
+                // A SELECT against a procedure or sequence would just fail, so open its script instead.
+                if (doubleClickKind === 'sequence') {
+                    void inspectSequence(tableName);
+                } else {
+                    void inspectProcedure(tableName);
+                }
                 return;
             }
             previewTable(tableName, 100);
@@ -3585,7 +3681,10 @@
             defaultValue: settings.defaultValue || '',
             check: settings.check || '',
             generatedExpression: settings.generatedExpression || '',
-            generatedStorage: settings.generatedStorage === 'STORED' ? 'STORED' : 'VIRTUAL'
+            generatedStorage: settings.generatedStorage === 'STORED' ? 'STORED' : 'VIRTUAL',
+            identityGeneration: settings.identityGeneration || '',
+            identityStart: settings.identityStart ?? '',
+            identityIncrement: settings.identityIncrement ?? ''
         };
     }
 
@@ -3623,7 +3722,14 @@
                 default: column.defaultValue.trim() === '' ? null : column.defaultValue,
                 check: column.check.trim() === '' ? null : column.check,
                 generatedExpression: column.generatedExpression.trim() === '' ? null : column.generatedExpression,
-                generatedStorage: column.generatedExpression.trim() === '' ? null : column.generatedStorage
+                generatedStorage: column.generatedExpression.trim() === '' ? null : column.generatedStorage,
+                identityGeneration: column.identityGeneration.trim() === '' ? null : column.identityGeneration,
+                identityStart: column.identityStart === '' || column.identityStart === null || column.identityStart === undefined
+                    ? null
+                    : Number(column.identityStart),
+                identityIncrement: column.identityIncrement === '' || column.identityIncrement === null || column.identityIncrement === undefined
+                    ? null
+                    : Number(column.identityIncrement)
             })),
             primaryKeyColumns: designerColumns
                 .filter(column => column.isPrimaryKey)
@@ -3752,6 +3858,46 @@
                 scheduleDesignerPreview();
             });
             row.appendChild(generatedStorageSelect);
+
+            const identitySelect = element('select', 'scdb-input');
+            identitySelect.title = 'GENERATED {ALWAYS|BY DEFAULT} AS IDENTITY; only for an AUTOINCREMENT key';
+            identitySelect.setAttribute('aria-label', `Column ${index + 1} identity generation`);
+            [['', 'not identity'], ['ALWAYS', 'ALWAYS'], ['BY DEFAULT', 'BY DEFAULT']].forEach(([value, label]) => {
+                const option = document.createElement('option');
+                option.value = value;
+                option.textContent = label;
+                identitySelect.appendChild(option);
+            });
+            identitySelect.value = column.identityGeneration;
+            identitySelect.addEventListener('change', () => {
+                column.identityGeneration = identitySelect.value;
+                scheduleDesignerPreview();
+            });
+            row.appendChild(identitySelect);
+
+            const identityStartInput = element('input', 'scdb-input scdb-mono');
+            identityStartInput.type = 'number';
+            identityStartInput.value = column.identityStart;
+            identityStartInput.placeholder = 'identity start';
+            identityStartInput.title = 'START WITH of an identity column (default 1)';
+            identityStartInput.setAttribute('aria-label', `Column ${index + 1} identity start`);
+            identityStartInput.addEventListener('input', () => {
+                column.identityStart = identityStartInput.value;
+                scheduleDesignerPreview();
+            });
+            row.appendChild(identityStartInput);
+
+            const identityIncrementInput = element('input', 'scdb-input scdb-mono');
+            identityIncrementInput.type = 'number';
+            identityIncrementInput.value = column.identityIncrement;
+            identityIncrementInput.placeholder = 'identity step';
+            identityIncrementInput.title = 'INCREMENT BY of an identity column (default 1, not 0)';
+            identityIncrementInput.setAttribute('aria-label', `Column ${index + 1} identity increment`);
+            identityIncrementInput.addEventListener('input', () => {
+                column.identityIncrement = identityIncrementInput.value;
+                scheduleDesignerPreview();
+            });
+            row.appendChild(identityIncrementInput);
 
             const removeButton = element('button', 'studio-grid__delete', '×');
             removeButton.type = 'button';

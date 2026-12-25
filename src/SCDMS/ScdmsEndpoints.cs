@@ -358,6 +358,21 @@ internal static class ScdmsEndpoints
             return details is null ? Results.NotFound() : Results.Json(details);
         });
 
+        // Sequences are a separate route like procedures: SharpCoreDB 2.3.17 catalogs them with a
+        // start value, an increment and the last handed-out value (issue #874).
+        app.MapGet("/api/catalog/sequence", async (
+            string name,
+            HttpContext context,
+            ICatalogService catalogService,
+            CancellationToken cancellationToken) =>
+        {
+            CatalogSequenceDetails? details = await catalogService
+                .InspectSequenceAsync(name, cancellationToken)
+                .ConfigureAwait(false);
+            context.Response.Headers.CacheControl = NoStore;
+            return details is null ? Results.NotFound() : Results.Json(details);
+        });
+
     }
 
     private static void MapDataPreview(WebApplication app)

@@ -16,6 +16,13 @@ public static class DatabaseObjectKinds
     /// catalog lists them beside tables and views.
     /// </summary>
     public const string Procedure = "PROCEDURE";
+
+    /// <summary>
+    /// A sequence. Not a <c>TableInfo</c> type: sequences come from the engine's own registry
+    /// (<c>IMetadataProvider.GetSequences</c>, SharpCoreDB 2.3.17 / issue #874), so the catalog
+    /// lists them beside tables, views and procedures.
+    /// </summary>
+    public const string Sequence = "SEQUENCE";
 }
 
 /// <summary>
@@ -26,6 +33,12 @@ public sealed record class DatabaseObjectMetadata
     public required string Name { get; init; }
 
     public string Kind { get; init; } = DatabaseObjectKinds.Table;
+
+    /// <summary>The schema the object lives in; <c>public</c> for an unqualified name (SharpCoreDB 2.3.17).</summary>
+    public string Schema => QualifiedNames.Split(Name).Schema;
+
+    /// <summary>The name within <see cref="Schema"/>.</summary>
+    public string LocalName => QualifiedNames.Split(Name).LocalName;
 
     public bool IsView => string.Equals(Kind, DatabaseObjectKinds.View, StringComparison.OrdinalIgnoreCase);
 }
@@ -39,6 +52,12 @@ public sealed record class TableMetadata
 
     /// <summary><see cref="DatabaseObjectKinds.Table"/> or <see cref="DatabaseObjectKinds.View"/>.</summary>
     public string Kind { get; init; } = DatabaseObjectKinds.Table;
+
+    /// <summary>The schema the table or view lives in; <c>public</c> when the name is unqualified (2.3.17).</summary>
+    public string Schema => QualifiedNames.Split(Name).Schema;
+
+    /// <summary>The name within <see cref="Schema"/>.</summary>
+    public string LocalName => QualifiedNames.Split(Name).LocalName;
 
     public bool IsView => string.Equals(Kind, DatabaseObjectKinds.View, StringComparison.OrdinalIgnoreCase);
 
@@ -204,5 +223,12 @@ public sealed record class TableConstraintMetadata
     public string OnUpdate { get; init; } = "NO ACTION";
 
     public string OnDelete { get; init; } = "NO ACTION";
+
+    /// <summary>
+    /// <see langword="true"/> when <see cref="Name"/> was declared in the DDL (<c>CONSTRAINT name …</c>,
+    /// SharpCoreDB 2.3.17, issue #874) rather than derived by the engine's deterministic naming scheme.
+    /// Only a declared name belongs in a re-created DDL script.
+    /// </summary>
+    public bool IsDeclaredName { get; init; }
 }
 

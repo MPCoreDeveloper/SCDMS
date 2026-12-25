@@ -2,9 +2,9 @@
 
 **SCDMS** is the official database studio for [SharpCoreDB](https://github.com/MPCoreDeveloper/SharpCoreDB) — like SSMS, but for SharpCoreDB. A local-first, cross-platform web UI that runs on your machine and opens in your browser.
 
-- 🔎 Table explorer & metadata browser (columns — including computed and `GENERATED AS IDENTITY` — primary/unique keys, declared constraint names, `_rowid`, indexes, triggers, views and stored procedures; sequences in the SQL export and MCP)
+- 🔎 Table explorer & metadata browser (columns — including computed and `GENERATED AS IDENTITY` — primary/unique keys, declared constraint names, `_rowid`, indexes, triggers, views, stored procedures and sequences with a sequence inspector; schemas via `GetSchemas`, schema-qualified names and declared constraint names)
 - 📊 Bounded data activity with sorting, typed filters, offset paging, staged cell/row/insert editing and atomic saves
-- 🧱 Table designer: typed columns, primary key, UNIQUE/CHECK/foreign keys and indexes with a live SQL preview
+- 🧱 Table designer: typed columns (including generated and identity columns with ALWAYS/BY DEFAULT, START WITH and INCREMENT BY), primary key, UNIQUE/CHECK/foreign keys and indexes with a live SQL preview
 - 📄 SQL file export/import: whole-database `.sql` scripts (sequences, tables, indexes, views, procedures and data) in ANSI, T-SQL, PostgreSQL or MySQL dialect, and statement-by-statement script import with a failure report
 - ⚡ SQL editor with multi-statement execution, named parameters, saved queries & history
 - 🔀 Local databases (directory or single-file `.scdb`) **and** remote SharpCoreDB servers (gRPC)
@@ -49,8 +49,8 @@ engine limits are documented in [docs/data-preview.md](docs/data-preview.md).
 
 SCDMS includes a built-in MCP server so AI coding agents (Claude Code, Cursor, JetBrains AI, …) can
 inspect schemas, validate SQL and query databases through SCDMS instead of opening the database file
-again. It exposes **16 tools** (including workspace `save_query`/`run_saved_query`/`delete_saved_query`,
-`export_result`, `list_database_users`, `list_procedures` and the backup trio
+again. It exposes **17 tools** (including workspace `save_query`/`run_saved_query`/`delete_saved_query`,
+`export_result`, `list_database_users`, `list_procedures`, `list_sequences`, `list_schemas` and the backup trio
 `list_backups`/`create_backup`/`restore_backup`), **9 resources** (6 static + 3 templates: live schema,
 table indexes, database accounts, backups, saved queries by id, history), **6 prompts** (diagnostics,
 explanation, safety review, scaffolding) and **live resource

@@ -50,6 +50,15 @@ public interface IMetadataService
     Task<IReadOnlyList<SequenceMetadata>> GetSequencesAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Gets the schemas of the active database (SharpCoreDB 2.3.17, issue #874): <c>public</c>, the
+    /// engine's own schemas and every schema a table or sequence name implies. The embedded provider
+    /// answers <c>GetSchemas()</c>; the gRPC route carries the same list on <c>SchemaResponse.schemas</c>.
+    /// </summary>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Distinct schema names in case-insensitive order; at least <c>public</c>.</returns>
+    Task<IReadOnlyList<string>> GetSchemasAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Gets metadata for a selected table or view.
     /// </summary>
     /// <param name="tableName">Table or view name.</param>

@@ -50,6 +50,7 @@ public sealed class CapabilityContractBuilderTests
                 "sql.generated-columns",
                 "schema.metadata",
                 "schema.sequences",
+                "schema.schemas",
                 "schema.design",
                 "data.browse",
                 "data.edit", // NOSONAR(S1192): test-only fixture
@@ -112,6 +113,13 @@ public sealed class CapabilityContractBuilderTests
         Assert.Equal(CapabilityState.Available, designSchema.Engine);
         Assert.Equal(CapabilityState.Available, designSchema.Studio);
         Assert.Contains("CREATE TABLE", designSchema.Reason ?? string.Empty, StringComparison.Ordinal);
+
+        FeatureCapability schemas = GetFeature(contract, "schema.schemas");
+        Assert.True(schemas.IsOffered);
+        Assert.Equal(CapabilityState.Available, schemas.Engine);
+        Assert.Equal(CapabilityState.Available, schemas.Studio);
+        Assert.Contains("GetSchemas", schemas.Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("CREATE SCHEMA", schemas.Reason ?? string.Empty, StringComparison.Ordinal);
 
         FeatureCapability browseData = GetFeature(contract, "data.browse");
         Assert.True(browseData.IsOffered);
@@ -275,6 +283,11 @@ public sealed class CapabilityContractBuilderTests
 
         Assert.True(GetFeature(contract, "data.sql-export").IsOffered);
         Assert.True(GetFeature(contract, "data.sql-import").IsOffered);
+
+        FeatureCapability serverSchemas = GetFeature(contract, "schema.schemas");
+        Assert.True(serverSchemas.IsOffered);
+        Assert.Equal(CapabilityState.Available, serverSchemas.Studio);
+        Assert.Contains("SchemaResponse.schemas", serverSchemas.Reason ?? string.Empty, StringComparison.Ordinal);
 
         FeatureCapability metrics = GetFeature(contract, "server.metrics");
         Assert.Equal(CapabilityState.Unknown, metrics.Engine);

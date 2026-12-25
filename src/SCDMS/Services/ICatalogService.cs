@@ -25,4 +25,15 @@ public interface ICatalogService
     Task<CatalogProcedureDetails?> InspectProcedureAsync(
         string procedureName,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Loads one sequence for the inspector. SharpCoreDB 2.3.17 publishes sequences through the
+    /// embedded provider and the gRPC <c>GetSchema</c> (issue #874).
+    /// </summary>
+    /// <param name="sequenceName">Sequence name.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The sequence, or <see langword="null"/> when it does not exist.</returns>
+    Task<CatalogSequenceDetails?> InspectSequenceAsync(
+        string sequenceName,
+        CancellationToken cancellationToken = default);
 }

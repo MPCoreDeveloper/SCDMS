@@ -37,6 +37,9 @@ public sealed record class SpooledSqlExport
     /// <summary>Sequences written as <c>CREATE SEQUENCE</c> (SharpCoreDB 2.3.17, issue #874).</summary>
     public int Sequences { get; init; }
 
+    /// <summary>Non-built-in schemas written as <c>CREATE SCHEMA</c> (SharpCoreDB 2.3.17, issue #874).</summary>
+    public int Schemas { get; init; }
+
     public int Indexes { get; init; }
 }
 

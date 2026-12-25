@@ -49,6 +49,53 @@ public sealed class SqlScriptImportServiceTests
     }
 
     [Fact]
+    public async Task ImportAsync_ReplaysSchemasSequencesIdentityAndComputedColumns()
+    {
+        string databasePath = TempDatabasePath();
+        try
+        {
+            await CreateDatabaseAsync(databasePath);
+            SqlScriptImportService service = CreateService(LocalSession(databasePath));
+
+            SqlImportResult result = await service.ImportAsync(
+                new SqlImportRequest
+                {
+                    FileName = "schema-874.sql",
+                    Sql =
+                        "CREATE SCHEMA \"sales\";\n"
+                        + "CREATE SEQUENCE \"sales\".\"order_seq\" START WITH 10 INCREMENT BY 5;\n"
+                        + "CREATE TABLE \"sales\".\"orders\" (\n"
+                        + "    \"id\" INTEGER NOT NULL PRIMARY KEY GENERATED ALWAYS AS IDENTITY (START WITH 100 INCREMENT BY 5),\n"
+                        + "    \"qty\" INTEGER NOT NULL,\n"
+                        + "    \"price\" INTEGER NOT NULL,\n"
+                        + "    \"total\" INTEGER GENERATED ALWAYS AS (qty * price) STORED,\n"
+                        + "    CONSTRAINT \"ck_price_pos\" CHECK (\"price\" > 0),\n"
+                        + "    CONSTRAINT \"uq_orders_qty_price\" UNIQUE (\"qty\", \"price\")\n"
+                        + ");\n"
+                        + "INSERT INTO \"sales\".\"orders\" (\"id\", \"qty\", \"price\") OVERRIDING SYSTEM VALUE VALUES (105, 3, 4);\n"
+                        + "CREATE INDEX \"ix_orders_total\" ON \"sales\".\"orders\" (\"total\");",
+                    ConfirmDestructive = true
+                },
+                TestContext.Current.CancellationToken);
+
+            Assert.True(result.Success, result.Error);
+            Assert.Equal(5, result.ExecutedStatements);
+
+            await using var connection = new SharpCoreDBConnection(ConnectionString(databasePath));
+            await connection.OpenAsync(TestContext.Current.CancellationToken);
+            using var command = new SharpCoreDBCommand("SELECT id, total FROM sales.orders", connection);
+            await using var reader = await command.ExecuteReaderAsync(TestContext.Current.CancellationToken);
+            Assert.True(await reader.ReadAsync(TestContext.Current.CancellationToken));
+            Assert.Equal(105L, Convert.ToInt64(reader.GetValue(0), CultureInfo.InvariantCulture));
+            Assert.Equal(12L, Convert.ToInt64(reader.GetValue(1), CultureInfo.InvariantCulture));
+        }
+        finally
+        {
+            DeleteDatabase(databasePath);
+        }
+    }
+
+    [Fact]
     public async Task ImportAsync_StopsAtFirstFailureAndReportsTheStatement()
     {
         string databasePath = TempDatabasePath();

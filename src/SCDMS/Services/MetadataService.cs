@@ -95,6 +95,93 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
         };
     }
 
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<string>> GetSchemasAsync(CancellationToken cancellationToken = default)
+    {
+        var session = _connectionService.GetCurrentSession()
+            ?? throw new InvalidOperationException("No active database connection is available.");
+
+        return session.ConnectionMode switch
+        {
+            ViewerConnectionMode.Server => await GetServerSchemasAsync(session, cancellationToken).ConfigureAwait(false),
+            _ => await GetLocalSchemasAsync(session, cancellationToken).ConfigureAwait(false)
+        };
+    }
+
+    /// <summary>
+    /// Reads the schemas from the embedded engine (SharpCoreDB 2.3.17, issue #874): <c>GetSchemas()</c>
+    /// lists the built-ins plus every created and implied schema. An older engine answers nothing, so the
+    /// schema parts of the tables and sequences fill the gap.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> GetLocalSchemasAsync(
+        ViewerSessionState session,
+        CancellationToken cancellationToken)
+    {
+        await using var database = await OpenLocalDatabaseAsync(session, cancellationToken).ConfigureAwait(false);
+        if (database is not IMetadataProvider metadataProvider)
+        {
+            throw new InvalidOperationException("The active database does not expose schema metadata.");
+        }
+
+        IEnumerable<string> implied = metadataProvider.GetTables().Select(static table => table.Schema)
+            .Concat(metadataProvider.GetSequences().Select(static sequence => sequence.Schema));
+        return NormalizeSchemas(metadataProvider.GetSchemas(), implied);
+    }
+
+    /// <summary>
+    /// Reads the schemas over gRPC. <c>SchemaResponse.schemas</c> is always filled by a 2.3.17 server;
+    /// an older server leaves it empty and the table names fill the gap.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> GetServerSchemasAsync(
+        ViewerSessionState session,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = CreateServerConnection(session);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+
+        Proto.SchemaResponse schema = await connection
+            .GetSchemaAsync(
+                tableName: null,
+                includeIndexes: false,
+                includeConstraints: false,
+                cancellationToken,
+                includeCreateTableScript: false,
+                includeProcedures: false,
+                includeSequences: false)
+            .ConfigureAwait(false);
+
+        IEnumerable<string> implied = schema.Tables.Select(static table =>
+            string.IsNullOrWhiteSpace(table.SchemaName)
+                ? QualifiedNames.Split(table.Name).Schema
+                : table.SchemaName);
+        return NormalizeSchemas(schema.Schemas, implied);
+    }
+
+    private static IReadOnlyList<string> NormalizeSchemas(IEnumerable<string>? registered, IEnumerable<string> implied)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { QualifiedNames.DefaultSchema };
+        if (registered is not null)
+        {
+            foreach (string name in registered)
+            {
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    names.Add(name.Trim());
+                }
+            }
+        }
+
+        foreach (string name in implied)
+        {
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                names.Add(name.Trim());
+            }
+        }
+
+        return [.. names.OrderBy(static name => name, StringComparer.OrdinalIgnoreCase)];
+    }
+
     /// <summary>
     /// Reads the sequences from the embedded engine's own catalog (SharpCoreDB 2.3.17, issue #874). Both
     /// storage layouts persist the definition and its current value, so a reopened database reports the
@@ -202,8 +289,19 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
                 Kind = DatabaseObjectKinds.Procedure
             });
 
+        // Sequences joined the object list in SharpCoreDB 2.3.17 (issue #874): the explorer can list
+        // them beside tables, views and procedures, and the inspector opens their CREATE SEQUENCE.
+        IEnumerable<DatabaseObjectMetadata> sequenceObjects = metadataProvider.GetSequences()
+            .Where(static sequence => !string.IsNullOrWhiteSpace(sequence.Name))
+            .Select(static sequence => new DatabaseObjectMetadata
+            {
+                Name = sequence.Name,
+                Kind = DatabaseObjectKinds.Sequence
+            });
+
         return [.. tableAndViewObjects
             .Concat(procedureObjects)
+            .Concat(sequenceObjects)
             .Distinct()
             .OrderBy(static item => item.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(static item => item.Kind, StringComparer.Ordinal)];
@@ -487,10 +585,11 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
                 includeIndexes: false,
                 includeConstraints: false,
                 cancellationToken,
-                // Procedures are opt-in on the request (2.3.11, issue #658) because the list is a
-                // separate registry on the server.
+                // Procedures and sequences are opt-in on the request (2.3.11 / 2.3.17, issues #658 and
+                // #874) because each list is a registry of its own on the server.
                 includeCreateTableScript: false,
-                includeProcedures: true)
+                includeProcedures: true,
+                includeSequences: true)
             .ConfigureAwait(false);
 
         IEnumerable<DatabaseObjectMetadata> tableAndViewObjects = schema.Tables
@@ -509,8 +608,17 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
                 Kind = DatabaseObjectKinds.Procedure
             });
 
+        IEnumerable<DatabaseObjectMetadata> sequenceObjects = schema.Sequences
+            .Where(static sequence => !string.IsNullOrWhiteSpace(sequence.Name))
+            .Select(static sequence => new DatabaseObjectMetadata
+            {
+                Name = sequence.Name,
+                Kind = DatabaseObjectKinds.Sequence
+            });
+
         return [.. tableAndViewObjects
             .Concat(procedureObjects)
+            .Concat(sequenceObjects)
             .Distinct()
             .OrderBy(static item => item.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(static item => item.Kind, StringComparer.Ordinal)];
@@ -707,7 +815,8 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
                 ? null
                 : constraint.ReferencedConstraint,
             OnUpdate = NormalizeReferentialAction(constraint.OnUpdate),
-            OnDelete = NormalizeReferentialAction(constraint.OnDelete)
+            OnDelete = NormalizeReferentialAction(constraint.OnDelete),
+            IsDeclaredName = constraint.IsDeclaredName
         })];
 
     /// <summary>Maps the gRPC <c>GetSchema</c> constraint messages into the same shape.</summary>
@@ -724,8 +833,24 @@ public sealed class MetadataService(IViewerConnectionService connectionService, 
                 ? null
                 : constraint.ReferencedConstraint,
             OnUpdate = NormalizeReferentialAction(constraint.OnUpdate),
-            OnDelete = NormalizeReferentialAction(constraint.OnDelete)
+            OnDelete = NormalizeReferentialAction(constraint.OnDelete),
+            IsDeclaredName = IsDeclaredServerConstraintName(string.IsNullOrWhiteSpace(constraint.Name)
+                ? ConstraintKindName(constraint.Type)
+                : constraint.Name)
         })];
+
+    private static readonly string[] DeterministicConstraintPrefixes =
+        ["PRIMARY_KEY:", "UNIQUE:", "NOT_NULL:", "CHECK:", "FOREIGN_KEY:"];
+
+    /// <summary>
+    /// The gRPC schema carries a constraint's name but not whether the DDL declared it (SharpCoreDB
+    /// 2.3.17's proto has no declared-name flag). An unnamed constraint keeps a documented deterministic
+    /// identifier (<c>PRIMARY_KEY:&lt;table&gt;</c>, <c>UNIQUE:&lt;table&gt;:&lt;cols&gt;</c>,
+    /// <c>NOT_NULL:&lt;table&gt;:&lt;col&gt;</c>, <c>CHECK:&lt;table&gt;:&lt;n|col&gt;</c>,
+    /// <c>FOREIGN_KEY:&lt;table&gt;:&lt;col&gt;:&lt;referenced table&gt;</c>), so anything else was declared.
+    /// </summary>
+    private static bool IsDeclaredServerConstraintName(string name) =>
+        !DeterministicConstraintPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
 
     private static string ConstraintKindName(Proto.ConstraintType type) => type switch
     {

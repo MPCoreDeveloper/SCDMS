@@ -59,6 +59,7 @@ CLI overrides for the stdio server:
 | `list_tables` | Tables, views **and stored procedures** (optional name filter); each item is tagged `kind=table`/`kind=view`/`kind=procedure`. |
 | `list_procedures` | Stored procedures with their declared parameters (`IN`/`OUT`/`INOUT`), body and `CREATE PROCEDURE` script (optional name filter). |
 | `list_sequences` | Sequences with their schema, start value, increment and last handed-out value (SharpCoreDB 2.3.17, optional name filter). |
+| `list_schemas` | Schemas of the active database: public, the engine's own schemas and every schema a table or sequence name implies (SharpCoreDB 2.3.17). |
 | `list_database_users` | Database user names of the active local connection (names only, no credential) and whether the master password can be rotated. |
 | `list_backups` | The active connection's backups plus `canCreate`/`canRestore`; a non-administrator server account reports the permission reason. |
 | `create_backup` | Local: `targetPath`/`targetPassword`/`mode` (logicalCopy or snapshot). Server: `kind` plus `baseId`. Never modifies the live database. |
@@ -80,7 +81,7 @@ credential-free JSON resolved from the live connection on each read (never cache
 | Resource | URI | Contents |
 |---|---|---|
 | Active connection | `scdms://connection` | Active target, mode, storage mode, read-only and Safe-Mode flags. |
-| Database schema | `scdms://schema` | Every table, view and stored procedure with its columns, constraints and key metadata (a procedure carries parameters, body and script). |
+| Database schema | `scdms://schema` | Every schema, table, view, stored procedure and sequence with its columns, constraints and key metadata (a procedure carries parameters, body and script; a sequence carries start, increment and last value). |
 | Database accounts | `scdms://database/accounts` | Database user names (no credential) and whether the master password can be rotated on the active local connection. |
 | Database backups | `scdms://database/backups` | The active connection's backups plus whether it may create or restore one. |
 | Table schema | `scdms://table/{name}` *(template)* | Columns, keys, constraints, indexes, triggers, view definition and DDL for one object. |

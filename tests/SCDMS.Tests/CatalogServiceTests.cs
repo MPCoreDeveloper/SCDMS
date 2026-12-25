@@ -17,7 +17,7 @@ public sealed class CatalogServiceTests
         IReadOnlyList<CatalogObjectInfo> all = await service.SearchAsync(null, TestContext.Current.CancellationToken);
         IReadOnlyList<CatalogObjectInfo> filtered = await service.SearchAsync("peo", TestContext.Current.CancellationToken);
 
-        Assert.Equal(4, all.Count);
+        Assert.Equal(5, all.Count);
         Assert.Equal(2, filtered.Count);
 
         CatalogObjectInfo table = Assert.Single(filtered, item => item.Kind == "table");
@@ -44,6 +44,35 @@ public sealed class CatalogServiceTests
         Assert.Equal("procedure", procedure.Kind);
         Assert.Equal(ProcedureName, procedure.Name);
         Assert.Equal("Stored procedure", procedure.Detail);
+    }
+
+    [Fact]
+    public async Task SearchAndInspect_TagSequencesWithSchemaAndCreateScript()
+    {
+        CatalogService service = new(new FakeMetadataService());
+
+        CatalogObjectInfo sequence = Assert.Single(
+            await service.SearchAsync("order_seq", TestContext.Current.CancellationToken));
+        Assert.Equal("sequence", sequence.Kind);
+        Assert.Equal("Sequence", sequence.Detail);
+        Assert.Equal("sales.order_seq", sequence.Name);
+        Assert.Equal("sales", sequence.Schema);
+        Assert.Equal("order_seq", sequence.LocalName);
+
+        CatalogSequenceDetails details = Assert.IsType<CatalogSequenceDetails>(
+            await service.InspectSequenceAsync("sales.order_seq", TestContext.Current.CancellationToken));
+        Assert.Equal(DatabaseObjectKinds.Sequence, details.Kind);
+        Assert.Equal("sales", details.Schema);
+        Assert.Equal("order_seq", details.LocalName);
+        Assert.Equal(10, details.StartWith);
+        Assert.Equal(5, details.IncrementBy);
+        Assert.Equal(10, details.CurrentValue);
+        Assert.Equal(
+            "CREATE SEQUENCE \"sales\".\"order_seq\" START WITH 10 INCREMENT BY 5; -- last value 10",
+            details.Ddl);
+        Assert.False(details.DdlIsApproximate);
+
+        Assert.Null(await service.InspectSequenceAsync("missing", TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -147,7 +176,8 @@ public sealed class CatalogServiceTests
                 new() { Name = "orders", Kind = DatabaseObjectKinds.Table },
                 new() { Name = "people", Kind = DatabaseObjectKinds.Table },
                 new() { Name = PeopleViewName, Kind = DatabaseObjectKinds.View },
-                new() { Name = ProcedureName, Kind = DatabaseObjectKinds.Procedure }
+                new() { Name = ProcedureName, Kind = DatabaseObjectKinds.Procedure },
+                new() { Name = "sales.order_seq", Kind = DatabaseObjectKinds.Sequence }
             ]);
 
         public Task<IReadOnlyList<ProcedureMetadata>> GetProceduresAsync(CancellationToken cancellationToken = default) =>
@@ -161,9 +191,23 @@ public sealed class CatalogServiceTests
                     ? CreateProcedure()
                     : null);
 
+        public Task<IReadOnlyList<string>> GetSchemasAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<string>>(["public", "sales"]);
+
         public Task<IReadOnlyList<SequenceMetadata>> GetSequencesAsync(
             CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<SequenceMetadata>>([]);
+            Task.FromResult<IReadOnlyList<SequenceMetadata>>(
+            [
+                new SequenceMetadata
+                {
+                    Name = "sales.order_seq",
+                    Schema = "sales",
+                    LocalName = "order_seq",
+                    StartWith = 10,
+                    IncrementBy = 5,
+                    CurrentValue = 10
+                }
+            ]);
 
         private static ProcedureMetadata CreateProcedure() => new()
         {

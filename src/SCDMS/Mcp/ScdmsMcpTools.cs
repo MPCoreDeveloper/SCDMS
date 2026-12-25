@@ -66,7 +66,7 @@ public sealed class ScdmsMcpTools
             });
     }
 
-    [McpServerTool(Name = "list_tables"), Description("Lists tables, views and stored procedures in the active database, optionally filtered by name. Each item is tagged kind=table, kind=view or kind=procedure.")]
+    [McpServerTool(Name = "list_tables"), Description("Lists tables, views, stored procedures and sequences in the active database, optionally filtered by name. Each item is tagged kind=table, kind=view, kind=procedure or kind=sequence.")]
     public async Task<string> ListTablesAsync([Description("Optional case-insensitive name filter.")] string? filter = null)
     {
         using IServiceScope scope = _services.CreateScope();
@@ -159,6 +159,22 @@ public sealed class ScdmsMcpTools
                 })
                 .ToArray();
             return Serialize(new { count = items.Length, sequences = items });
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Serialize(new { error = exception.Message });
+        }
+    }
+
+    [McpServerTool(Name = "list_schemas"), Description("Lists the schemas of the active database: public, the engine's own schemas and every schema a table or sequence name implies (SharpCoreDB 2.3.17 publishes them through IMetadataProvider.GetSchemas and the gRPC GetSchema schemas field).")]
+    public async Task<string> ListSchemasAsync()
+    {
+        using IServiceScope scope = _services.CreateScope();
+        IMetadataService metadata = scope.ServiceProvider.GetRequiredService<IMetadataService>();
+        try
+        {
+            IReadOnlyList<string> schemas = await metadata.GetSchemasAsync().ConfigureAwait(false);
+            return Serialize(new { count = schemas.Count, schemas });
         }
         catch (InvalidOperationException exception)
         {
