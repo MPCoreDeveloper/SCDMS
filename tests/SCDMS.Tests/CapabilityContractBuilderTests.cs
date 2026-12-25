@@ -342,6 +342,195 @@ public sealed class CapabilityContractBuilderTests
         Assert.Contains("\"Available\"", json, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Build_LocalDirectoryReadWrite_PinsEveryFeatureReasonAndAdminState()
+    {
+        CapabilityContract contract = _builder.Build(CreateLocalSession(DatabaseStorageMode.Directory, readOnly: false));
+
+        Assert.Equal("SingleWriter", contract.Connection?.ConcurrencyMode);
+        Assert.False(contract.Connection?.ReadOnly);
+        Assert.Null(GetFeature(contract, "sql.transactions").Reason);
+        Assert.Contains("confirmation", GetFeature(contract, "sql.safe-mode").Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("ColumnInfo", GetFeature(contract, "sql.generated-columns").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("GENERATED AS IDENTITY", GetFeature(contract, "sql.generated-columns").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("GetSequences", GetFeature(contract, "schema.sequences").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("CREATE SEQUENCE", GetFeature(contract, "schema.sequences").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("identity columns", GetFeature(contract, "schema.design").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("table designer", GetFeature(contract, "schema.design").Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("CREATE INDEX", GetFeature(contract, "schema.design").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("CHECK expressions", GetFeature(contract, "schema.design").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("previews the script", GetFeature(contract, "schema.design").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("query tab", GetFeature(contract, "schema.design").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("spool file", GetFeature(contract, "data.sql-export").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("MySQL", GetFeature(contract, "data.sql-export").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("SQL File dialog", GetFeature(contract, "data.sql-export").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("CREATE SCHEMA", GetFeature(contract, "data.sql-export").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("constraint names", GetFeature(contract, "data.sql-export").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("one INSERT per row", GetFeature(contract, "data.sql-export").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("embedded provider", GetFeature(contract, "schema.metadata").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("round-trip CREATE TABLE", GetFeature(contract, "schema.metadata").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("2.3.11", GetFeature(contract, "schema.metadata").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("schema and rows into a new database", GetFeature(contract, "admin.backup").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("Backups folder", GetFeature(contract, "admin.backup").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Null(GetFeature(contract, "data.sql-import").Reason);
+        Assert.Contains("atomically", GetFeature(contract, "data.edit").Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("VectorSearch", GetFeature(contract, "vector.search").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("Graph", GetFeature(contract, "graph.traversal").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("maintenance", GetFeature(contract, "admin.vacuum").Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Full-text", GetFeature(contract, "search.fulltext").Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        foreach (string id in new[] { "admin.users", "admin.password" })
+        {
+            FeatureCapability users = GetFeature(contract, id);
+            Assert.True(users.IsOffered);
+            Assert.Equal(CapabilityState.Available, users.Engine);
+            Assert.Equal(CapabilityState.Available, users.Studio);
+            Assert.Contains("GetUsers/DeleteUser", users.Reason ?? string.Empty, StringComparison.Ordinal);
+            Assert.Contains("DatabaseFactory.ChangePassword", users.Reason ?? string.Empty, StringComparison.Ordinal);
+            Assert.Contains("reconnect with the new password", users.Reason ?? string.Empty, StringComparison.Ordinal);
+            Assert.Contains("SCDMS drops the session", users.Reason ?? string.Empty, StringComparison.Ordinal);
+        }
+
+        FeatureCapability convert = GetFeature(contract, "admin.convert-storage");
+        Assert.True(convert.IsOffered);
+        Assert.Equal(CapabilityState.Available, convert.Engine);
+        Assert.Equal(CapabilityState.Available, convert.Studio);
+        Assert.Contains("logical copy", convert.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("CHECK constraints", convert.Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("single-file layouts", convert.Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("schema as DDL", convert.Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("user store", convert.Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("never modified", convert.Reason ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Build_LocalDirectoryReadOnly_MarksWriteFeaturesAndAdminUnavailable()
+    {
+        CapabilityContract contract = _builder.Build(CreateLocalSession(DatabaseStorageMode.Directory, readOnly: true));
+
+        FeatureCapability transactions = GetFeature(contract, "sql.transactions");
+        Assert.Equal(CapabilityState.Limited, transactions.Studio);
+        Assert.Contains("read-only", transactions.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("cannot commit", transactions.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        foreach (string id in new[] { "admin.users", "admin.password" })
+        {
+            FeatureCapability users = GetFeature(contract, id);
+            Assert.False(users.IsOffered);
+            Assert.Equal(CapabilityState.Available, users.Engine);
+            Assert.Equal(CapabilityState.Unavailable, users.Studio);
+            Assert.Contains("read-only", users.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("cannot be changed", users.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        }
+
+        FeatureCapability convert = GetFeature(contract, "admin.convert-storage");
+        Assert.False(convert.IsOffered);
+        Assert.Equal(CapabilityState.Available, convert.Engine);
+        Assert.Equal(CapabilityState.Unavailable, convert.Studio);
+        Assert.Contains("read-only", convert.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("cannot be converted", convert.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        Assert.Contains("does not write a backup", GetFeature(contract, "admin.backup").Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("cannot be applied", GetFeature(contract, "data.edit").Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Reopen it without Read-only", GetFeature(contract, "data.sql-import").Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Build_SingleFileReadWrite_MarksAdvancedSqlLimitedForAllEngineFeatures()
+    {
+        CapabilityContract contract = _builder.Build(CreateLocalSession(DatabaseStorageMode.SingleFile, readOnly: false));
+
+        foreach (string id in new[] { "sql.query", "sql.parameters", "data.browse", "analytics.aggregations" })
+        {
+            Assert.Equal(CapabilityState.Limited, GetFeature(contract, id).Engine);
+        }
+
+        foreach (string id in new[] { "sql.query", "sql.parameters" })
+        {
+            FeatureCapability feature = GetFeature(contract, id);
+            Assert.Contains("single-file", feature.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("advanced SQL", feature.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        }
+
+        Assert.Contains("sorted", GetFeature(contract, "data.browse").Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("not implemented", GetFeature(contract, "analytics.aggregations").Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        Assert.Equal(CapabilityState.Available, GetFeature(contract, "sql.transactions").Engine);
+        Assert.Equal(CapabilityState.Available, GetFeature(contract, "sql.transactions").Studio);
+        Assert.Null(GetFeature(contract, "sql.transactions").Reason);
+        Assert.Contains("directory layout only", GetFeature(contract, "sql.multi-writer").Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(CapabilityState.Unavailable, GetFeature(contract, "sql.multi-writer").Studio);
+    }
+
+    [Fact]
+    public void Build_Server_PinsAdminConvertSequencesAndGeneratedReasons()
+    {
+        ViewerSessionState session = new()
+        {
+            Name = "production",
+            ConnectionMode = ViewerConnectionMode.Server,
+            ServerHost = "db.example.com",
+            ServerPort = 5001,
+            ServerDatabase = "catalog",
+            ServerUsername = "operator",
+            Password = "super-secret-password"
+        };
+
+        CapabilityContract contract = _builder.Build(session);
+
+        foreach (string id in new[] { "admin.users", "admin.password" })
+        {
+            FeatureCapability users = GetFeature(contract, id);
+            Assert.False(users.IsOffered);
+            Assert.Equal(CapabilityState.Unavailable, users.Engine);
+            Assert.Equal(CapabilityState.Available, users.Studio);
+            Assert.Contains("gRPC contract exposes no user-management RPC", users.Reason ?? string.Empty, StringComparison.Ordinal);
+            Assert.Contains("managed on the server itself", users.Reason ?? string.Empty, StringComparison.Ordinal);
+        }
+
+        FeatureCapability convert = GetFeature(contract, "admin.convert-storage");
+        Assert.False(convert.IsOffered);
+        Assert.Equal(CapabilityState.Unavailable, convert.Engine);
+        Assert.Equal(CapabilityState.Available, convert.Studio);
+        Assert.Contains("storage-format conversion", convert.Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("converted on the server", convert.Reason ?? string.Empty, StringComparison.Ordinal);
+
+        FeatureCapability sequences = GetFeature(contract, "schema.sequences");
+        Assert.True(sequences.IsOffered);
+        Assert.Contains("include_sequences", sequences.Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("CREATE SEQUENCE", sequences.Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("start value, increment and last value", sequences.Reason ?? string.Empty, StringComparison.Ordinal);
+
+        FeatureCapability generated = GetFeature(contract, "sql.generated-columns");
+        Assert.Contains("gRPC GetSchema", generated.Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("sqlite_master.sql", generated.Reason ?? string.Empty, StringComparison.Ordinal);
+
+        Assert.Contains("stored procedures", GetFeature(contract, "schema.metadata").Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("2.3.11", GetFeature(contract, "schema.metadata").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("part-by-part quoted names", GetFeature(contract, "schema.schemas").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("StartBackup/ListBackups/RestoreBackup", GetFeature(contract, "admin.backup").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("lists and creates backups", GetFeature(contract, "admin.backup").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("explicit confirmation", GetFeature(contract, "admin.backup").Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("GetMetrics and GetServerInfo", GetFeature(contract, "server.metrics").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("does not consume them", GetFeature(contract, "server.metrics").Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Null(GetFeature(contract, "data.sql-import").Reason);
+        Assert.Contains("confirmation", GetFeature(contract, "sql.safe-mode").Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        // The server session's LocalReadOnly flag is meaningless (ReadOnly is false on the wire); no
+        // read-only or local-only branch may leak into a server contract.
+        CapabilityContract localFlagOnServer = _builder.Build(session with { LocalReadOnly = true });
+        Assert.False(localFlagOnServer.Connection?.ReadOnly);
+        Assert.Null(GetFeature(localFlagOnServer, "sql.transactions").Reason);
+        Assert.True(GetFeature(localFlagOnServer, "sql.transactions").IsOffered);
+        Assert.True(GetFeature(localFlagOnServer, "data.edit").IsOffered);
+        Assert.Contains("server transaction", GetFeature(localFlagOnServer, "data.edit").Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.True(GetFeature(localFlagOnServer, "admin.backup").IsOffered);
+        Assert.Contains("administrator", GetFeature(localFlagOnServer, "admin.backup").Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(CapabilityState.Available, GetFeature(localFlagOnServer, "admin.users").Studio);
+        Assert.Null(GetFeature(localFlagOnServer, "data.sql-import").Reason);
+        Assert.True(GetFeature(localFlagOnServer, "data.sql-import").IsOffered);
+    }
+
     private static FeatureCapability GetFeature(CapabilityContract contract, string id) =>
         Assert.Single(contract.Features, feature => feature.Id == id);
 

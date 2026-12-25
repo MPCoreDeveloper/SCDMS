@@ -32,6 +32,23 @@ public sealed class ConcurrencyModeTests
     }
 
     [Fact]
+    public void BuildCapability_ReportsTheSelectedConcurrencyMode()
+    {
+        CapabilityContract contract = new CapabilityContractBuilder().Build(
+            LocalSession("unused", LocalConcurrencyMode.MultiWriter));
+
+        Assert.Equal("MultiWriter", contract.Connection?.ConcurrencyMode);
+        FeatureCapability feature = Assert.Single(contract.Features, item => item.Id == "sql.multi-writer");
+        Assert.Equal(CapabilityState.Available, feature.Engine);
+        Assert.Equal(
+            LocalDatabaseOptions.ProviderSupportsConcurrencyMode
+                ? CapabilityState.Available
+                : CapabilityState.Unavailable,
+            feature.Studio);
+        Assert.Contains("ConcurrencyMode", feature.Reason ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ConcurrencyModeRefusal_CoversSingleFileAndProviderSupport()
     {
         Assert.Null(LocalDatabaseOptions.ConcurrencyModeRefusal(
