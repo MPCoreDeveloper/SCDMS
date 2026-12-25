@@ -19,6 +19,9 @@ public sealed record class ConnectionProfile
     /// <summary>SQLite rowid mode of a local connection (SharpCoreDB 2.3.16).</summary>
     public SqliteRowIdBehavior LocalSqliteRowIdMode { get; init; } = SqliteRowIdBehavior.NativeUlid;
 
+    /// <summary>Writer concurrency of a local connection (SharpCoreDB 2.3.18, requirement R-CW).</summary>
+    public LocalConcurrencyMode LocalConcurrencyMode { get; init; } = LocalConcurrencyMode.SingleWriter;
+
     public bool LocalReadOnly { get; init; }
 
     public bool SafeModeEnabled { get; init; } = true;
@@ -86,6 +89,22 @@ public enum SqliteRowIdBehavior
 }
 
 /// <summary>
+/// Writer concurrency of a local connection (SharpCoreDB 2.3.18, requirement R-CW). The default,
+/// <see cref="SingleWriter"/>, is the existing engine; <see cref="MultiWriter"/> keeps the database's tables on the
+/// MVCC row store — overlapping writers, snapshot readers, per-row first-committer-wins conflicts — in the directory
+/// layout only. A multi-writer directory opened as SingleWriter would read an empty database, so the studio refuses
+/// the mode when the loaded provider cannot carry <c>ConcurrencyMode</c> into its connection.
+/// </summary>
+public enum LocalConcurrencyMode
+{
+    /// <summary>Default: one writer at a time (the existing engine, directory or single-file layout).</summary>
+    SingleWriter = 0,
+
+    /// <summary>MVCC row store with overlapping writers; directory layout only.</summary>
+    MultiWriter = 1
+}
+
+/// <summary>
 /// Internal registry entry. <see cref="Session"/> contains credentials and must never be serialized
 /// to a client response; use <see cref="ConnectionDescriptor"/> for UI/API data.
 /// </summary>
@@ -121,6 +140,8 @@ public sealed record class ConnectionDescriptor
     public string? LocalSqlDialect { get; init; }
 
     public string? LocalSqliteRowIdMode { get; init; }
+
+    public string? LocalConcurrencyMode { get; init; }
 
     public bool LocalReadOnly { get; init; }
 

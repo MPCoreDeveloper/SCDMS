@@ -78,6 +78,9 @@ public sealed class StudioConnectionService(
             LocalSqliteRowIdMode = session.ConnectionMode == ViewerConnectionMode.Local
                 ? session.LocalSqliteRowIdMode.ToString()
                 : null,
+            LocalConcurrencyMode = session.ConnectionMode == ViewerConnectionMode.Local
+                ? session.LocalConcurrencyMode.ToString()
+                : null,
             LocalReadOnly = session.LocalReadOnly,
             SafeModeEnabled = session.SafeModeEnabled,
             IsActive = connection.Id == activeId,

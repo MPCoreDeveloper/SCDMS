@@ -25,6 +25,9 @@ public sealed class ConnectionRequest
     [Display(Name = "SQLite rowid")]
     public SqliteRowIdBehavior LocalSqliteRowIdMode { get; set; } = SqliteRowIdBehavior.NativeUlid;
 
+    [Display(Name = "Concurrency mode")]
+    public LocalConcurrencyMode LocalConcurrencyMode { get; set; } = LocalConcurrencyMode.SingleWriter;
+
     [Display(Name = "Read-only")]
     public bool LocalReadOnly { get; set; }
 

@@ -96,6 +96,9 @@
         if (contract.connection.sqliteRowIdMode) {
             addMeta('SQLite rowid', contract.connection.sqliteRowIdMode);
         }
+        if (contract.connection.concurrencyMode) {
+            addMeta('Concurrency', contract.connection.concurrencyMode);
+        }
         addMeta('Access', contract.connection.readOnly ? 'Read-only' : 'Read/write');
 
         contract.features.forEach(feature => list.appendChild(renderFeature(feature)));

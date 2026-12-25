@@ -63,7 +63,8 @@ public sealed class CapabilityContractBuilder
                 SafeMode = session.SafeModeEnabled,
                 Protocol = isServer ? "gRPC" : "Embedded",
                 SqlDialect = isServer ? null : session.LocalSqlDialect.ToString(),
-                SqliteRowIdMode = isServer ? null : session.LocalSqliteRowIdMode.ToString()
+                SqliteRowIdMode = isServer ? null : session.LocalSqliteRowIdMode.ToString(),
+                ConcurrencyMode = isServer ? null : session.LocalConcurrencyMode.ToString()
             },
             Features = BuildFeatures(session, isServer, engineSqlState, engineSqlReason)
         };
@@ -92,6 +93,11 @@ public sealed class CapabilityContractBuilder
             CapabilityState.Available,
             isServer ? CapabilityState.Unavailable : CapabilityState.Available,
             DialectReason(isServer)),
+        Feature(
+            "sql.multi-writer",
+            CapabilityState.Available,
+            MultiWriterStudioState(session, isServer),
+            MultiWriterReason(session, isServer)),
         Feature(
             "sql.generated-columns",
             CapabilityState.Available,
@@ -209,6 +215,42 @@ public sealed class CapabilityContractBuilder
     private static string DialectReason(bool isServer) => isServer
         ? "The SharpCoreDB server chooses a database's SQL dialect in its own configuration; the gRPC client contract does not select a dialect per session."
         : "SharpCoreDB 2.3.16 selects a SQL dialect profile (Native, SQLite, PostgreSQL, T-SQL) and the SQLite rowid mode per local connection; the studio passes the selected profile to the engine on every open.";
+
+    /// <summary>
+    /// SharpCoreDB 2.3.18 makes the writer concurrency opt-in per database (<c>ConcurrencyMode.MultiWriter</c>,
+    /// requirement R-CW). A local directory connection can select it only when the loaded ADO.NET provider carries
+    /// the <c>ConcurrencyMode</c> connection-string option; the server chooses the mode in its own configuration.
+    /// </summary>
+    private static CapabilityState MultiWriterStudioState(ViewerSessionState session, bool isServer)
+    {
+        if (isServer)
+        {
+            return CapabilityState.Unavailable;
+        }
+
+        return LocalDatabaseOptions.ConcurrencyModeRefusal(
+            LocalConcurrencyMode.MultiWriter,
+            session.LocalStorageMode) is null
+            ? CapabilityState.Available
+            : CapabilityState.Unavailable;
+    }
+
+    private static string MultiWriterReason(ViewerSessionState session, bool isServer)
+    {
+        if (isServer)
+        {
+            return "The SharpCoreDB server chooses a database's concurrency mode in its own configuration "
+                + "(ServerConfiguration.ConcurrencyMode); the gRPC client contract does not select it per session.";
+        }
+
+        return LocalDatabaseOptions.ConcurrencyModeRefusal(
+            LocalConcurrencyMode.MultiWriter,
+            session.LocalStorageMode)
+            ?? "SharpCoreDB 2.3.18 opens a local directory database with ConcurrencyMode.MultiWriter (requirement "
+                + "R-CW): tables live on the MVCC row store with overlapping writers, snapshot readers and per-row "
+                + "conflict errors instead of one writer at a time; the studio passes the selected mode to the "
+                + "engine and the provider connection string on every open.";
+    }
 
     /// <summary>
     /// SharpCoreDB 2.3.17 reports <c>GENERATED ALWAYS AS (expr) [STORED|VIRTUAL]</c> columns (expression

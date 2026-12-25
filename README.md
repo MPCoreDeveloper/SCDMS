@@ -8,7 +8,7 @@
 - 📄 SQL file export/import: whole-database `.sql` scripts (sequences, tables, indexes, views, procedures and data) in ANSI, T-SQL, PostgreSQL or MySQL dialect, and statement-by-statement script import with a failure report
 - ⚡ SQL editor with multi-statement execution, named parameters, saved queries & history
 - 🔀 Local databases (directory or single-file `.scdb`) **and** remote SharpCoreDB servers (gRPC)
-- 🧭 Per-connection SQL dialect profile (Native, SQLite, PostgreSQL, T-SQL) and SQLite rowid mode (SharpCoreDB 2.3.16)
+- 🧭 Per-connection SQL dialect profile (Native, SQLite, PostgreSQL, T-SQL), SQLite rowid mode and writer concurrency mode (SingleWriter / MultiWriter, directory layout only; SharpCoreDB 2.3.16 / 2.3.18)
 - 💾 Backups: local snapshots/logical copies through the engine and server backups over the typed client
 - 🛡️ Secure-by-default: HTTPS, SafeWebCore strict A+ headers, no password persistence
 - 🪟🐧🍎 Windows, Linux & macOS — no .NET installation required
@@ -152,7 +152,7 @@ SCDMS is container-ready and talks to SharpCoreDB **exclusively over gRPC** in s
 > their expression, storage, generation and boundaries; sequences come through `GetSchema(includeSequences)`
 > and `information_schema.sequences`, schemas through `TableInfo.Schema`/`GetSchemas()`, declared constraint
 > names through `ConstraintDescriptor.Name`, and the round-trip `CREATE TABLE` script keeps the computed and
-> identity clauses. It also removes the embedded WebAdmin portal from the server — SCDMS is the studio. 2.3.18 adds the opt-in multi-writer engine (ConcurrencyMode.MultiWriter, requirement R-CW / issue #917) and a PostgreSQL-wire feature pass (advisory locks, LISTEN/NOTIFY, row-level security policies, SKIP LOCKED inside CTEs); the metadata contract SCDMS uses is unchanged. The
+> identity clauses. It also removes the embedded WebAdmin portal from the server — SCDMS is the studio. 2.3.18 adds the opt-in multi-writer engine (ConcurrencyMode.MultiWriter, requirement R-CW / issue #917) and a PostgreSQL-wire feature pass (advisory locks, LISTEN/NOTIFY, row-level security policies, SKIP LOCKED inside CTEs); the metadata contract SCDMS uses is unchanged. SCDMS exposes the writer concurrency mode per local connection (directory layout only); the 2.3.18 provider does not carry the `ConcurrencyMode` connection-string option yet, so the studio reports `sql.multi-writer` unavailable on that provider until the next SharpCoreDB release (provider support is already on SharpCoreDB master). The
 > image ships the development accounts `admin`/`writer`/`reader`; supply the password through
 > `SCDMS__DefaultServerUsername` / `SCDMS__DefaultServerPassword`. Verify any deployment with
 > [`tools/ServerProbe`](tools/ServerProbe/Program.cs).

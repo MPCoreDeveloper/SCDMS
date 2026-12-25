@@ -45,6 +45,10 @@ dotnet test tests/SCDMS.Tests/SCDMS.Tests.csproj
   reporting, Safe Mode confirmation, size/statement limits and read-only/no-session gating.
 - `SqlDialectTests`: SharpCoreDB 2.3.16+ dialect profile + SQLite rowid mode mapping into the embedded
   options and provider connection string, with real engine probes (`rowid` on keyless tables, T-SQL `TOP`).
+- `ConcurrencyModeTests`: SharpCoreDB 2.3.18 writer concurrency (`ConcurrencyMode.MultiWriter`) mapping into
+  `DatabaseOptions.DatabaseConfig` and the provider connection string, refusal rules (single-file layout,
+  provider without the `ConcurrencyMode` option), capability `sql.multi-writer`, and a real engine probe on
+  the MVCC store (`mvcc.log`, reopen with the table metadata).
 - `TableDataServiceTests`: bounded read-only previews, identifier validation/quoting, sort directions,
   limit clamping, `hasMore` semantics and explicit editing-unavailable metadata.
 - `SchemaProbeTests`: SharpCoreDB 2.3.17 SQL contract for quoted identifiers, `LIMIT`/`OFFSET`, parameterized filters (`LIKE … ESCAPE`) and descending sorts.

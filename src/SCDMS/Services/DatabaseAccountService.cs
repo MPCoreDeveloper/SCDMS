@@ -142,6 +142,7 @@ public sealed class DatabaseAccountService(
                     LocalStorageMode = session.LocalStorageMode,
                     LocalSqlDialect = session.LocalSqlDialect,
                     LocalSqliteRowIdMode = session.LocalSqliteRowIdMode,
+                    LocalConcurrencyMode = session.LocalConcurrencyMode,
                     LocalReadOnly = session.LocalReadOnly,
                     Password = password
                 },

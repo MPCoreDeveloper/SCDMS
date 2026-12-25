@@ -19,6 +19,9 @@ public sealed record class ViewerSessionState
     /// <summary>SQLite rowid mode of a local connection (SharpCoreDB 2.3.16).</summary>
     public SqliteRowIdBehavior LocalSqliteRowIdMode { get; init; } = SqliteRowIdBehavior.NativeUlid;
 
+    /// <summary>Writer concurrency of a local connection (SharpCoreDB 2.3.18).</summary>
+    public LocalConcurrencyMode LocalConcurrencyMode { get; init; } = LocalConcurrencyMode.SingleWriter;
+
     public bool LocalReadOnly { get; init; }
 
     /// <summary>When true, destructive statements require explicit confirmation before execution.</summary>

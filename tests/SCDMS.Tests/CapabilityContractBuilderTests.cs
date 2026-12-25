@@ -47,6 +47,7 @@ public sealed class CapabilityContractBuilderTests
                 "sql.transactions", // NOSONAR(S1192): test-only fixture
                 "sql.safe-mode",
                 "sql.dialect",
+                "sql.multi-writer",
                 "sql.generated-columns",
                 "schema.metadata",
                 "schema.sequences",
@@ -94,6 +95,19 @@ public sealed class CapabilityContractBuilderTests
         Assert.Equal(CapabilityState.Available, dialect.Engine);
         Assert.Equal(CapabilityState.Available, dialect.Studio);
         Assert.Contains("2.3.16", dialect.Reason ?? string.Empty, StringComparison.Ordinal);
+
+        // ConcurrencyMode.MultiWriter (SharpCoreDB 2.3.18, R-CW) is selectable for a local directory connection
+        // only when the loaded provider carries the ConcurrencyMode connection-string option.
+        Assert.Equal("SingleWriter", contract.Connection?.ConcurrencyMode);
+        FeatureCapability multiWriter = GetFeature(contract, "sql.multi-writer");
+        Assert.Equal(CapabilityState.Available, multiWriter.Engine);
+        Assert.Equal(
+            LocalDatabaseOptions.ProviderSupportsConcurrencyMode
+                ? CapabilityState.Available
+                : CapabilityState.Unavailable,
+            multiWriter.Studio);
+        Assert.Equal(LocalDatabaseOptions.ProviderSupportsConcurrencyMode, multiWriter.IsOffered);
+        Assert.Contains("ConcurrencyMode", multiWriter.Reason ?? string.Empty, StringComparison.Ordinal);
 
         FeatureCapability generatedColumns = GetFeature(contract, "sql.generated-columns");
         Assert.True(generatedColumns.IsOffered);
@@ -296,11 +310,19 @@ public sealed class CapabilityContractBuilderTests
         // The server chooses a database's dialect in its own configuration; the gRPC session cannot pick one.
         Assert.Null(contract.Connection?.SqlDialect);
         Assert.Null(contract.Connection?.SqliteRowIdMode);
+        Assert.Null(contract.Connection?.ConcurrencyMode);
         FeatureCapability serverDialect = GetFeature(contract, "sql.dialect");
         Assert.False(serverDialect.IsOffered);
         Assert.Equal(CapabilityState.Available, serverDialect.Engine);
         Assert.Equal(CapabilityState.Unavailable, serverDialect.Studio);
         Assert.Contains("server", serverDialect.Reason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        // The server chooses a database's concurrency mode in ServerConfiguration.ConcurrencyMode as well.
+        FeatureCapability serverMultiWriter = GetFeature(contract, "sql.multi-writer");
+        Assert.False(serverMultiWriter.IsOffered);
+        Assert.Equal(CapabilityState.Available, serverMultiWriter.Engine);
+        Assert.Equal(CapabilityState.Unavailable, serverMultiWriter.Studio);
+        Assert.Contains("ServerConfiguration.ConcurrencyMode", serverMultiWriter.Reason ?? string.Empty, StringComparison.Ordinal);
 
         // Generated columns are read from sqlite_master.sql over the same gRPC session, so a server
         // connection keeps the feature unlike the per-connection dialect profile.

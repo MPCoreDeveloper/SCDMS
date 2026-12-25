@@ -41,6 +41,12 @@ public sealed class ViewerConnectionService(
         ArgumentNullException.ThrowIfNull(request);
         cancellationToken.ThrowIfCancellationRequested();
 
+        if (request.ConnectionMode == ViewerConnectionMode.Local
+            && LocalDatabaseOptions.ConcurrencyModeRefusal(request.LocalConcurrencyMode, request.LocalStorageMode) is { } refusal)
+        {
+            throw new InvalidOperationException(refusal);
+        }
+
         var sessionState = request.ConnectionMode switch
         {
             ViewerConnectionMode.Server => CreateServerSession(request),
@@ -125,6 +131,13 @@ public sealed class ViewerConnectionService(
             Dialect = LocalDatabaseOptions.ToEngineDialect(session.LocalSqlDialect),
             SqliteRowIdMode = LocalDatabaseOptions.ToEngineRowIdMode(session.LocalSqliteRowIdMode)
         };
+
+        // SharpCoreDB 2.3.18 carries writer concurrency as ConcurrencyMode; written by key so the studio builds
+        // against a provider that predates the option too (the studio refuses MultiWriter on such a provider).
+        if (session.LocalConcurrencyMode == LocalConcurrencyMode.MultiWriter)
+        {
+            builder["ConcurrencyMode"] = "MultiWriter";
+        }
 
         return builder.ConnectionString;
     }
@@ -218,6 +231,7 @@ public sealed class ViewerConnectionService(
             LocalStorageMode = request.LocalStorageMode,
             LocalSqlDialect = request.LocalSqlDialect,
             LocalSqliteRowIdMode = request.LocalSqliteRowIdMode,
+            LocalConcurrencyMode = request.LocalConcurrencyMode,
             LocalReadOnly = request.LocalReadOnly,
             SafeModeEnabled = request.SafeModeEnabled,
             Password = request.Password,

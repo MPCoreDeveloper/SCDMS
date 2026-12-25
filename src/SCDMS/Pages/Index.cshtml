@@ -220,6 +220,14 @@
                                 </select>
                             </div>
                             <div class="scdb-form-group">
+                                <label class="scdb-label" asp-for="Connection.LocalConcurrencyMode"
+                                       title="Writer concurrency (SharpCoreDB 2.3.18, R-CW): MultiWriter keeps the tables on the MVCC row store; directory layout only and needs a provider that carries ConcurrencyMode">Concurrency mode</label>
+                                <select class="scdb-select" asp-for="Connection.LocalConcurrencyMode">
+                                    <option value="SingleWriter">Single writer (default)</option>
+                                    <option value="MultiWriter">Multi writer (MVCC row store)</option>
+                                </select>
+                            </div>
+                            <div class="scdb-form-group">
                                 <label class="scdb-form-checkbox-label">
                                     <input type="checkbox" asp-for="Connection.LocalReadOnly" />
                                     Open read-only
@@ -312,6 +320,8 @@
                                 <dd>@Model.ActiveSession?.LocalSqlDialect</dd>
                                 <dt>SQLite rowid</dt>
                                 <dd>@Model.ActiveSession?.LocalSqliteRowIdMode</dd>
+                                <dt>Concurrency</dt>
+                                <dd>@Model.ActiveSession?.LocalConcurrencyMode</dd>
                             }
                             @if (!string.IsNullOrWhiteSpace(Model.ActiveSession?.LocalDatabasePath))
                             {
