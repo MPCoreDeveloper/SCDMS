@@ -3,7 +3,7 @@
 This Aspire host runs SharpCoreDB server and SCDMS as one application, the same topology as the
 production Docker Compose sample in [`samples/docker/`](../../../samples/docker/README.md):
 
-- **SharpCoreDB server** container (`ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.17`) — HTTPS gRPC
+- **SharpCoreDB server** container (`ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.18`) — HTTPS gRPC
   on container port 5001, HTTPS REST API on container port 8443.
 - **SCDMS** web studio container (`ghcr.io/mpcoredeveloper/scdms`) — plain HTTP on container
   port 8080, auto-wired to the server over **gRPC**.
@@ -57,8 +57,8 @@ SCDMS_SERVER_JWT_SECRET="some-random-32-char-secret!" dotnet run
 # InvalidCredentials.
 SCDMS_SERVER_PASSWORD="admin123" dotnet run
 
-# pin a different SharpCoreDB server image tag instead of the tested 2.3.17 default
-SCDB_IMAGE_TAG="2.3.17" dotnet run
+# pin a different SharpCoreDB server image tag instead of the tested 2.3.18 default
+SCDB_IMAGE_TAG="2.3.18" dotnet run
 ```
 
 The Aspire dashboard opens automatically; the resources (`db`, `admin`) and their endpoints are

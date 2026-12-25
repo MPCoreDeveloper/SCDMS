@@ -71,15 +71,19 @@
          through ConstraintDescriptor.Name, ALTER TABLE ADD/DROP CONSTRAINT for UNIQUE/PRIMARY
          KEY/FOREIGN KEY, and GetCreateTableScript keeps the computed and identity clauses. It
          also fixes single-file storage durability (#899, #903-#906) and removes the embedded
-         WebAdmin portal from SharpCoreDB.Server. The satellite packages and the server image
-         carry the same 2.3.17 version, so the whole release train moves together. -->
-    <SharpCoreDBVersion>2.3.17</SharpCoreDBVersion>
-    <!-- The network client follows the published 2.3.17 server image. -->
-    <SharpCoreDBClientVersion>2.3.17</SharpCoreDBClientVersion>
-    <!-- The Aspire hosting integration moves with them to 2.3.17: 2.1.4 required Aspire.Hosting
-         13.6.5 exactly, while 2.2.0+ (2.3.17 included) requires 17.0.0, so SCDMS pins Aspire.Hosting
+         WebAdmin portal from SharpCoreDB.Server. 2.3.18 adds the opt-in multi-writer engine
+         (ConcurrencyMode.MultiWriter, MVCC store, requirement R-CW / issue #917), the PostgreSQL-wire
+         feature pass (advisory locks, LISTEN/NOTIFY, row-level security policies, SKIP LOCKED inside
+         CTEs) and temporal/queue/EF fixes; the schema and metadata contract above is unchanged. The
+         satellite packages and the server image carry the same 2.3.18 version, so the whole release
+         train moves together. -->
+    <SharpCoreDBVersion>2.3.18</SharpCoreDBVersion>
+    <!-- The network client follows the published 2.3.18 server image. -->
+    <SharpCoreDBClientVersion>2.3.18</SharpCoreDBClientVersion>
+    <!-- The Aspire hosting integration moves with them to 2.3.18: 2.1.4 required Aspire.Hosting
+         13.6.5 exactly, while 2.2.0+ (2.3.18 included) requires 17.0.0, so SCDMS pins Aspire.Hosting
          17.0.2 (see the ItemGroup below). -->
-    <SharpCoreDBAspireVersion>2.3.17</SharpCoreDBAspireVersion>
+    <SharpCoreDBAspireVersion>2.3.18</SharpCoreDBAspireVersion>
     <!-- Official Model Context Protocol C# SDK (stable 2.5.0). ModelContextProtocol carries the
          server/client + hosting/DI extensions; ModelContextProtocol.AspNetCore adds the HTTP
          (Streamable HTTP) transport used by the optional /mcp endpoint. -->
@@ -90,7 +94,7 @@
     <PackageVersion Include="SharpCoreDB.Data.Provider" Version="$(SharpCoreDBVersion)" />
     <PackageVersion Include="SharpCoreDB.Client" Version="$(SharpCoreDBClientVersion)" />
     <!-- Aspire hosting integration for the SharpCoreDB server container; aligned with the engine and
-         client on 2.3.17 (see above). -->
+         client on 2.3.18 (see above). -->
     <PackageVersion Include="SharpCoreDB.Aspire.Hosting" Version="$(SharpCoreDBAspireVersion)" />
     <PackageVersion Include="SafeWebCore" Version="1.10.0" />
     <!-- SharpDispatch 2.0.0 targets net11.0 only (SCDMS already does) with zero package dependencies. -->

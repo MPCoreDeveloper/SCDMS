@@ -127,7 +127,7 @@ again. See [docs/security.md](docs/security.md) and [ADR-0006](docs/adr/0006-cre
 
 SCDMS is container-ready and talks to SharpCoreDB **exclusively over gRPC** in server mode.
 
-> **Server-mode status:** verified against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.17` with [`tools/ServerProbe`](tools/ServerProbe/Program.cs) (22 checks). Server mode is
+> **Server-mode status:** pinned to `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.18`; the gRPC metadata contract is verified with [`tools/ServerProbe`](tools/ServerProbe/Program.cs) (22 checks) against the 2.3.17 image and unchanged in 2.3.18. Server mode is
 > feature-complete for a database studio: `Connect` issues the JWT the client sends as `Bearer`, queries,
 > parameter binding, result metadata (names *and* types, also for zero-row results), `sqlite_master`,
 > `rowsAffected`, `GetSchema` (including views, foreign keys, stored procedures, computed and identity
@@ -152,7 +152,7 @@ SCDMS is container-ready and talks to SharpCoreDB **exclusively over gRPC** in s
 > their expression, storage, generation and boundaries; sequences come through `GetSchema(includeSequences)`
 > and `information_schema.sequences`, schemas through `TableInfo.Schema`/`GetSchemas()`, declared constraint
 > names through `ConstraintDescriptor.Name`, and the round-trip `CREATE TABLE` script keeps the computed and
-> identity clauses. It also removes the embedded WebAdmin portal from the server — SCDMS is the studio. The
+> identity clauses. It also removes the embedded WebAdmin portal from the server — SCDMS is the studio. 2.3.18 adds the opt-in multi-writer engine (ConcurrencyMode.MultiWriter, requirement R-CW / issue #917) and a PostgreSQL-wire feature pass (advisory locks, LISTEN/NOTIFY, row-level security policies, SKIP LOCKED inside CTEs); the metadata contract SCDMS uses is unchanged. The
 > image ships the development accounts `admin`/`writer`/`reader`; supply the password through
 > `SCDMS__DefaultServerUsername` / `SCDMS__DefaultServerPassword`. Verify any deployment with
 > [`tools/ServerProbe`](tools/ServerProbe/Program.cs).

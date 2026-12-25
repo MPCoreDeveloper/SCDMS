@@ -211,7 +211,7 @@ Use this when connecting to SharpCoreDB server:
 - `ServerPreferHttp3`
 - `Password`
 
-Server mode against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.17` is complete (verified with `tools/ServerProbe`, 22 checks): connecting, running
+Server mode against `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.18` is complete (verified with `tools/ServerProbe`, 22 checks): connecting, running
 queries, binding parameters, result metadata (names and types, also for zero-row results), schema
 metadata via the server's `GetSchema`, the bounded table preview, staged editing and transactions all
 work. The server rejects an empty password (`InvalidCredentials`); the image ships the development
@@ -241,7 +241,7 @@ table back).
 
 Upstream work this depends on — closed by SharpCoreDB 2.3.3 (#553–#560), 2.3.5 (#563), 2.3.6 (#566),
 2.3.7 (#570 views, #574 constraints and round-trip DDL), 2.3.9 (persisted catalog), 2.3.11 (#564,
-#658, #659, #660) and 2.3.17 (#874 metadata contract), all carried by the 2.3.17 packages and image:
+#658, #659, #660) and 2.3.17 (#874 metadata contract), all carried by the 2.3.18 packages and image (the contract itself landed in 2.3.17):
 
 | Issue | What it fixed for server mode | Status |
 |---|---|---|

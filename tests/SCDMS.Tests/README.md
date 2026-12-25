@@ -62,7 +62,7 @@ dotnet test tests/SCDMS.Tests/SCDMS.Tests.csproj
   copy, an existing target is refused, and server/read-only sessions are refused.
 - `SharpCoreDbIntegrationTests`: real SharpCoreDB 2.3.17 directory database write/read/reopen cycle.
 
-Server mode is verified against a running `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.17` container with
+Server mode is verified against a running `ghcr.io/mpcoredeveloper/sharpcoredb-server:2.3.18` container with
 [`tools/ServerProbe`](../../tools/ServerProbe/Program.cs) — 22 checks, including procedures, the 2.3.17
 computed/identity/sequence metadata and the backup
 surface — and the recipe in
