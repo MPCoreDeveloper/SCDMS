@@ -84,7 +84,7 @@
          (#928) and fixes the single-file flush tail (#921 follow-up). The schema and metadata contract
          above is unchanged since 2.3.17; the satellite packages and the server image carry the same
          2.3.20 version, so the whole release train moves together. -->
-    <SharpCoreDBVersion>2.3.20</SharpCoreDBVersion>
+    <SharpCoreDBVersion>2.3.21</SharpCoreDBVersion>
     <!-- The network client follows the published 2.3.20 server image. -->
     <SharpCoreDBClientVersion>2.3.20</SharpCoreDBClientVersion>
     <!-- The Aspire hosting integration moves with them to 2.3.20: 2.1.4 required Aspire.Hosting
