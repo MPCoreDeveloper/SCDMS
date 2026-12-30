@@ -1,7 +1,6 @@
 using System.Data;
 using System.Data.Common;
 using System.Diagnostics;
-using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using SharpCoreDB.Data.Provider;
@@ -30,20 +29,17 @@ public sealed class ViewerQueryService(
         var session = _viewerConnectionService.GetCurrentSession()
             ?? throw new InvalidOperationException("No active database connection is available.");
 
-        var statements = SplitSqlStatements(request.Sql)
-            .Select(StripComments)
-            .Where(static statement => !string.IsNullOrWhiteSpace(statement))
-            .ToArray();
-
-        if (statements.Length == 0)
+        IReadOnlyList<SqlStatement> parsedStatements = SqlStatementParser.ParseBatch(request.Sql);
+        if (parsedStatements.Count == 0)
         {
             throw new ArgumentException("Provide at least one SQL statement.", nameof(request));
         }
 
+        string[] statements = [.. parsedStatements.Select(static statement => statement.ExecutableSql)];
+
         if (session.SafeModeEnabled && !request.ConfirmDestructive)
         {
-            IReadOnlyList<SqlSafetyViolation> violations = SqlSafetyClassifier.FindDestructive(
-                [.. statements.Select(statement => new SqlStatement(statement, statement))]);
+            IReadOnlyList<SqlSafetyViolation> violations = SqlSafetyClassifier.FindDestructive(parsedStatements);
             if (violations.Count > 0)
             {
                 throw new SafeModeViolationException(violations);
@@ -314,210 +310,11 @@ public sealed class ViewerQueryService(
         return $"Executed {statementCount} statement(s) in {executionTimeMs} ms. {resultSummary}. Non-query statements: {nonQueryStatementCount}.";
     }
 
-    /// <summary>
-    /// Appends a quoted literal (string, identifier or backtick) starting at <paramref name="start"/>
-    /// (the opening quote) to <paramref name="builder"/>, handling doubled-quote escapes.
-    /// Returns the index of the closing quote, or the end of the input for unterminated literals.
-    /// </summary>
-    private static int AppendQuotedLiteral(StringBuilder builder, string sql, int start, char quote)
-    {
-        var i = start;
-        builder.Append(sql[i]); // opening quote
-        i++;
+    private static bool IsRowReturningStatement(string statement) =>
+        SqlSafetyClassifier.GetLeadingKeyword(statement) is "SELECT" or "WITH" or "EXPLAIN" or "VALUES" or "PRAGMA";
 
-        while (i < sql.Length)
-        {
-            var ch = sql[i];
-            if (ch == quote)
-            {
-                if (i + 1 < sql.Length && sql[i + 1] == quote)
-                {
-                    builder.Append(quote).Append(quote);
-                    i += 2;
-                    continue;
-                }
-
-                builder.Append(ch); // closing quote
-                return i;
-            }
-
-            builder.Append(ch);
-            i++;
-        }
-
-        return i;
-    }
-
-    /// <summary>
-    /// Splits a batch into individual statements on semicolons that are outside string
-    /// literals ('…', "…", `…'), line comments (-- …) and block comments (/* … */).
-    /// </summary>
-    private static string[] SplitSqlStatements(string sql)
-    {
-        var statements = new List<string>();
-        var current = new StringBuilder();
-
-        var i = 0;
-        while (i < sql.Length)
-        {
-            var ch = sql[i];
-            if (ch is '\'' or '"' or '`')
-            {
-                i = AppendQuotedLiteral(current, sql, i, ch);
-                i++;
-            }
-            else if (ch == '-' && IsLineCommentStart(sql, i))
-            {
-                i = AppendLineComment(current, sql, i);
-            }
-            else if (ch == '/' && IsBlockCommentStart(sql, i))
-            {
-                i = AppendBlockComment(current, sql, i);
-            }
-            else if (ch == ';')
-            {
-                FlushStatement(statements, current);
-                i++;
-            }
-            else
-            {
-                current.Append(ch);
-                i++;
-            }
-        }
-
-        FlushStatement(statements, current);
-        return [.. statements];
-    }
-
-    private static void FlushStatement(List<string> statements, StringBuilder current)
-    {
-        var statement = current.ToString().Trim();
-        if (statement.Length > 0)
-        {
-            statements.Add(statement);
-        }
-
-        current.Clear();
-    }
-
-    private static bool IsLineCommentStart(string sql, int index) =>
-        index + 1 < sql.Length && sql[index + 1] == '-';
-
-    private static bool IsBlockCommentStart(string sql, int index) =>
-        index + 1 < sql.Length && sql[index + 1] == '*';
-
-    private static int AppendLineComment(StringBuilder builder, string sql, int start)
-    {
-        var i = start;
-        while (i < sql.Length && sql[i] != '\n')
-        {
-            builder.Append(sql[i]);
-            i++;
-        }
-
-        return i;
-    }
-
-    private static int AppendBlockComment(StringBuilder builder, string sql, int start)
-    {
-        var i = start;
-        while (i < sql.Length)
-        {
-            if (sql[i] == '*' && i + 1 < sql.Length && sql[i + 1] == '/')
-            {
-                builder.Append('*').Append('/');
-                return i + 2;
-            }
-
-            builder.Append(sql[i]);
-            i++;
-        }
-
-        return i;
-    }
-
-    private static int SkipLineComment(string sql, int start)
-    {
-        var i = start;
-        while (i < sql.Length && sql[i] != '\n')
-        {
-            i++;
-        }
-
-        return i;
-    }
-
-    private static int StripBlockComment(StringBuilder result, string sql, int start)
-    {
-        var i = start + 2;
-        while (i < sql.Length)
-        {
-            if (sql[i] == '*' && i + 1 < sql.Length && sql[i + 1] == '/')
-            {
-                result.Append(' ');
-                return i + 2;
-            }
-
-            i++;
-        }
-
-        return i;
-    }
-
-    /// <summary>
-    /// Removes line comments (-- …) and block comments (/* … */) from SQL while preserving
-    /// the content of string literals and quoted identifiers. The SharpCoreDB engine does not
-    /// strip SQL comments itself, so leading/embedded comments would otherwise break parsing.
-    /// </summary>
-    private static string StripComments(string sql)
-    {
-        var result = new StringBuilder(sql.Length);
-
-        var i = 0;
-        while (i < sql.Length)
-        {
-            var ch = sql[i];
-            if (ch is '\'' or '"' or '`')
-            {
-                i = AppendQuotedLiteral(result, sql, i, ch);
-                i++;
-            }
-            else if (ch == '-' && IsLineCommentStart(sql, i))
-            {
-                i = SkipLineComment(sql, i);
-            }
-            else if (ch == '/' && IsBlockCommentStart(sql, i))
-            {
-                i = StripBlockComment(result, sql, i);
-            }
-            else
-            {
-                result.Append(ch);
-                i++;
-            }
-        }
-
-        return result.ToString();
-    }
-
-    private static bool IsRowReturningStatement(string statement)
-    {
-        var trimmed = statement.TrimStart();
-        return trimmed.StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)
-            || trimmed.StartsWith("WITH", StringComparison.OrdinalIgnoreCase) // CTE: WITH cte AS (...) SELECT ...
-            || trimmed.StartsWith("EXPLAIN", StringComparison.OrdinalIgnoreCase) // EXPLAIN [QUERY PLAN] SELECT ...
-            || trimmed.StartsWith("VALUES", StringComparison.OrdinalIgnoreCase)
-            || trimmed.StartsWith("PRAGMA", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool IsSchemaChangingStatement(string statement)
-    {
-        var trimmed = statement.TrimStart();
-        return trimmed.StartsWith("CREATE ", StringComparison.OrdinalIgnoreCase)
-            || trimmed.StartsWith("ALTER ", StringComparison.OrdinalIgnoreCase)
-            || trimmed.StartsWith("DROP ", StringComparison.OrdinalIgnoreCase);
-    }
+    private static bool IsSchemaChangingStatement(string statement) =>
+        SqlSafetyClassifier.GetLeadingKeyword(statement) is "CREATE" or "ALTER" or "DROP";
 
     private sealed class QueryExecutionState
     {

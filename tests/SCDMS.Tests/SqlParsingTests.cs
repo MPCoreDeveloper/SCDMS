@@ -5,15 +5,15 @@ namespace SCDMS.Tests;
 public sealed class SqlParsingTests
 {
     [Fact]
-    public void ParseBatch_RespectsQuotedSemicolonsAndStripsCommentsForExecution()
+    public void ParseBatch_RespectsQuotedSemicolonsAndKeepsCommentsForExecution()
     {
         IReadOnlyList<SqlStatement> statements = SqlStatementParser.ParseBatch(
             "-- heading;\nSELECT 'a;b' AS value; /* between ; */ SELECT 2 AS other;");
 
         Assert.Equal(2, statements.Count);
         Assert.Contains("heading", statements[0].Sql, StringComparison.Ordinal);
-        Assert.Equal("SELECT 'a;b' AS value", statements[0].ExecutableSql);
-        Assert.Equal("SELECT 2 AS other", statements[1].ExecutableSql);
+        Assert.Equal("-- heading;\nSELECT 'a;b' AS value", statements[0].ExecutableSql);
+        Assert.Equal("/* between ; */ SELECT 2 AS other", statements[1].ExecutableSql);
     }
 
     [Fact]
@@ -48,13 +48,13 @@ public sealed class SqlParsingTests
     }
 
     [Fact]
-    public void ParseBatch_StripsMultilineBlockCommentsAndUnterminatedComments()
+    public void ParseBatch_KeepsMultilineBlockCommentsAndUnterminatedComments()
     {
         IReadOnlyList<SqlStatement> statements = SqlStatementParser.ParseBatch(
             "/* first\nsecond; */ SELECT 1 AS value /* trailing");
 
         Assert.Single(statements);
-        Assert.Equal("SELECT 1 AS value", statements[0].ExecutableSql);
+        Assert.Equal("/* first\nsecond; */ SELECT 1 AS value /* trailing", statements[0].ExecutableSql);
     }
 
     [Fact]
@@ -133,8 +133,8 @@ public sealed class SqlParsingTests
         // The scanner has to stop on the very last character, so these inputs pin its end-of-buffer
         // boundaries (unterminated quote, line comment, block comment and an escaped quote at the end).
         Assert.Equal(["SELECT 'abc"], Executable("SELECT 'abc"));
-        Assert.Equal(["SELECT 1"], Executable("SELECT 1 -- trailing"));
-        Assert.Equal(["SELECT 1"], Executable("SELECT 1 /* unterminated"));
+        Assert.Equal(["SELECT 1 -- trailing"], Executable("SELECT 1 -- trailing"));
+        Assert.Equal(["SELECT 1 /* unterminated"], Executable("SELECT 1 /* unterminated"));
         Assert.Equal(["SELECT 'a''"], Executable("SELECT 'a''"));
         Assert.Equal(["SELECT \"a\"\"b"], Executable("SELECT \"a\"\"b"));
     }

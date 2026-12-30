@@ -1,4 +1,4 @@
-<Project>
+﻿<Project>
   <PropertyGroup>
     <!-- Central Package Management (CPM): all package versions are declared here. -->
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
@@ -83,14 +83,14 @@
          DatabaseFactory.ConvertToMultiWriter (#926), makes uncommitted transactions crash-atomic
          (#928) and fixes the single-file flush tail (#921 follow-up). The schema and metadata contract
          above is unchanged since 2.3.17; the satellite packages and the server image carry the same
-         2.3.20 version, so the whole release train moves together. -->
-    <SharpCoreDBVersion>2.3.20</SharpCoreDBVersion>
-    <!-- The network client follows the published 2.3.20 server image. -->
-    <SharpCoreDBClientVersion>2.3.20</SharpCoreDBClientVersion>
-    <!-- The Aspire hosting integration moves with them to 2.3.20: 2.1.4 required Aspire.Hosting
-         13.6.5 exactly, while 2.2.0+ (2.3.20 included) requires 17.0.0, so SCDMS pins Aspire.Hosting
+         2.3.20 version, so the whole release train moves together. 2.3.21 adds crash-atomic transactions across both layouts (#930: single-file undo log, directory batch.commit journal), covering-index DDL with INCLUDE (#931) and grouped ORDER BY NULLS FIRST|LAST/COLLATE. 2.3.22 closes PostgreSQL-wire security findings (TLS/password, SCRAM-SHA-256, RBAC and RLS-safe catalog routing: GHSA-7fhm-ff59-2gx2, GHSA-xxm7-gph5-rvqp, GHSA-fp84-x53p-3jgg), adds SQL/JSON, EF Core 11 parity, DiskANN work, covering/filtered indexes and SQLite/WHERE/DDL parity (trailing semicolon and comments normalized, DDL inside transactions, unique-key convergence; #1092-#1105), and fixes the single-file rollback/registry race (#970). The schema and metadata contract above is unchanged since 2.3.17; the satellite packages and the server image carry the same 2.3.22 version, so the whole release train moves together. -->
+    <SharpCoreDBVersion>2.3.22</SharpCoreDBVersion>
+    <!-- The network client follows the published 2.3.22 server image. -->
+    <SharpCoreDBClientVersion>2.3.22</SharpCoreDBClientVersion>
+    <!-- The Aspire hosting integration moves with them to 2.3.22: 2.1.4 required Aspire.Hosting
+         13.6.5 exactly, while 2.2.0+ (2.3.22 included) requires 17.0.0, so SCDMS pins Aspire.Hosting
          17.0.2 (see the ItemGroup below). -->
-    <SharpCoreDBAspireVersion>2.3.20</SharpCoreDBAspireVersion>
+    <SharpCoreDBAspireVersion>2.3.22</SharpCoreDBAspireVersion>
     <!-- Official Model Context Protocol C# SDK (stable 2.5.0). ModelContextProtocol carries the
          server/client + hosting/DI extensions; ModelContextProtocol.AspNetCore adds the HTTP
          (Streamable HTTP) transport used by the optional /mcp endpoint. -->
@@ -101,7 +101,7 @@
     <PackageVersion Include="SharpCoreDB.Data.Provider" Version="$(SharpCoreDBVersion)" />
     <PackageVersion Include="SharpCoreDB.Client" Version="$(SharpCoreDBClientVersion)" />
     <!-- Aspire hosting integration for the SharpCoreDB server container; aligned with the engine and
-         client on 2.3.20 (see above). -->
+         client on 2.3.22 (see above). -->
     <PackageVersion Include="SharpCoreDB.Aspire.Hosting" Version="$(SharpCoreDBAspireVersion)" />
     <PackageVersion Include="SafeWebCore" Version="1.10.0" />
     <!-- SharpDispatch 2.0.0 targets net11.0 only (SCDMS already does) with zero package dependencies. -->

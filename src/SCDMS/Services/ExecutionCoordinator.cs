@@ -402,15 +402,8 @@ public sealed class ExecutionCoordinator(
         };
     }
 
-    private static bool IsRowReturningStatement(string statement)
-    {
-        string trimmed = statement.TrimStart();
-        return trimmed.StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)
-            || trimmed.StartsWith("WITH", StringComparison.OrdinalIgnoreCase)
-            || trimmed.StartsWith("EXPLAIN", StringComparison.OrdinalIgnoreCase)
-            || trimmed.StartsWith("VALUES", StringComparison.OrdinalIgnoreCase)
-            || trimmed.StartsWith("PRAGMA", StringComparison.OrdinalIgnoreCase);
-    }
+    private static bool IsRowReturningStatement(string statement) =>
+        SqlSafetyClassifier.GetLeadingKeyword(statement) is "SELECT" or "WITH" or "EXPLAIN" or "VALUES" or "PRAGMA";
 
     private static string BuildPreview(string sql)
     {

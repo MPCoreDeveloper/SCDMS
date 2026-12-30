@@ -52,6 +52,33 @@ public sealed class ExecutionCoordinatorTests
     }
 
     [Fact]
+    public async Task CommentLeadingSelect_StillReturnsTypedRows()
+    {
+        string databasePath = CreateDatabasePath();
+        try
+        {
+            await CreateDatabaseAsync(databasePath);
+            ExecutionCoordinator coordinator = CreateCoordinator();
+
+            ExecutionSnapshot started = coordinator.Start(new StartExecutionRequest
+            {
+                Sql = "-- heading\nSELECT 42 AS answer;"
+            }, CreateContext(databasePath));
+
+            ExecutionSnapshot completed = await WaitForTerminalAsync(coordinator, started.Id);
+
+            Assert.Equal(ExecutionLifecycle.Succeeded, completed.Status);
+            StatementExecutionSnapshot select = Assert.Single(completed.Statements);
+            Assert.Equal(["answer"], select.Columns.Select(column => column.Name));
+            Assert.Equal("42", Assert.Single(select.Rows)[0]?.ToString());
+        }
+        finally
+        {
+            TryDeleteDirectory(databasePath);
+        }
+    }
+
+    [Fact]
     public async Task InvalidSql_FailsTheCurrentStatementWithoutLosingTheBatch()
     {
         string databasePath = CreateDatabasePath();

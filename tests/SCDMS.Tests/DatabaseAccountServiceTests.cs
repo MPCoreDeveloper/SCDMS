@@ -63,19 +63,24 @@ public sealed class DatabaseAccountServiceTests
         try
         {
             DatabaseFactory factory = await CreateDatabaseAsync(databasePath);
-            var service = new DatabaseAccountService(FakeConnectionService.Local(databasePath), factory);
+            var connection = FakeConnectionService.Local(databasePath);
+            var service = new DatabaseAccountService(connection, factory);
 
             MasterPasswordChangeOutcome refused = await service.ChangeMasterPasswordAsync(
                 "not-the-master-password", "stronger-password", TestContext.Current.CancellationToken);
             Assert.False(refused.Success);
             Assert.False(refused.ReconnectRequired);
             Assert.False(string.IsNullOrWhiteSpace(refused.Error));
+            Assert.Equal(0, connection.DisconnectCount);
+            Assert.Empty(connection.ConnectRequests);
 
             MasterPasswordChangeOutcome rotated = await service.ChangeMasterPasswordAsync(
                 MasterPassword, "stronger-password", TestContext.Current.CancellationToken);
             Assert.True(rotated.Success);
             Assert.True(rotated.ReconnectRequired);
             Assert.Null(rotated.Error);
+            Assert.Equal(1, connection.DisconnectCount);
+            Assert.Equal("stronger-password", Assert.Single(connection.ConnectRequests).Password);
 
             await using (var database = await Task.Run(() => factory.CreateWithOptions(
                 databasePath, "stronger-password", DatabaseOptions.CreateDirectoryDefault())))
@@ -203,12 +208,22 @@ public sealed class DatabaseAccountServiceTests
                 Password = MasterPassword
             });
 
+        public int DisconnectCount { get; private set; }
+
+        public List<ConnectionRequest> ConnectRequests { get; } = [];
+
         public Guid? ActiveConnectionId => null;
 
         public ViewerSessionState? GetCurrentSession() => session;
 
-        public Task<ViewerSessionState> ConnectAsync(ConnectionRequest request, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+        public Task<ViewerSessionState> ConnectAsync(ConnectionRequest request, CancellationToken cancellationToken = default)
+        {
+            ConnectRequests.Add(request);
+            return Task.FromResult((session ?? throw new InvalidOperationException("No session.")) with
+            {
+                Password = request.Password ?? string.Empty
+            });
+        }
 
         public Task<RegisteredConnection> ConnectRegisteredAsync(
             ConnectionRequest request,
@@ -225,7 +240,11 @@ public sealed class DatabaseAccountServiceTests
         public Task<bool> SetSafeModeAsync(Guid id, bool enabled, CancellationToken cancellationToken = default) =>
             Task.FromResult(false);
 
-        public Task DisconnectAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task DisconnectAsync(CancellationToken cancellationToken = default)
+        {
+            DisconnectCount++;
+            return Task.CompletedTask;
+        }
 
         public string BuildLocalConnectionString(ViewerSessionState session) => string.Empty;
 

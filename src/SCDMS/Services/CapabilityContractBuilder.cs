@@ -242,11 +242,12 @@ public sealed class CapabilityContractBuilder
         return LocalDatabaseOptions.ConcurrencyModeRefusal(
             LocalConcurrencyMode.MultiWriter,
             session.LocalStorageMode)
-            ?? "SharpCoreDB 2.3.20 opens a local directory database with ConcurrencyMode.MultiWriter (requirement "
+            ?? "SharpCoreDB 2.3.22 opens a local directory database with ConcurrencyMode.MultiWriter (requirement "
                 + "R-CW): the 2.3.19 ADO.NET provider carries the mode so every studio connection opens the same "
-                + "layout, transactions run on the MVCC row store for every embedded entry point, and the directory "
-                + "records its layout (mvcc.layout) so a single-writer open of a multi-writer database is refused; "
-                + "the studio passes the selected mode to the engine and the provider connection string on every open.";
+                + "layout, transactions run on the MVCC row store for every embedded entry point with crash-atomic "
+                + "commit (#930), and the directory records its layout (mvcc.layout) so a single-writer open of a "
+                + "multi-writer database is refused; the studio passes the selected mode to the engine and the "
+                + "provider connection string on every open.";
     }
 
     /// <summary>

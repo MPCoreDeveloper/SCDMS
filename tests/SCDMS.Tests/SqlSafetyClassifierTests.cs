@@ -126,6 +126,22 @@ public sealed class SqlSafetyClassifierTests
         Assert.Null(SqlSafetyClassifier.GetDestructiveReason(sql));
     }
 
+    [Theory]
+    [InlineData("SELECT 1;", "SELECT")]
+    [InlineData("  -- heading\n/* block */ select 1;", "SELECT")]
+    [InlineData("-- only a comment", "")]
+    [InlineData("/* only a block comment */", "")]
+    public void LeadingKeyword_SkipsWhitespaceAndComments(string sql, string expected)
+    {
+        Assert.Equal(expected, SqlSafetyClassifier.GetLeadingKeyword(sql));
+    }
+
+    [Fact]
+    public void LeadingKeyword_RejectsNull()
+    {
+        Assert.Throws<ArgumentNullException>(() => SqlSafetyClassifier.GetLeadingKeyword(null!));
+    }
+
     [Fact]
     public void Classification_IsCaseInsensitive()
     {

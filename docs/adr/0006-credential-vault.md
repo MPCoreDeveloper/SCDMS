@@ -56,27 +56,16 @@ Out of scope for this record (documented follow-ups): a KeePass-style passphrase
 portable/backup use, and an OS credential-manager backend (Windows Credential Manager / Keychain /
 libsecret). Both fit behind `IConnectionCredentialStore` without changing callers.
 
-## Known limitation: rotating a directory database
+## Rotating a directory database
 
-The vault follows a successful rotation, but the **engine** currently refuses the rotation itself once
-the process has opened the database: `DatabaseFactory.CreateWithOptions` keeps the database directory
-locked after the returned handle is disposed, and the directory swap at the end of the directory-layout
-`ChangePassword` then fails with `Access to the path … is denied`. Reproduced outside SCDMS with a bare
-`AddSharpCoreDB` container:
-
-```csharp
-var factory = new DatabaseFactory(provider);
-var database = factory.CreateWithOptions(path, password, DatabaseOptions.CreateDirectoryDefault());
-await ((IAsyncDisposable)database).DisposeAsync();
-Directory.Move(path, path + "-moved");   // IOException: Access to the path … is denied
-```
-
-Consequences: single-file (`.scdb`) rotation re-wraps the data key and works; directory rotation only
-succeeds in a process that has not opened that database (verified from a stopped app). Follow-up: fix the
-handle release in SharpCoreDB, then the studio's in-process rotation works unchanged. Tracked upstream as
-[SharpCoreDB #663](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/663). Until then the studio
-surfaces the engine error verbatim, and recreating a database (or rotating it while SCDMS is stopped)
-remains the workaround.
+SharpCoreDB 2.3.9–2.3.11 kept a directory database locked after its handle was disposed, so the directory
+swap at the end of `ChangePassword` failed with `Access to the path … is denied`
+([SharpCoreDB #663](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/663)). SharpCoreDB 2.3.12 fixed
+the handle release in `IDatabase.DisposeAsync`; SCDMS ships 2.3.22, so directory and single-file databases
+both rotate in-process. Single-file rotation re-wraps the data key; directory rotation rewrites the
+database through the engine's logical copy into a sibling directory and swaps it in. After a successful
+rotation the studio drops the session and reconnects with the new password, because the old session holds
+the previous one.
 
 ## Consequences
 

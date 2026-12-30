@@ -38,6 +38,50 @@ public static class SqlSafetyClassifier
     }
 
     /// <summary>
+    /// Returns the first SQL keyword of a statement after leading whitespace and comments. The engine
+    /// receives comments verbatim since SharpCoreDB 2.3.22, so statement classifiers must look past them.
+    /// </summary>
+    /// <param name="sql">The statement text.</param>
+    /// <returns>The upper-case leading keyword, or an empty string when the statement has none.</returns>
+    public static string GetLeadingKeyword(string sql)
+    {
+        ArgumentNullException.ThrowIfNull(sql);
+
+        int index = 0;
+        while (index < sql.Length)
+        {
+            char character = sql[index];
+            if (char.IsWhiteSpace(character))
+            {
+                index++;
+                continue;
+            }
+
+            if (character == '-' && index + 1 < sql.Length && sql[index + 1] == '-')
+            {
+                index = SkipLineComment(sql, index);
+                continue;
+            }
+
+            if (character == '/' && index + 1 < sql.Length && sql[index + 1] == '*')
+            {
+                index = SkipBlockComment(sql, index);
+                continue;
+            }
+
+            break;
+        }
+
+        int start = index;
+        while (index < sql.Length && (char.IsLetter(sql[index]) || sql[index] == '_'))
+        {
+            index++;
+        }
+
+        return sql[start..index].ToUpperInvariant();
+    }
+
+    /// <summary>
     /// Returns a human-readable reason when the statement is destructive, otherwise null.
     /// </summary>
     public static string? GetDestructiveReason(string sql)

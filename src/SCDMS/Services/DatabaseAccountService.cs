@@ -8,12 +8,11 @@ namespace Scdms.Services;
 
 /// <summary>
 /// Implements <see cref="IDatabaseAccountService"/> against the embedded engine. Every call opens its own
-/// handle with the session's credentials. A master-password rotation on a <b>directory</b> database is the
-/// exception: the engine rewrites it into a sibling directory and swaps it in, which only works when the
-/// process has not opened that database yet — a known engine limitation (SharpCoreDB
-/// <c>CreateWithOptions</c> keeps the directory locked after dispose). The session is therefore closed and
-/// reopened around the rotation, and the UI reports the engine error verbatim when the swap is refused.
-/// <b>Single-file</b> databases re-wrap their data key and do not need the swap.
+/// handle with the session's credentials. A master-password rotation on a <b>directory</b> database rewrites
+/// it through the engine's logical copy into a sibling directory and swaps it in, while a <b>single-file</b>
+/// database re-wraps its data key. SharpCoreDB 2.3.12 releases a directory database's handles on
+/// <c>DisposeAsync</c> (<c>#663</c>), so in-process rotation works on both layouts. After a successful
+/// rotation the studio drops and reopens its session, because the old session holds the previous password.
 /// </summary>
 public sealed class DatabaseAccountService(
     IViewerConnectionService connectionService,
@@ -84,29 +83,21 @@ public sealed class DatabaseAccountService(
 
         var options = LocalDatabaseOptions.Create(session);
 
-        // The studio session holds the database open; the directory rewrite needs that handle gone.
-        await _connectionService.DisconnectAsync(cancellationToken).ConfigureAwait(false);
+        EncryptionRotationResult result = await Task.Run(
+            () => _databaseFactory.ChangePassword(
+                session.LocalDatabasePath,
+                currentPassword,
+                newPassword,
+                config: null,
+                options),
+            cancellationToken).ConfigureAwait(false);
 
-        EncryptionRotationResult result;
-        try
+        if (result.Success)
         {
-            result = await Task.Run(
-                () => _databaseFactory.ChangePassword(
-                    session.LocalDatabasePath,
-                    currentPassword,
-                    newPassword,
-                    config: null,
-                    options),
-                cancellationToken).ConfigureAwait(false);
+            // The active session still holds the old password; replace it with the new one.
+            await _connectionService.DisconnectAsync(cancellationToken).ConfigureAwait(false);
+            await ReconnectAsync(session, newPassword, cancellationToken).ConfigureAwait(false);
         }
-        catch
-        {
-            await ReconnectAsync(session, currentPassword, cancellationToken).ConfigureAwait(false);
-            throw;
-        }
-
-        await ReconnectAsync(session, result.Success ? newPassword : currentPassword, cancellationToken)
-            .ConfigureAwait(false);
 
         return new MasterPasswordChangeOutcome
         {

@@ -104,9 +104,10 @@ public sealed class CapabilityContractBuilderTests
         Assert.Equal(CapabilityState.Available, multiWriter.Studio);
         Assert.True(multiWriter.IsOffered);
         Assert.Contains("ConcurrencyMode", multiWriter.Reason ?? string.Empty, StringComparison.Ordinal);
-        Assert.Contains("2.3.20 opens a local directory database", multiWriter.Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("2.3.22 opens a local directory database", multiWriter.Reason ?? string.Empty, StringComparison.Ordinal);
         Assert.Contains("provider carries the mode", multiWriter.Reason ?? string.Empty, StringComparison.Ordinal);
         Assert.Contains("MVCC row store", multiWriter.Reason ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("crash-atomic commit", multiWriter.Reason ?? string.Empty, StringComparison.Ordinal);
         Assert.Contains("mvcc.layout", multiWriter.Reason ?? string.Empty, StringComparison.Ordinal);
         Assert.Contains("single-writer open", multiWriter.Reason ?? string.Empty, StringComparison.Ordinal);
         Assert.Contains("connection string", multiWriter.Reason ?? string.Empty, StringComparison.Ordinal);

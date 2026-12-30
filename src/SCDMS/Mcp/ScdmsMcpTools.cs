@@ -678,20 +678,8 @@ public sealed class ScdmsMcpTools
             return false;
         }
 
-        string keyword = FirstKeyword(sql);
+        string keyword = SqlSafetyClassifier.GetLeadingKeyword(sql);
         return keyword is "SELECT" or "VALUES" or "EXPLAIN" or "PRAGMA";
-    }
-
-    private static string FirstKeyword(string sql)
-    {
-        ReadOnlySpan<char> trimmed = sql.AsSpan().TrimStart();
-        int length = 0;
-        while (length < trimmed.Length && char.IsLetter(trimmed[length]))
-        {
-            length++;
-        }
-
-        return trimmed[..length].ToString().ToUpperInvariant();
     }
 
     private static string Serialize<T>(T value) => JsonSerializer.Serialize(value, JsonOptions);

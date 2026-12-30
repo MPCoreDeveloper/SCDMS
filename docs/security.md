@@ -37,12 +37,13 @@ opened elsewhere without the password.
 | Malware running as the same user | ❌ — same trade-off as browser and Git credential stores |
 | A forgotten master password | ❌ — AES-256-GCM has no recovery path by design |
 
-## Known limitation: master-password rotation of a directory database
+## Master-password rotation
 
-The engine keeps a directory database locked after a handle is disposed, so `ChangePassword` cannot swap the
-rewritten directory in while SCDMS runs. Single-file databases re-wrap their data key and rotate fine. See
-[ADR-0006](adr/0006-credential-vault.md#known-limitation-rotating-a-directory-database) for the reproduction
-and the follow-up in SharpCoreDB.
+Both storage layouts rotate in-process since SharpCoreDB 2.3.12 fixed the directory handle release (#663):
+a single-file database (`.scdb`) re-wraps its data key, while a directory database is rewritten through the
+engine's logical copy into a sibling directory and swapped in. After a successful rotation the studio drops
+the session and reconnects with the new password. See
+[ADR-0006](adr/0006-credential-vault.md#rotating-a-directory-database).
 
 ## Other surfaces
 

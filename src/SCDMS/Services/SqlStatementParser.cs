@@ -3,8 +3,9 @@ using System.Text;
 namespace Scdms.Services;
 
 /// <summary>
-/// A SQL statement split from a batch. <see cref="Sql"/> keeps comments for display;
-/// <see cref="ExecutableSql"/> is what the SharpCoreDB engine receives.
+/// A SQL statement split from a batch. Both <see cref="Sql"/> and <see cref="ExecutableSql"/> keep
+/// comments: SharpCoreDB 2.3.22 normalizes SQL comments (and a trailing statement terminator) itself at
+/// every statement entry point, so the studio no longer strips them before execution.
 /// </summary>
 public sealed record class SqlStatement(string Sql, string ExecutableSql);
 
@@ -18,8 +19,42 @@ public static class SqlStatementParser
         ArgumentNullException.ThrowIfNull(sql);
 
         return [.. SplitStatements(sql)
-            .Select(statement => new SqlStatement(statement, StripComments(statement).Trim()))
-            .Where(statement => !string.IsNullOrWhiteSpace(statement.ExecutableSql))];
+            .Where(HasExecutableContent)
+            .Select(static statement => new SqlStatement(statement, statement.Trim()))];
+    }
+
+    /// <summary>
+    /// Gets whether a statement contains anything besides whitespace and comments. Comment-only
+    /// fragments are dropped from a batch so they are not counted or reported as statements.
+    /// </summary>
+    private static bool HasExecutableContent(string sql)
+    {
+        int index = 0;
+        while (index < sql.Length)
+        {
+            char character = sql[index];
+            if (char.IsWhiteSpace(character))
+            {
+                index++;
+                continue;
+            }
+
+            if (character == '-' && IsLineCommentStart(sql, index))
+            {
+                index = SkipLineComment(sql, index);
+                continue;
+            }
+
+            if (character == '/' && IsBlockCommentStart(sql, index))
+            {
+                index = SkipBlockComment(sql, index);
+                continue;
+            }
+
+            return true;
+        }
+
+        return false;
     }
 
     private static IReadOnlyList<string> SplitStatements(string sql)
@@ -214,37 +249,6 @@ public static class SqlStatementParser
         return index;
     }
 
-    private static string StripComments(string sql)
-    {
-        var result = new StringBuilder(sql.Length);
-        int index = 0;
-
-        while (index < sql.Length)
-        {
-            char character = sql[index];
-            if (character is '\'' or '"' or '`')
-            {
-                index = AppendQuotedLiteral(result, sql, index, character);
-                index++;
-            }
-            else if (character == '-' && IsLineCommentStart(sql, index))
-            {
-                index = SkipLineComment(sql, index);
-            }
-            else if (character == '/' && IsBlockCommentStart(sql, index))
-            {
-                index = StripBlockComment(result, sql, index);
-            }
-            else
-            {
-                result.Append(character);
-                index++;
-            }
-        }
-
-        return result.ToString();
-    }
-
     private static int SkipLineComment(string sql, int start)
     {
         int index = start;
@@ -256,14 +260,13 @@ public static class SqlStatementParser
         return index;
     }
 
-    private static int StripBlockComment(StringBuilder result, string sql, int start)
+    private static int SkipBlockComment(string sql, int start)
     {
         int index = start + 2;
         while (index < sql.Length)
         {
             if (sql[index] == '*' && index + 1 < sql.Length && sql[index + 1] == '/')
             {
-                result.Append(' ');
                 return index + 2;
             }
 

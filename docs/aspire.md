@@ -31,21 +31,21 @@ Al het SCDMS ⇄ SharpCoreDB-dataverkeer loopt over **gRPC**. Browser-URL in de 
    (`linux/amd64` + `linux/arm64`, getagd op elke `v*`-tag én via `workflow_dispatch` met een
    `version`-input). Sinds 2026-12-05 staan `2.3.6` en `latest` in het register (2.3.7 sinds 2026-12-09,
    2.3.9 en 2.3.10 sinds 2026-12-10, 2.3.11 sinds 2026-12-11, 2.3.12–2.3.14 sinds 2026-12-17/18,
-   2.3.15 sinds 2026-12-18, 2.3.16 sinds 2026-12-22, **2.3.17** sinds 2026-12-24 en **2.3.18**, **2.3.19** en **2.3.20** sinds 2026-12-25); vóór 2026-12-04 was
+   2.3.15 sinds 2026-12-18, 2.3.16 sinds 2026-12-22, **2.3.17** sinds 2026-12-24 en **2.3.18** t/m **2.3.20** sinds 2026-12-25, **2.3.21** sinds 2026-12-26 en **2.3.22** sinds 2026-12-29); vóór 2026-12-04 was
    `latest` nog `2.1.4`, omdat geen enkele release sinds 2.1.4 een `v*`-tag had gemaakt en de
    Docker-workflow dus nooit draaide.
-2. ✅ **`SharpCoreDB.Aspire.Hosting`-pakket gepubliceerd** → versie `2.3.20`
+2. ✅ **`SharpCoreDB.Aspire.Hosting`-pakket gepubliceerd** → versie `2.3.22`
    (dependency: `Aspire.Hosting` 17.0.0+, net11.0; SCDMS pint 17.0.2).
 
 > **Versies:** de lokale embedded engine, de ADO.NET-provider én de netwerkclient gebruiken SharpCoreDB
-> **2.3.20**. Het schema- en metadatacontract kwam in 2.3.17 (issue #874): schema-gekwalificeerde namen
+> **2.3.22**. Het schema- en metadatacontract kwam in 2.3.17 (issue #874): schema-gekwalificeerde namen
 > (`TableInfo.Schema`/`LocalName`, `GetSchemas()`), sequences via `IMetadataProvider.GetSequences`,
 > `information_schema.sequences` en gRPC `include_sequences`, computed- en identitykolommen
 > (`IsGenerated`/`GenerationExpression`/`GeneratedStorage`, `IsIdentity`/`IdentityGeneration`/
 > `IdentityStart`/`IdentityIncrement`), gedeclareerde constraintnamen en `ALTER TABLE … ADD/DROP
 > CONSTRAINT` voor UNIQUE/PRIMARY KEY/FOREIGN KEY; de round-trip `CREATE TABLE`-script behoudt de
 > computed- en identityclausules, single-file opslag kreeg duurzaamheidsfixes (#899, #903–#906) en de
-> embedded WebAdmin-portal is uit `SharpCoreDB.Server` verwijderd (SCDMS is de studio). 2.3.18 voegt de opt-in multi-writer engine (ConcurrencyMode.MultiWriter, MVCC store, requirement R-CW / issue #917) en de PostgreSQL-wire feature pass (advisory locks, LISTEN/NOTIFY, row-level security policies, SKIP LOCKED in CTEs) toe; 2.3.19 draagt ConcurrencyMode door de ADO.NET-provider (pool keys op de modus, een single-file pad geweigerd), legt de multi-writer layout vast (mvcc.layout; een single-writer open van een multi-writer directory wordt geweigerd) en fixt de single-file flush-race (#921); 2.3.20 laat transacties op de MVCC store lopen voor elk embedded entry point (ADO.NET BeginTransaction, SQL BEGIN, engine-API, EF Core; #927, #929), weigert een single-writer directory als MultiWriter en voegt DatabaseFactory.ConvertToMultiWriter toe (#926), maakt niet-gecommitte transacties crash-atomic (#928) en fixt de single-file flush tail; het contract hierboven blijft ongewijzigd. 2.3.17 bouwt op 2.3.11 voort: 2.3.12 maakt `IDatabase.DisposeAsync` van een
+> embedded WebAdmin-portal is uit `SharpCoreDB.Server` verwijderd (SCDMS is de studio). 2.3.18 voegt de opt-in multi-writer engine (ConcurrencyMode.MultiWriter, MVCC store, requirement R-CW / issue #917) en de PostgreSQL-wire feature pass (advisory locks, LISTEN/NOTIFY, row-level security policies, SKIP LOCKED in CTEs) toe; 2.3.19 draagt ConcurrencyMode door de ADO.NET-provider (pool keys op de modus, een single-file pad geweigerd), legt de multi-writer layout vast (mvcc.layout; een single-writer open van een multi-writer directory wordt geweigerd) en fixt de single-file flush-race (#921); 2.3.20 laat transacties op de MVCC store lopen voor elk embedded entry point (ADO.NET BeginTransaction, SQL BEGIN, engine-API, EF Core; #927, #929), weigert een single-writer directory als MultiWriter en voegt DatabaseFactory.ConvertToMultiWriter toe (#926) en maakt niet-gecommitte transacties crash-atomic (#928); 2.3.21 maakt transactieherstel crash-atomic op beide layouts (#930), voegt covering-index-INCLUDE-DDL toe (#931) en laat gegroepeerde ORDER BY NULLS FIRST|LAST en COLLATE lezen; 2.3.22 normaliseert SQL-comments en trailing puntkomma's, laat DDL in transacties meelopen, verenigt unique-key/WHERE/SELECT-paden over beide layouts (#1092–#1105), voegt SQL/JSON en EF Core 11-pariteit toe en dicht de PostgreSQL-wire-veiligheidsbevindingen (TLS/wachtwoord, SCRAM-SHA-256, RBAC/RLS: GHSA-7fhm-ff59-2gx2, GHSA-xxm7-gph5-rvqp, GHSA-fp84-x53p-3jgg); het contract hierboven blijft ongewijzigd. 2.3.17 bouwt op 2.3.11 voort: 2.3.12 maakt `IDatabase.DisposeAsync` van een
 > directory-database echt schoon (#663) en hardt de datapad-resolutie; 2.3.13 is de tool- en
 > securityrelease (GHSA-86xv en GHSA-64x6 gedicht, één proces per database op beide opslaglayouts
 > (#675), read-only open zonder schrijfactie, `DatabaseProbe.Identify`, `GetSchema("Indexes"/
@@ -67,13 +67,13 @@ Al het SCDMS ⇄ SharpCoreDB-dataverkeer loopt over **gRPC**. Browser-URL in de 
 > **2.3.11** sluit daarbovenop de drie gaten waarop SCDMS wachtte: procedures in metadata (#658),
 > een getypeerde backup-wrapper in `SharpCoreDB.Client` (#659) en een publieke embedded backup-API (#660),
 > plus de per-sessie transactiecoördinator uit #564. Engine, provider, client, `Aspire.Hosting` én de
-> serverimage zijn nu alle op 2.3.20 gepubliceerd, dus de hele trein staat op 2.3.20; 2.3.9 blijft de
+> serverimage zijn nu alle op 2.3.22 gepubliceerd, dus de hele trein staat op 2.3.22; 2.3.9 blijft de
 > release die de catalogus persisteert en 2.3.10 de log-hygiënepatch daarbovenop. Ook de
 > **`SharpCoreDB.Aspire.Hosting`-integratie staat op
-> 2.3.20**: sinds 2.2.0 hangt dat pakket aan `Aspire.Hosting` 17.0.0 (nuspec), dus SCDMS en de AppHost
+> 2.3.22**: sinds 2.2.0 hangt dat pakket aan `Aspire.Hosting` 17.0.0 (nuspec), dus SCDMS en de AppHost
 > zijn van 13.6.5 naar **17.0.2** gegaan. De AppHost gebruikt daarbij de nieuwe SDK-vorm
 > (`Microsoft.NET.Sdk` + expliciete `Aspire.Hosting.AppHost`/`Aspire.Hosting.Dotnet`-referenties), omdat
-> `Aspire.AppHost.Sdk` in Aspire 17 obsolete is (ASPIRE012). De **serverimage is 2.3.20** en wordt
+> `Aspire.AppHost.Sdk` in Aspire 17 obsolete is (ASPIRE012). De **serverimage is 2.3.22** en wordt
 > expliciet gepind; de image-tag is geen pakketafhankelijkheid.
 >
 > **Servermode is compleet:** `Connect` levert een JWT dat de client als `Bearer` meestuurt; queries,
@@ -84,9 +84,7 @@ Al het SCDMS ⇄ SharpCoreDB-dataverkeer loopt over **gRPC**. Browser-URL in de 
 > REST), dus uiterlijk wanneer de sessie na 30 minuten verloopt
 > ([#563](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/563) is opgelost), en sinds 2.3.6
 > beëindigt een netjes gesloten client haar sessie meteen
-> ([#566](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/566) is opgelost). Twee sessies kunnen nog
-> geen eigen transactie naast elkaar vasthouden; dat vergt een engine-ontwerp en staat open als
-> [#564](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/564).
+> ([#566](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/566) is opgelost). Sinds 2.3.11 kan elke serversessie haar eigen logische transactie vasthouden met geserialiseerde commits ([#564](https://github.com/MPCoreDeveloper/SharpCoreDB/issues/564) is opgelost).
 
 Publieke API die dit repo gebruikt:
 
